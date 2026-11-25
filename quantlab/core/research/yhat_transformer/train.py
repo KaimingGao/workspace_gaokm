@@ -425,9 +425,9 @@ def _parse_nonneg_float(raw: Any, default: float = 0.0) -> float:
     return max(0.0, w)
 
 
-# 回归头融合默认：MSE + 0.3·ListNet。排序头融合默认：30% ListNet + 70% ΛRank。
-_DEFAULT_LISTNET_WEIGHT = 0.3
-_DEFAULT_RANK_LISTNET_ALPHA = 0.3
+# 回归头融合默认：MSE + 0.1·ListNet。排序头融合默认：10% ListNet + 90% ΛRank。
+_DEFAULT_LISTNET_WEIGHT = 0.1
+_DEFAULT_RANK_LISTNET_ALPHA = 0.1
 
 
 def _resolve_listnet_weight(
@@ -436,7 +436,7 @@ def _resolve_listnet_weight(
     """回归头 ListNet 辅助权重 λ≥0。排序头强制 0。
 
     优先函数入参；否则 ``TRANSFORMER_LISTNET_WEIGHT``；
-    再否则默认 ``0.3``（落地：``MSE + λ·ListNet``）。显式 ``0`` 可退回纯 MSE。
+    再否则默认 ``0.1``（落地：``MSE + λ·ListNet``）。显式 ``0`` 可退回纯 MSE。
     """
     if str(loss_name) == "lambdarank":
         return 0.0
@@ -454,7 +454,7 @@ def _resolve_rank_listnet_alpha(
     """排序头 ListNet 混合系数 α∈[0,1]。回归头强制 0。
 
     优先函数入参；否则 ``TRANSFORMER_RANK_LISTNET_ALPHA``；
-    再否则默认 ``0.3``（落地融合）。显式 ``0`` 可退回纯 ΛRank。
+    再否则默认 ``0.1``（落地融合）。显式 ``0`` 可退回纯 ΛRank。
     """
     if str(loss_name) != "lambdarank":
         return 0.0
@@ -468,11 +468,11 @@ def _resolve_rank_listnet_alpha(
     return min(1.0, a)
 
 
-_WEIGHT_DECAY = 5e-3
+_WEIGHT_DECAY = 1e-3
 
 
 def _adamw(model, lr: float):
-    """AdamW。``bias`` 与 LayerNorm 的 ``weight`` 不衰减，其余 ``5e-3``。"""
+    """AdamW。``bias`` 与 LayerNorm 的 ``weight`` 不衰减，其余 ``1e-3``。"""
     torch = _require_torch()
     owners = {}
     for mod_name, mod in model.named_modules():
@@ -613,9 +613,9 @@ def train_arm_t(
 
     不切验证集，跑满 ``epochs``，保存最后一个 epoch 的权重。
     ``holdout_idx`` 每个 epoch 结束后 ``no_grad`` 打指标，不反传，不选权重。
-    ``loss=lambdarank``：默认 ``(1-α)·ΛRank + α·ListNet``（α=0.3；
+    ``loss=lambdarank``：默认 ``(1-α)·ΛRank + α·ListNet``（α=0.1；
     ``rank_listnet_alpha`` / ``TRANSFORMER_RANK_LISTNET_ALPHA`` 可改，``0`` 纯 ΛRank）。
-    回归头默认 ``MSE + λ·ListNet``（λ=0.3；``listnet_weight`` /
+    回归头默认 ``MSE + λ·ListNet``（λ=0.1；``listnet_weight`` /
     ``TRANSFORMER_LISTNET_WEIGHT`` 可改，``0`` 纯 MSE），并按整日组 batch。
     ``bias`` 与 LayerNorm 的 weight 不进权重衰减。
     """

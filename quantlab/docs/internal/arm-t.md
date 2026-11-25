@@ -183,7 +183,7 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | **保存** | 最后一个 epoch 的权重 |
 | **eval** | 每个 epoch 在 Holdout 上做一次 `no_grad` 测试。排序头打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / Top10% y。回归头同一行再打 MSE。训练日用到 Holdout 隔离之前的全部交易日。不反传，不选权重，不改学习率日程 |
 | **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。只显示，不选权重 |
-| **optimizer** | AdamW，`weight_decay=5e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
+| **optimizer** | AdamW，`weight_decay=1e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
 | **grad clip** | 1.0 |
 | **batch** | 默认 2048；范围 16–4096 |
@@ -196,10 +196,10 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 
 | task | 训练损失（落地默认） | 说明 |
 |--|--|--|
-| regression（oo / tc） | ``MSE + λ·ListNet``，**λ=0.3** | 主损失 MSE（百分点逐点均方）；辅助 ListNet 按日，标签用日内 z。``TRANSFORMER_LISTNET_WEIGHT`` / `listnet_weight` 可改；**0** 退回纯 MSE |
-| rank（oo_rank / tc_rank） | ``(1-α)·ΛRank + α·ListNet``，**α=0.3** | 主损失 LambdaRank；辅助 ListNet 按日，标签用日内 z。``TRANSFORMER_RANK_LISTNET_ALPHA`` / `rank_listnet_alpha` 可改；**0** 退回纯 ΛRank |
+| regression（oo / tc） | ``MSE + λ·ListNet``，**λ=0.1** | 主损失 MSE（百分点逐点均方）；辅助 ListNet 按日，标签用日内 z。``TRANSFORMER_LISTNET_WEIGHT`` / `listnet_weight` 可改；**0** 退回纯 MSE |
+| rank（oo_rank / tc_rank） | ``(1-α)·ΛRank + α·ListNet``，**α=0.1** | 主损失 LambdaRank；辅助 ListNet 按日，标签用日内 z。``TRANSFORMER_RANK_LISTNET_ALPHA`` / `rank_listnet_alpha` 可改；**0** 退回纯 ΛRank |
 
-HeadSpec 上仍写 `mse` / `lambdarank`（工厂锁名）；实际反传是上表融合。启动日志形如 `mse+listnetλ=0.3`、`lambdarank+listnetα=0.3`。权重 meta 记 `listnet_weight` / `rank_listnet_alpha`。
+HeadSpec 上仍写 `mse` / `lambdarank`（工厂锁名）；实际反传是上表融合。启动日志形如 `mse+listnetλ=0.1`、`lambdarank+listnetα=0.1`。权重 meta 记 `listnet_weight` / `rank_listnet_alpha`。
 
 回归 MSE 对批取均值。带 ListNet 时按整日组 batch。`bias` 与 LayerNorm 的 weight 不衰减。
 
@@ -332,7 +332,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 | 日期 | 说明 |
 |--|--|
-| 2026-11-25 | 训练落地：`weight_decay=5e-3`；warmup 默认总步数 1/10。回归默认 `MSE+0.3·ListNet`；排序默认 `(1-0.3)·ΛRank+0.3·ListNet`。可用环境变量退回纯主损失 |
+| 2026-11-25 | 训练落地：warmup 默认总步数 1/10；回归/排序融 ListNet。同日晚：`weight_decay` 退回 `1e-3`；回归 λ / 排序 α 从 0.3 降到 **0.1**（可用环境变量改或退回纯主损失） |
 | 2026-11-22 | 回归头版本名用 Holdout MSE。排序头仍是 RankIC。已有归档在快照里有 MSE 时，列表显示换成 MSE |
 | 2026-11-22 | 训练函数改为 `train_arm_t` / `predict_arm_t`。去掉 SmoothL1 旁路、`mlp_hidden` 和因子支路参数。权重键不变 |
 | 2026-11-22 | 模型类由 `SeqFactorTransformer` 改名为 `ArmTModel`。权重键不变 |

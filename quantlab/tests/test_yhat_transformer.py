@@ -659,7 +659,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertEqual(float(_regression_batch_loss(empty, empty)), 0.0)
 
     def test_listnet_shift_invariant_and_fuse(self):
-        """ListNet 对分数平移不变；融合损失 = MSE + λ·ListNet；默认 λ=0.3。"""
+        """ListNet 对分数平移不变；融合损失 = MSE + λ·ListNet；默认 λ=0.1。"""
         import torch
 
         from core.research.yhat_transformer.train import (
@@ -676,18 +676,18 @@ class TestYhatModelSmoke(unittest.TestCase):
         b = _listnet_batch_loss(pred.detach() + 3.0, y, dates)
         self.assertTrue(torch.allclose(a.detach(), b, atol=1e-5))
         fused = _regression_fused_batch_loss(
-            pred, y, dates, listnet_weight=0.3
+            pred, y, dates, listnet_weight=0.1
         )
-        expect = _regression_batch_loss(pred, y) + 0.3 * a
+        expect = _regression_batch_loss(pred, y) + 0.1 * a
         self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
         self.assertEqual(_resolve_listnet_weight("lambdarank"), 0.0)
-        self.assertAlmostEqual(_resolve_listnet_weight("mse", None), 0.3)
+        self.assertAlmostEqual(_resolve_listnet_weight("mse", None), 0.1)
         self.assertEqual(_resolve_listnet_weight("mse", 0.0), 0.0)
 
     def test_bias_and_layernorm_skip_weight_decay(self):
-        """bias 与 LayerNorm.weight 不衰减，其余参数衰减 5e-3。"""
+        """bias 与 LayerNorm.weight 不衰减，其余参数衰减 1e-3。"""
         import torch
 
         from core.research.yhat_transformer.model import ArmTModel
@@ -708,7 +708,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertEqual(decay_groups[0]["weight_decay"], _WEIGHT_DECAY)
         decay = {id(p) for p in decay_groups[0]["params"]}
         free = {id(p) for g in free_groups for p in g["params"]}
-        self.assertEqual(_WEIGHT_DECAY, 5e-3)
+        self.assertEqual(_WEIGHT_DECAY, 1e-3)
         for name, param in model.named_parameters():
             leaf = name.rsplit(".", 1)[-1]
             owner = dict(model.named_modules()).get(name.rsplit(".", 1)[0], model)
@@ -762,15 +762,15 @@ class TestYhatModelSmoke(unittest.TestCase):
             )
         )
         fused = _rank_fused_batch_loss(
-            pred, y, dates, listnet_alpha=0.3
+            pred, y, dates, listnet_alpha=0.1
         )
-        expect = 0.7 * lr + 0.3 * ln
+        expect = 0.9 * lr + 0.1 * ln
         self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
         self.assertEqual(_resolve_rank_listnet_alpha("mse"), 0.0)
         self.assertAlmostEqual(
-            _resolve_rank_listnet_alpha("lambdarank", None), 0.3
+            _resolve_rank_listnet_alpha("lambdarank", None), 0.1
         )
         self.assertEqual(
             _resolve_rank_listnet_alpha("lambdarank", 0.0), 0.0
