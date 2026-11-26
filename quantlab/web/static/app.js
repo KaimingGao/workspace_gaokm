@@ -141,6 +141,10 @@ async function bootWorkspace() {
       if (yhatTfMod) safeInit(page, () => yhatTfMod.initYhatTf(ctx, factory));
     }
   }
+  if (page === "yhat_h") {
+    const yhatHMod = await loadModule("yhat_horizon", `./js/yhat_horizon.js?v=${V}`);
+    if (yhatHMod) safeInit(page, () => yhatHMod.initYhatHorizon());
+  }
 
   if (
     QUANT_PAGES.has(page) &&

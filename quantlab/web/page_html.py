@@ -51,6 +51,7 @@ _PANEL_CLASS = {
     "yhat_l": "quant-panel",
     "yhat_t": "quant-panel",
     "yhat_r": "quant-panel",
+    "yhat_h": "quant-panel",
     "yhat_bt": "quant-panel",
 }
 
@@ -336,6 +337,8 @@ def _panel(name: str) -> str:
         return _yhat_factory_panel("T")
     if name == "yhat_r":
         return _yhat_factory_panel("R")
+    if name == "yhat_h":
+        return _partial("yhat_horizon_panel.html")
     if name == "yhat_bt":
         return _partial("yhat_bt_panel.html")
     if name == "quant":

@@ -257,6 +257,15 @@ def yhat_r_page() -> HTMLResponse:
     )
 
 
+@app.get("/yhat-h")
+def yhat_h_page() -> HTMLResponse:
+    """模型中心 · Horizon：ŷ_τ30…90 五头 Holdout；仅 ⌘⇧K 入口；不写生产 score。"""
+    return HTMLResponse(
+        render_tool_html("yhat_h"),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/yhat-bt")
 def yhat_bt_page() -> HTMLResponse:
     """回测中心：拼三家工厂已落盘的研究套。仅 ⌘⇧K 入口；不写生产 score。"""

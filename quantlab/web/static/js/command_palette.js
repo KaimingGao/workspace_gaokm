@@ -30,6 +30,13 @@ const COMMANDS = [
     keywords: "模型中心 arm-r ridge yhat-r oo τc tau rank 岭回归 l4 拟合 隐藏",
   },
   {
+    id: "nav-yhat-h",
+    label: "前往 · 模型中心 Horizon",
+    hint: "/yhat-h",
+    href: "/yhat-h",
+    keywords: "模型中心 horizon yhat-h τ30 τ45 τ60 τ75 τ90 y_tau 分钟 窗长 做T ŷ_τ 拟合 隐藏",
+  },
+  {
     id: "nav-yhat-bt",
     label: "前往 · 回测中心",
     hint: "/yhat-bt",

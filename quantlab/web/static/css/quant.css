@@ -13609,6 +13609,11 @@ body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head.is-compact::be
   margin-top: 2px;
 }
 
+/* Horizon：五头同构窗长 */
+.yhat-h-page .yhat-h-head-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
 .quant-page .quant-desk-view-bar {
   display: flex;
   align-items: center;
@@ -15848,16 +15853,25 @@ body[data-page="yhat_bt"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disa
   .yhat-tf-head-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .yhat-h-page .yhat-h-head-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 720px) {
   body[data-page="yhat_l"] .dashboard-head.quant-head.yhat-tf-head ,
 body[data-page="yhat_t"] .dashboard-head.quant-head.yhat-tf-head,
 body[data-page="yhat_r"] .dashboard-head.quant-head.yhat-tf-head ,
+body[data-page="yhat_h"] .dashboard-head.quant-head.yhat-tf-head ,
 body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head {
     align-items: flex-start;
     flex-wrap: nowrap;
     gap: 12px;
+  }
+
+  .yhat-h-page .yhat-h-head-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .yhat-tf-head .quant-head-actions {

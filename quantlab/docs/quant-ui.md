@@ -64,6 +64,7 @@ AI 只解读，**不得改写** `score` / `stance_label`。
 | `/yhat-t` **模型中心 · Arm·T** | 四头 Transformer Holdout | 研究轨 only；不写 live；旧 `/yhat-tf` → 本页 |
 | `/yhat-l` **模型中心 · Arm·L** | 四头 LightGBM Holdout | 研究轨 only；不写 live |
 | `/yhat-r` **模型中心 · Arm·R** | 四头 Ridge Holdout | 研究轨 only；不写 live |
+| `/yhat-h` **模型中心 · Horizon** | ŷ_τ30…90 五头 Holdout | 研究轨 only；一种结构 · 五窗长；启用仍在枢纽；不写 live |
 | AI 抽屉（⌘K） | 解读 · 问答 · 命令 · LLM 模型 | 顶栏「AI 助手」；模型名在抽屉「设置」；Esc / ⌘K / 点遮罩关闭；**全屏 `/chat` 302 → `/watching`**；旧 `/platform` **302 → `/follow`** |
 
 独立工具页：左侧为仪表盘 + 六业务；顶栏为环境/时钟/状态。AI 入口仅为抽屉。
@@ -558,6 +559,10 @@ OMS 级盘口布局仍禁止。
 
 Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划见 **[docs/internal/model-factory-hub.md](internal/model-factory-hub.md)**（A0 已拆页）。旧 `/yhat-tf` **302 → `/yhat-t`**。目标定位：本页验证配方（结构、因子包、超参、训练实现）。模型中心拉起的成功版本除 OOS 外，按版本号把权重落在 `{版本号}.weights/`。这三页不放离线回测，组合回测在 `/yhat-bt`。不写套槽模型文件，不做例行调度，不改 live。历史回测页的四头另读枢纽所选臂的启用版本。页面回看仍是设置、指标、曲线和日志。Arm·T 选权/早停看 train 尾 val（回归 MSE / 排序 NDCG@30）；Holdout 曲线只显示，不选权重。
 
+### `/yhat-h` 模型中心 · Horizon
+
+与 Arm·R/L/T **不同轴**：不是「同四头换三种结构」，而是 **一种结构拟合五个同构窗长头**（ŷ_τ30…90）。标签 `P(窗收益>0)`；同窗双训 logistic Ridge + LightGBM，Holdout AUC 择优。仅 ⌘⇧K；不进侧栏；不写 live。一期拟合走现有 `/api/quant/t{N}-ridge`；启用研究 / 执行仍在研究枢纽套槽。不进 `/yhat-bt` 调仓组合回测。
+
 | | `/yhat-t` Arm·T | `/yhat-l` Arm·L | `/yhat-r` Arm·R |
 |--|--|--|--|
 | **唯一任务** | 四头 Transformer Holdout | 四头 LightGBM / LambdaRank Holdout | 四头 Ridge Holdout |
@@ -654,6 +659,7 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 | `/paper` | 旧地址，302 → 交易执行（初始化在该页空态） |
 | `/quant` | 研究枢纽（落地向导·探针·全局对照/日报） |
 | `/yhat-t` · `/yhat-l` · `/yhat-r` | 模型中心三工厂（⌘⇧K；各训一臂；历史版本只回看，可删该条归档） |
+| `/yhat-h` | 模型中心 · Horizon（⌘⇧K；ŷ_τ30…90 五头；同窗双训 AUC 择优；启用在研究枢纽） |
 | `/yhat-bt` | 回测中心（⌘⇧K；拼三家工厂已落盘的研究套；不拟合、不写 live） |
 | `/platform` | 旧地址，302 → 交易执行。收盘纸面日更已下线 |
 
