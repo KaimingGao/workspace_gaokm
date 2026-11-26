@@ -15,11 +15,42 @@ logger = logging.getLogger(__name__)
 def _resolve_fit_universe(
     *,
     watching_limit: int,
+    feature_set: str = "pool",
 ) -> Dict[str, Any]:
-    """解析拟合宇宙；失败时 ``ok=False`` 且带 ``error``。"""
-    from core.research_universe import resolve_model_fit_codes
+    """解析拟合宇宙；失败时 ``ok=False`` 且带 ``error``。
 
-    return resolve_model_fit_codes(watching_limit=watching_limit)
+    ``feature_set=hs300``：沪深300成分（``file_cap=False``）；否则观察池。
+    """
+    from core.research_universe import resolve_model_fit_codes
+    from core.universe.feature_sets import codes_for_feature_set, normalize_feature_set
+
+    fs = normalize_feature_set(feature_set) or "pool"
+    if fs == "hs300":
+        codes = codes_for_feature_set("hs300", fetch=False)
+        if len(codes) < 2:
+            return {
+                "ok": False,
+                "error": "沪深300成分未就绪",
+                "source": "hs300",
+                "codes": [],
+                "count": 0,
+            }
+        resolved = resolve_model_fit_codes(
+            watching_limit=max(int(watching_limit or 2), len(codes)),
+            codes=codes,
+            file_cap=False,
+        )
+        if resolved.get("ok", True):
+            resolved = dict(resolved)
+            resolved["source"] = "hs300"
+            resolved["feature_set"] = "hs300"
+        return resolved
+
+    resolved = resolve_model_fit_codes(watching_limit=watching_limit)
+    if resolved.get("ok", True):
+        resolved = dict(resolved)
+        resolved["feature_set"] = "pool"
+    return resolved
 
 
 def _ridge_desk_key(doc: Optional[Dict[str, Any]]) -> tuple:
@@ -331,11 +362,13 @@ def _start_ridge_fit_job(
         # 阶段文案常传 tot=1；面板批进度才抬高 total。勿把进度条总长压扁。
         tot_i = max(0, int(tot or 0))
         total = max(job_total, tot_i if tot_i > 1 else job_total)
+        text = str(msg or message)
         slot.update(
             current=max(0, int(cur or 0)),
             total=max(1, total),
-            message=str(msg or message),
+            message=text,
             job_id=job_id,
+            log_line=text if str(kind).startswith("yhat-ht-") else None,
         )
 
     def _job_alive() -> bool:
@@ -2051,14 +2084,17 @@ class QuantFactorMixin:
         holdout_trading_days: int = 20,
         cross_section_zscore: bool = True,
         structure: str = "L",
+        feature_set: str = "pool",
         seq_len: int = 20,
         d_model: int = 64,
         nlayers: int = 2,
         epochs: int = 10,
+        batch_size: int = 256,
+        t_sample_pct: float = 100.0,
         progress_cb: Optional[Any] = None,
         job_alive_cb: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """泛化 ŷ_τ horizon：同窗双训 LightGBM + Ridge，AUC 择优。horizon ∈ {t30…t90}。
+        """泛化 ŷ_τ horizon：Horizon·L 仅 LightGBM；horizon ∈ {t30…t90}。
 
         ``structure="T"``：Horizon·T（序列 Transformer · BCE）；不写套槽。
 
@@ -2077,12 +2113,12 @@ class QuantFactorMixin:
         截面 z 只用 L2；某一天的某一钟没有立方时丢掉这些行，
         训练行全部没有立方才 ``materialize_required``。报告里的 ``minute_days``/
         ``minute_span`` 仍记宇宙够格窗，仅作对照。
-        ``progress_cb(cur, tot, msg)``：job 槽刷新（流式建面板 + 截面/双训阶段）。
+        ``progress_cb(cur, tot, msg)``：job 槽刷新（流式建面板 + 截面/训练阶段）。
         ``job_alive_cb()``：False 时跳过 ``save_ridge_last_report``（槽已被接替/取消）。
         """
         from core.research.horizon_prob import horizon_promote_gate
         from core.research.horizon_ridge import (
-            fit_horizon_dual_report,
+            fit_horizon_lgb_report,
             load_ridge_last_report,
             load_ridge_model,
             persist_ridge_model,
@@ -2106,7 +2142,15 @@ class QuantFactorMixin:
         ht_mode = structure_u == "T"
         task = f"yhat-ht-{horizon}" if ht_mode else f"{horizon}_ridge"
 
+        fit_log: List[str] = []
+
         def _progress(cur: int, tot: int, msg: str) -> None:
+            if ht_mode:
+                text = str(msg or "").strip()
+                if text and (not fit_log or fit_log[-1] != text):
+                    fit_log.append(text)
+                    if len(fit_log) > 200:
+                        del fit_log[:-200]
             if not callable(progress_cb):
                 return
             try:
@@ -2152,9 +2196,12 @@ class QuantFactorMixin:
                 return _attach_ridge_role_flags(out, ridge_model_path(horizon))
 
         from core.watching.store import MODEL_FIT_MAX_SIZE
+        from core.universe.feature_sets import normalize_feature_set
 
+        fs = normalize_feature_set(feature_set) or "pool"
         resolved = _resolve_fit_universe(
             watching_limit=watching_limit,
+            feature_set=fs,
         )
         if not resolved.get("ok", True):
             return {
@@ -2162,15 +2209,24 @@ class QuantFactorMixin:
                 "error": resolved.get("error") or "拟合宇宙解析失败",
                 "task": task,
                 "universe_source": resolved.get("source"),
+                "feature_set": fs,
             }
         codes = list(resolved.get("codes") or [])
-        limit = max(2, min(int(watching_limit or MODEL_FIT_MAX_SIZE), int(MODEL_FIT_MAX_SIZE)))
-        codes = codes[:limit]
+        if fs == "hs300":
+            limit = max(2, len(codes))
+        else:
+            limit = max(2, min(int(watching_limit or MODEL_FIT_MAX_SIZE), int(MODEL_FIT_MAX_SIZE)))
+            codes = codes[:limit]
         if len(codes) < 2:
             return {
                 "success": False,
-                "error": f"研究池至少 2 只才可跑 ŷ_τ{hn} Ridge",
+                "error": (
+                    "沪深300成分不足"
+                    if fs == "hs300"
+                    else f"研究池至少 2 只才可跑 ŷ_τ{hn} Ridge"
+                ),
                 "task": task,
+                "feature_set": fs,
             }
 
         period = str(minute_period or "5").strip() or "5"
@@ -2660,6 +2716,10 @@ class QuantFactorMixin:
             )
 
             _progress(n_codes, n_codes, f"ŷ_τ{hn} Transformer · BCE…")
+
+            def _ht_log(line: str) -> None:
+                _progress(n_codes, n_codes, line)
+
             report = fit_horizon_ht_report(
                 horizon,
                 stock_bars,
@@ -2668,6 +2728,8 @@ class QuantFactorMixin:
                 d_model=int(d_model or 64),
                 nlayers=int(nlayers or 2),
                 epochs=int(epochs or 10),
+                batch_size=int(batch_size or 256),
+                t_sample_pct=float(t_sample_pct if t_sample_pct is not None else 100.0),
                 gap_trigger_pct=gap_trigger_pct,
                 min_history=min_hist,
                 cross_section_zscore=bool(cross_section_zscore),
@@ -2675,13 +2737,13 @@ class QuantFactorMixin:
                 tau_grid=tau_grid,
                 compact_panel=compact,
                 calendar_dates=calendar,
+                log_cb=_ht_log,
             )
         else:
-            _progress(n_codes, n_codes, f"ŷ_τ{hn} LightGBM + Ridge 双训…")
-            report = fit_horizon_dual_report(
+            _progress(n_codes, n_codes, f"ŷ_τ{hn} LightGBM…")
+            report = fit_horizon_lgb_report(
                 horizon,
                 stock_bars,
-                ridge_lambda=ridge_lambda,
                 min_history=min_hist,
                 gap_trigger_pct=gap_trigger_pct,
                 holdout_trading_days=holdout_trading_days,
@@ -2691,10 +2753,11 @@ class QuantFactorMixin:
                 compact_panel=compact,
                 calendar_dates=calendar,
             )
-        # 双训/HT 结束即可卸面板和日立方。任务标完成之前做，下一头不会撞上 5GB 水位。
+        # LGB/HT 结束即可卸面板和日立方。任务标完成之前做，下一头不会撞上 5GB 水位。
         del prepared, compact, enriched
         _release_fit_panels()
         report["watching_limit"] = limit
+        report["feature_set"] = fs
         report["universe_source"] = resolved.get("source")
         report["watching_pool_size"] = int(
             resolved.get("watching_pool_size") or len(codes)
@@ -2738,6 +2801,8 @@ class QuantFactorMixin:
         report["minute_codes_miss"] = minute_codes_miss
         report["minute_codes_universe"] = len(codes)
         report["minute_cache_only"] = True
+        if ht_mode and fit_log:
+            report["log_tail"] = "\n".join(fit_log)
         if not _job_alive():
             report["success"] = False
             report["error"] = "任务已中断或被接替"
@@ -2977,6 +3042,7 @@ class QuantFactorMixin:
         *,
         lookback: int = 120,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
+        feature_set: str = "pool",
         ridge_lambda: float = 1.0,
         gap_trigger_pct: float = 2.0,
         minute_period: str = "5",
@@ -3000,6 +3066,7 @@ class QuantFactorMixin:
         kwargs = dict(
             lookback=lookback,
             watching_limit=watching_limit,
+            feature_set=feature_set,
             ridge_lambda=ridge_lambda,
             gap_trigger_pct=gap_trigger_pct,
             minute_period=minute_period,
@@ -3029,6 +3096,13 @@ class QuantFactorMixin:
 
     def get_t30_ridge_model(self):
         return self._get_horizon_ridge_model("t30")
+
+    def delete_horizon_ridge_last(self, head: str) -> Dict[str, Any]:
+        """删 Horizon·L 研究草稿；不动 live 执行槽。"""
+        from core.research.horizon_ridge import clear_ridge_last_report
+
+        h = str(head or "").strip().lower()
+        return clear_ridge_last_report(h)
 
     def start_t30_ridge_job(self, **kwargs):
         return self._start_horizon_ridge_job("t30", **kwargs)
@@ -3104,6 +3178,7 @@ class QuantFactorMixin:
         *,
         lookback: int = 120,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
+        feature_set: str = "pool",
         gap_trigger_pct: float = 2.0,
         minute_period: str = "5",
         tau_hm: Optional[str] = None,
@@ -3115,6 +3190,8 @@ class QuantFactorMixin:
         d_model: int = 64,
         nlayers: int = 2,
         epochs: int = 10,
+        batch_size: int = 256,
+        t_sample_pct: float = 100.0,
         **_ignored: Any,
     ) -> Dict[str, Any]:
         """后台 Horizon·T 拟合；不写 live / 不抢套槽。"""
@@ -3129,6 +3206,7 @@ class QuantFactorMixin:
         kwargs = dict(
             lookback=lookback,
             watching_limit=watching_limit,
+            feature_set=feature_set,
             gap_trigger_pct=gap_trigger_pct,
             minute_period=minute_period,
             tau_hm=tau_hm,
@@ -3142,6 +3220,8 @@ class QuantFactorMixin:
             d_model=int(d_model or 64),
             nlayers=int(nlayers or 2),
             epochs=int(epochs or 10),
+            batch_size=int(batch_size or 256),
+            t_sample_pct=float(t_sample_pct if t_sample_pct is not None else 100.0),
         )
         return _start_ridge_fit_job(
             slot=slot,
@@ -3166,6 +3246,12 @@ class QuantFactorMixin:
 
     def get_yhat_ht_model(self, head: str):
         return self._get_horizon_ht_model(str(head or "t30").strip().lower())
+
+    def delete_yhat_ht_last(self, head: str) -> Dict[str, Any]:
+        """删 Horizon·T 验证草稿 ``live/yhat_ht/{head}/last.json``。"""
+        from core.research.horizon_ht_desk import clear_ht_last
+
+        return clear_ht_last(str(head or "t30").strip().lower())
 
     def start_yhat_ht_job(self, head: str, **kwargs):
         return self._start_horizon_ht_job(

@@ -12,7 +12,7 @@ import math
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -75,6 +75,35 @@ def save_ht_last(head: str, report: Dict[str, Any]) -> str:
         json.dump(payload, f, ensure_ascii=False, indent=2, default=str)
     os.replace(tmp, path)
     return path
+
+
+def clear_ht_last(head: str) -> Dict[str, Any]:
+    """删 Horizon·T 研究草稿 ``live/yhat_ht/{head}/last.json``。"""
+    h = _norm_head(head)
+    path = ht_last_path(h)
+    removed = False
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+            removed = True
+        except OSError as exc:
+            return {
+                "success": False,
+                "ok": False,
+                "error": f"删除失败: {exc}",
+                "head": h,
+                "path": path,
+                "structure": "T",
+            }
+    return {
+        "success": True,
+        "ok": True,
+        "head": h,
+        "removed": removed,
+        "path": path,
+        "structure": "T",
+        "note": "已清除验证草稿" if removed else "无验证草稿",
+    }
 
 
 def _row_code_tau(meta: Any) -> Tuple[str, str]:
@@ -166,6 +195,26 @@ def build_day_sequences(
     }
 
 
+def _fmt_log_metric(v: Any) -> str:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return "nan"
+    if not math.isfinite(x):
+        return "nan"
+    return f"{x:.4f}"
+
+
+def _emit_train(log_cb: Optional[Callable[[str], None]], line: str) -> None:
+    text = str(line or "").strip()
+    if not text or not callable(log_cb):
+        return
+    try:
+        log_cb(text)
+    except Exception:  # noqa: BLE001 — 日志失败不打断训练
+        logger.debug("horizon ht log_cb failed", exc_info=True)
+
+
 def _sigmoid(x: np.ndarray) -> np.ndarray:
     x = np.clip(x, -40.0, 40.0)
     return 1.0 / (1.0 + np.exp(-x))
@@ -182,6 +231,7 @@ def _train_bce_transformer(
     batch_size: int = 256,
     lr: float = 1e-3,
     seed: int = 42,
+    log_cb: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
     """返回 ``{logits_te, n_params, device, epochs_ran, history}``。缺 torch 则抛 ImportError。"""
     from core.research.yhat_transformer.model import (
@@ -219,8 +269,16 @@ def _train_bce_transformer(
     history: List[Dict[str, float]] = []
     epochs_ran = 0
 
+    n_ep = max(1, int(epochs))
+    _emit_train(
+        log_cb,
+        (
+            f"HorizonT train device={device} d_model={max(16, int(d_model))} "
+            f"layers={max(1, int(nlayers))} epochs={n_ep} batch={bs} N={n} F={d_in}"
+        ),
+    )
     model.train()
-    for ep in range(max(1, int(epochs))):
+    for ep in range(n_ep):
         perm = np.random.permutation(n)
         total_loss = 0.0
         steps = 0
@@ -236,7 +294,9 @@ def _train_bce_transformer(
             total_loss += float(loss.detach().cpu())
             steps += 1
         epochs_ran = ep + 1
-        history.append({"epoch": float(epochs_ran), "loss": total_loss / max(1, steps)})
+        loss_v = total_loss / max(1, steps)
+        history.append({"epoch": float(epochs_ran), "loss": loss_v})
+        _emit_train(log_cb, f"epoch {epochs_ran}/{n_ep} loss={loss_v:.6f}")
 
     model.eval()
     with torch.no_grad():
@@ -267,13 +327,20 @@ def fit_horizon_ht_report(
     d_model: int = 64,
     nlayers: int = 2,
     epochs: int = 10,
+    batch_size: int = 256,
+    t_sample_pct: float = 100.0,
     tau_hm: str = "11:00",
     tau_grid: Optional[Sequence[str]] = None,
     gap_trigger_pct: float = 2.0,
     min_history: int = 12,
     cross_section_zscore: bool = True,
+    log_cb: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """同窗紧凑面板 → 日序列 Transformer · BCE · Holdout AUC。"""
+    """同窗紧凑面板 → 日序列 Transformer · BCE · Holdout AUC。
+
+    ``t_sample_pct``：Holdout 切分后对训练段采样 %（100=不截断）。
+    入模列固定为 α_τh 紧凑面板。
+    """
     from core.research.holdout import (
         DEFAULT_HOLDOUT_TRADING_DAYS,
         attach_holdout_meta,
@@ -287,11 +354,29 @@ def fit_horizon_ht_report(
         horizon_promote_gate,
         roc_auc,
     )
-    from core.research.horizon_ridge import prepare_horizon_compact
+    from core.research.horizon_ridge import (
+        T30_FEATURE_PACK_FORMULA,
+        prepare_horizon_compact,
+    )
 
     h = _norm_head(head)
     task = f"yhat-ht-{h}"
     t0 = time.perf_counter()
+    lines: List[str] = []
+
+    def _emit(line: str) -> None:
+        text = str(line or "").strip()
+        if not text or (lines and lines[-1] == text):
+            return
+        lines.append(text)
+        if len(lines) > 200:
+            del lines[:-200]
+        _emit_train(log_cb, text)
+
+    def _with_log(payload: Dict[str, Any]) -> Dict[str, Any]:
+        if lines:
+            payload["log_tail"] = "\n".join(lines)
+        return payload
 
     prepared = prepare_horizon_compact(
         h,
@@ -310,18 +395,22 @@ def fit_horizon_ht_report(
     X_seq = seq["X_seq"]
     y = seq["y"]
     dates = list(seq["dates"])
-    metas = list(seq["metas"])
+    _emit(
+        f"HorizonT seq head={h} n={int(X_seq.shape[0])} seq_len={int(seq['seq_len'])} F={int(seq['feat_dim'])}"
+    )
     if int(X_seq.shape[0]) < 40:
-        return {
+        err = f"{h} 序列样本不足 n={int(X_seq.shape[0])}（需≥40，seq_len={seq['seq_len']}）"
+        _emit(err)
+        return _with_log({
             "success": False,
             "ok": False,
-            "error": f"{h} 序列样本不足 n={int(X_seq.shape[0])}（需≥40，seq_len={seq['seq_len']}）",
+            "error": err,
             "task": task,
             "sample_count": int(X_seq.shape[0]),
             "structure": "T",
             "backend": "transformer",
             "recommended_backend": "transformer",
-        }
+        })
 
     try:
         hold_n = max(0, int(holdout_trading_days))
@@ -341,20 +430,43 @@ def fit_horizon_ht_report(
     if blocked:
         blocked["task"] = task
         blocked["structure"] = "T"
-        return blocked
+        _emit(str(blocked.get("error") or "Holdout 不足"))
+        return _with_log(blocked)
     if len(train_idx) < 20 or len(test_idx) < 5:
-        return {
+        err = f"Holdout 切分后样本不足 train={len(train_idx)} test={len(test_idx)}"
+        _emit(err)
+        return _with_log({
             "success": False,
             "ok": False,
-            "error": f"Holdout 切分后样本不足 train={len(train_idx)} test={len(test_idx)}",
+            "error": err,
             "task": task,
             "structure": "T",
-        }
+        })
 
-    X_tr = X_seq[np.asarray(train_idx, dtype=np.int64)]
-    y_tr = y[np.asarray(train_idx, dtype=np.int64)]
+    train_idx_arr = np.asarray(train_idx, dtype=np.int64)
+    n_train_full = int(train_idx_arr.shape[0])
+    try:
+        sample_pct = float(t_sample_pct)
+    except (TypeError, ValueError):
+        sample_pct = 100.0
+    if sample_pct != sample_pct or sample_pct <= 0:
+        sample_pct = 100.0
+    sample_pct = max(0.1, min(100.0, sample_pct))
+    if sample_pct < 100.0 - 1e-9 and n_train_full > 1:
+        keep_n = max(1, int(round(n_train_full * (sample_pct / 100.0))))
+        keep_n = min(keep_n, n_train_full)
+        rng = np.random.RandomState(42)
+        pick = rng.choice(n_train_full, size=keep_n, replace=False)
+        train_idx_arr = train_idx_arr[np.asarray(pick, dtype=np.int64)]
+    X_tr = X_seq[train_idx_arr]
+    y_tr = y[train_idx_arr]
     X_te = X_seq[np.asarray(test_idx, dtype=np.int64)]
     y_te = y[np.asarray(test_idx, dtype=np.int64)]
+
+    try:
+        bs = max(16, int(batch_size))
+    except (TypeError, ValueError):
+        bs = 256
 
     try:
         trained = _train_bce_transformer(
@@ -364,9 +476,12 @@ def fit_horizon_ht_report(
             d_model=d_model,
             nlayers=nlayers,
             epochs=epochs,
+            batch_size=bs,
+            log_cb=_emit,
         )
     except ImportError as exc:
-        return {
+        _emit(str(exc))
+        return _with_log({
             "success": False,
             "ok": False,
             "error": str(exc),
@@ -374,17 +489,19 @@ def fit_horizon_ht_report(
             "task": task,
             "structure": "T",
             "backend": "transformer",
-        }
+        })
     except Exception as exc:  # noqa: BLE001
         logger.exception("horizon ht fit failed %s", h)
-        return {
+        err = f"Transformer 训练失败: {exc}"
+        _emit(err)
+        return _with_log({
             "success": False,
             "ok": False,
-            "error": f"Transformer 训练失败: {exc}",
+            "error": err,
             "task": task,
             "structure": "T",
             "backend": "transformer",
-        }
+        })
 
     logits = np.asarray(trained["logits_te"], dtype=np.float64).reshape(-1)
     probs = _sigmoid(logits)
@@ -421,15 +538,20 @@ def fit_horizon_ht_report(
         "oos": oos,
         "transformer_oos": oos_tf,
         "seq_len": int(seq["seq_len"]),
+        "feature_pack": "alpha_τh",
+        "feature_pack_formula": T30_FEATURE_PACK_FORMULA,
         "d_model": int(d_model),
         "nlayers": int(nlayers),
         "epochs": int(epochs),
+        "batch_size": int(bs),
+        "t_sample_pct": float(f"{sample_pct:.6g}"),
+        "n_train_full": int(n_train_full),
         "epochs_ran": trained.get("epochs_ran"),
         "n_params": trained.get("n_params"),
         "device": trained.get("device"),
         "fit_curve": trained.get("history") or [],
         "sample_count": int(X_seq.shape[0]),
-        "n_train": int(len(train_idx)),
+        "n_train": int(train_idx_arr.shape[0]),
         "n_test": int(len(test_idx)),
         "feat_dim": int(seq["feat_dim"]),
         "tau_grid": grid,
@@ -448,7 +570,14 @@ def fit_horizon_ht_report(
     }
     attach_holdout_meta(report, split_meta)
     report["promote_gate"] = horizon_promote_gate(report)
-    return report
+    fit_s = float((report.get("timing") or {}).get("fit_s") or 0.0)
+    _emit(
+        f"Holdout AUC={_fmt_log_metric(oos_tf.get('auc'))} "
+        f"Brier={_fmt_log_metric(oos_tf.get('brier'))} "
+        f"Acc={_fmt_log_metric(oos_tf.get('acc_at_50'))} "
+        f"n_test={int(len(preds))} device={trained.get('device')} fit_s={fit_s:.1f}"
+    )
+    return _with_log(report)
 
 
 __all__ = [
@@ -459,6 +588,7 @@ __all__ = [
     "ht_last_path",
     "load_ht_last",
     "save_ht_last",
+    "clear_ht_last",
     "build_day_sequences",
     "fit_horizon_ht_report",
 ]

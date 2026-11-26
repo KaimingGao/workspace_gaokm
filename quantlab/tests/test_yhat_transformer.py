@@ -23,9 +23,9 @@ class TestHeadSpec(unittest.TestCase):
         oo_r = get_head("oo_rank")
         self.assertEqual(oo_r.task_type, "rank")
         self.assertEqual(oo_r.status, "holdout_ready")
-        self.assertEqual(oo_r.loss, "mse")
+        self.assertEqual(oo_r.loss, "ranknet")
         tc_r = get_head("tc_rank")
-        self.assertEqual(tc_r.loss, "mse")
+        self.assertEqual(tc_r.loss, "ranknet")
         self.assertEqual(tc_r.status, "holdout_ready")
         from core.research.yhat_transformer.heads import assert_trainable
         from core.research.yhat_tf_desk import build_holdout_cli
@@ -605,40 +605,35 @@ class TestYhatModelSmoke(unittest.TestCase):
         finally:
             torch.set_num_threads(max(1, int(prev)))
 
-    def test_resolve_loss_unifies_to_mse(self):
+    def test_resolve_loss_regression_mse_rank_ranknet(self):
         from core.research.yhat_transformer.train import _is_rank_task, _resolve_loss
 
-        self.assertEqual(_resolve_loss("lambdarank"), "mse")
         self.assertEqual(_resolve_loss("mse"), "mse")
-        self.assertEqual(_resolve_loss("l2"), "mse")
-        self.assertEqual(_resolve_loss("huber"), "mse")
-        self.assertEqual(_resolve_loss("smooth_l1"), "mse")
-        self.assertTrue(_is_rank_task(task_type="rank", loss="mse"))
+        self.assertEqual(_resolve_loss("lambdarank", task_type="rank"), "ranknet")
+        self.assertEqual(_resolve_loss("listnet", task_type="rank"), "ranknet")
+        self.assertEqual(_resolve_loss("mse", task_type="rank"), "ranknet")
+        self.assertEqual(_resolve_loss("lambdarank"), "ranknet")
+        self.assertEqual(_resolve_loss("ranknet"), "ranknet")
+        self.assertTrue(_is_rank_task(task_type="rank", loss="ranknet"))
         self.assertTrue(_is_rank_task(task_type=None, loss="lambdarank"))
+        self.assertTrue(_is_rank_task(task_type=None, loss="listnet"))
         self.assertFalse(_is_rank_task(task_type="regression", loss="mse"))
 
-    def test_rank_mse_pushes_toward_dense_ranks(self):
-        """排序 MSE：分数贴近日内稠密名次时更小；逆序有梯度把高收益抬高。"""
+    def test_ranknet_prefers_correct_order(self):
+        """RankNet：同序比逆序更小；逆序有梯度把高收益抬高。"""
         import torch
 
-        from core.research.yhat_transformer.train import (
-            _average_ranks_torch,
-            _rank_mse_group_loss,
-        )
+        from core.research.yhat_transformer.train import _ranknet_group_loss
 
+        torch.manual_seed(0)
         y = torch.tensor([0.0, 1.0, 3.0, 8.0])
-        ranks = _average_ranks_torch(y)
-        self.assertTrue(
-            torch.allclose(ranks, torch.tensor([1.0, 2.0, 3.0, 4.0]))
-        )
-        aligned = ranks.clone().requires_grad_(True)
-        flipped = torch.tensor([4.0, 3.0, 2.0, 1.0], requires_grad=True)
-        loss_ok = _rank_mse_group_loss(aligned, y)
-        loss_bad = _rank_mse_group_loss(flipped, y)
+        aligned = torch.tensor([0.0, 1.0, 2.0, 3.0], requires_grad=True)
+        flipped = torch.tensor([3.0, 2.0, 1.0, 0.0], requires_grad=True)
+        loss_ok = _ranknet_group_loss(aligned, y, pair_mult=8)
+        loss_bad = _ranknet_group_loss(flipped, y, pair_mult=8)
         self.assertLess(float(loss_ok.detach()), float(loss_bad.detach()))
         loss_bad.backward()
         self.assertIsNotNone(flipped.grad)
-        # y 最高的名字当前分数最低，梯度应为负，下降才会把它抬上去。
         self.assertLess(float(flipped.grad[-1]), 0.0)
         self.assertGreater(float(flipped.grad[0]), 0.0)
 
@@ -680,7 +675,6 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
-        self.assertAlmostEqual(_resolve_listnet_weight("lambdarank", None), 0.1)
         self.assertAlmostEqual(_resolve_listnet_weight("mse", None), 0.1)
         self.assertEqual(_resolve_listnet_weight("mse", 0.0), 0.0)
 
@@ -716,35 +710,45 @@ class TestYhatModelSmoke(unittest.TestCase):
             self.assertEqual(id(param) in free, skip, msg=name)
             self.assertEqual(id(param) in decay, not skip, msg=name)
 
-    def test_rank_fused_listnet_mix(self):
-        """排序融合：稠密名次 MSE + λ·ListNet；λ=0 退化为纯名次 MSE。"""
+    def test_rank_fused_listnet_ranknet_mix(self):
+        """排序融合：RankNet + α·ListNet；α=0 纯 RankNet。"""
         import torch
 
         from core.research.yhat_transformer.train import (
             _listnet_batch_loss,
-            _rank_batch_loss,
             _rank_fused_batch_loss,
+            _ranknet_batch_loss,
+            _resolve_rank_listnet_tau,
+            _resolve_rank_listnet_weight,
         )
 
         dates = ["2024-01-02"] * 5
         y = torch.tensor([-1.0, 0.0, 0.5, 1.5, 2.0])
         pred = torch.tensor([0.2, -0.3, 0.1, 0.8, -0.5], requires_grad=True)
-        mse = _rank_batch_loss(pred, y, dates)
-        ln = _listnet_batch_loss(pred, y, dates)
+        torch.manual_seed(1)
+        rn = _ranknet_batch_loss(pred, y, dates)
+        torch.manual_seed(1)
         self.assertTrue(
             torch.allclose(
-                _rank_fused_batch_loss(pred, y, dates, listnet_weight=0.0),
-                mse,
+                _rank_fused_batch_loss(
+                    pred, y, dates, listnet_weight=0.0, tau_y=1.5, tau_s=1.5
+                ),
+                rn,
                 atol=1e-5,
             )
         )
+        ln = _listnet_batch_loss(pred, y, dates, tau_y=1.5, tau_s=1.5)
+        torch.manual_seed(1)
         fused = _rank_fused_batch_loss(
-            pred, y, dates, listnet_weight=0.1
+            pred, y, dates, listnet_weight=0.1, tau_y=1.5, tau_s=1.5
         )
-        expect = mse + 0.1 * ln
+        expect = rn + 0.1 * ln
         self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
+        self.assertAlmostEqual(_resolve_rank_listnet_weight(None), 0.1)
+        self.assertAlmostEqual(_resolve_rank_listnet_tau(None), 1.5)
+        self.assertEqual(_resolve_rank_listnet_weight(0.0), 0.0)
 
     def test_mean_daily_ndcg_perfect_order(self):
         from core.research.yhat_transformer.metrics import mean_daily_ndcg

@@ -54,6 +54,7 @@ class HorizonHtDeskTests(unittest.TestCase):
         from core.research.horizon_ht_desk import fit_horizon_ht_report
 
         # 空面板应在样本不足处失败，不依赖 torch
+        seen = []
         out = fit_horizon_ht_report(
             "t30",
             [],
@@ -67,9 +68,14 @@ class HorizonHtDeskTests(unittest.TestCase):
             },
             seq_len=20,
             holdout_trading_days=2,
+            log_cb=seen.append,
         )
         self.assertFalse(out.get("success"))
         self.assertIn("样本不足", str(out.get("error") or ""))
+        log = str(out.get("log_tail") or "")
+        self.assertIn("HorizonT seq", log)
+        self.assertIn("样本不足", log)
+        self.assertTrue(any(str(line).startswith("HorizonT seq") for line in seen))
 
 
 if __name__ == "__main__":

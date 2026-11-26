@@ -357,7 +357,7 @@
     </details>
   </section>
 
-  <!-- ŷ_oo_rank：布局对齐 ŷ_oo · 臂选 R/L/T（Ridge 名次 / ΛRank / T·MSE名次+ListNet）· Holdout Gate lift；名次门槛在回测 -->
+  <!-- ŷ_oo_rank：布局对齐 ŷ_oo · 臂选 R/L/T（Ridge 名次 / ΛRank / T·RankNet+ListNet）· Holdout Gate lift；名次门槛在回测 -->
   <section class="dashboard-section quant-section" id="quant-section-oo-rank" data-head-section="oo_rank" aria-labelledby="quant-section-oo-rank-title" hidden>
     <details class="quant-primary-fold" open data-head-panel="oo_rank">
       <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
@@ -429,7 +429,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>d_model</span><input data-param="d_model" type="number" min="16" step="8" value="128" aria-label="ŷ_oo_rank d_model" /></label>
                 <label class="quant-inline-num"><span>layers</span><input data-param="nlayers" type="number" min="1" max="6" step="1" value="2" aria-label="ŷ_oo_rank layers" /></label>
-                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_oo_rank loss" disabled><option value="mse" selected>mse</option></select></label>
+                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_oo_rank loss" disabled><option value="ranknet" selected>ranknet</option></select></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="R" hidden role="group" aria-label="Ridge">
@@ -560,7 +560,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>d_model</span><input data-param="d_model" type="number" min="16" step="8" value="128" aria-label="ŷ_τc_rank d_model" /></label>
                 <label class="quant-inline-num"><span>layers</span><input data-param="nlayers" type="number" min="1" max="6" step="1" value="2" aria-label="ŷ_τc_rank layers" /></label>
-                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_τc_rank loss" disabled><option value="mse" selected>mse</option></select></label>
+                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_τc_rank loss" disabled><option value="ranknet" selected>ranknet</option></select></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="R" hidden role="group" aria-label="Ridge">

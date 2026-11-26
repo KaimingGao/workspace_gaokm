@@ -668,6 +668,7 @@ class JobProgress:
         message: Optional[str] = None,
         pct: Optional[float] = None,
         job_id: Optional[str] = None,
+        log_line: Optional[str] = None,
     ) -> None:
         with self._lock:
             if job_id is not None and self._job.get("id") != job_id:
@@ -680,6 +681,17 @@ class JobProgress:
                 self._job["total"] = max(0, int(total))
             if message is not None:
                 self._job["message"] = message
+            if log_line is not None:
+                text = str(log_line).strip()
+                if text:
+                    prev = str(self._job.get("log_tail") or "")
+                    rows = prev.split("\n") if prev else []
+                    if not rows or rows[-1] != text:
+                        rows.append(text)
+                        # 与 Arm·T 状态日志尾部对齐，只留最近 200 行
+                        if len(rows) > 200:
+                            rows = rows[-200:]
+                        self._job["log_tail"] = "\n".join(rows)
             tot = int(self._job.get("total") or 0)
             cur = int(self._job.get("current") or 0)
             if pct is not None:

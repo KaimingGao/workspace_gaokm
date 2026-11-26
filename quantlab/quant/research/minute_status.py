@@ -78,16 +78,21 @@ def _minute_bar_hm(bar: Any) -> Optional[Tuple[int, int]]:
 
 
 def _minute_day_complete(day_bars: Optional[List[dict]]) -> bool:
-    """单日 5m 是否齐到收盘窗（末根≥14:55 或根数≥40）。"""
-    rows = [b for b in (day_bars or []) if isinstance(b, dict)]
-    if len(rows) < 2:
+    """单日 5m 是否齐窗。与 Ready 同口径：48 根、含 09:35、末根到 15:00、中间无缺。
+
+    末根停在 14:55（缺收盘槽）或只凑满 40 根，都不算齐。
+    """
+    from quant.research.bars_integrity import classify_minute_day
+
+    hms: List[str] = []
+    for bar in day_bars or []:
+        hm = _minute_bar_hm(bar)
+        if not hm:
+            continue
+        hms.append(f"{hm[0]:02d}:{hm[1]:02d}")
+    if len(hms) < 2:
         return False
-    if len(rows) >= 40:
-        return True
-    hm = _minute_bar_hm(rows[-1])
-    if not hm:
-        return False
-    return hm[0] > 14 or (hm[0] == 14 and hm[1] >= 55)
+    return classify_minute_day(hms, live=False) == "ok"
 
 
 def _minute_snapshot_for_code(code: str, *, period: str = DEFAULT_MINUTE_PERIOD) -> Optional[Dict[str, Any]]:
@@ -129,7 +134,7 @@ def minute_cache_ready(
 ) -> tuple[bool, Optional[Dict[str, Any]], str]:
     """本地分钟缓存是否已满足预热/强更，可跳过远端拉取。
 
-    Ready：最近 ``min_span_days`` 个交易日无缺（miss/head/tail/both/gap；盘中当日不算），
+    Ready：最近 ``min_span_days`` 个交易日无缺（miss/head/tail/both/gap；盘中当日不算，停牌日不算），
     且 ``fetched_at`` 未过期、``date_max`` 够新。
     返回 ``(ready, snapshot, reason)``；reason 为 ``ready`` | ``missing`` | ``gap`` | ``stale`` | ``date_max_old``。
     """
@@ -491,7 +496,10 @@ def expected_minute_asof(*, now: Optional[datetime] = None) -> str:
 def _minute_fetched_today(
     fetched_at: Any, *, now: Optional[datetime] = None
 ) -> bool:
-    """本地仓 ``fetched_at`` 是否落在今天（日历日）；增量补齐同日只拉一次。"""
+    """本地仓 ``fetched_at`` 是否落在今天（日历日）。
+
+    只说明今天打过远端，不说明期望会话日已经齐。凌晨预拉通常只覆盖到上一交易日。
+    """
     s = str(fetched_at or "").strip()
     if not s:
         return False
@@ -511,9 +519,11 @@ def _minute_topup_core(
     workers: int = DEFAULT_TOPUP_WORKERS,
     progress_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """观察池 5m 增量补齐：今日已拉且会话齐窗才跳过；缺尾（如只到 10:00）强制补拉。
+    """观察池 5m 增量补齐：期望会话日已齐（48 根，含 15:00）且今日已拉才跳过。
 
-    跨度 ≥ ``min_span_days``（默认 20）且末根已对齐也跳过。该阈值不截断本地仓。
+    末根停在上一交易日，当日缺 15:00，或近窗里还有缺根，强制补拉（不因凌晨已拉过而跳过）。
+    跨度 ≥ ``min_span_days``（默认 20）、末根已对齐、当日已齐、近窗也无缺，才跳过。该阈值不截断本地仓。
+    停牌日不计入近窗缺口。
     新浪窗口固定（约 41 个交易日）。
 
     远端走 ``fetch_a_minute_bars_isolated``：单票子进程里落盘，队列只回根数，超时 kill。
@@ -525,9 +535,11 @@ def _minute_topup_core(
     from core.data.policy import (
         minute_isolated_timeout_sec,
         minute_warmup_pace_sec,
+        minute_warmup_ready_min_span_days,
         minute_warmup_workers,
     )
     from core.platform.schedule_jobs import format_minute_progress
+    from quant.research.bars_integrity import minute_windows_clean
 
     watch = [str(c).strip() for c in (codes or []) if str(c).strip()]
     if not watch:
@@ -537,6 +549,9 @@ def _minute_topup_core(
     min_span = max(1, int(min_span_days or DEFAULT_TOPUP_SPAN_DAYS))
     expected = expected_minute_asof()
     now = datetime.now()
+    clean_map = minute_windows_clean(
+        watch, days=minute_warmup_ready_min_span_days()
+    )
     # 与强更同一在途上限。多出来的 worker 参数夹到这个上限，避免一阵连发。
     worker_cap = minute_warmup_workers()
     n_workers = max(1, min(int(workers or worker_cap), worker_cap, len(watch)))
@@ -563,16 +578,20 @@ def _minute_topup_core(
         span = int(snap.get("span_days") or 0)
         date_max = str(snap.get("date_max") or "")[:10]
         on_expected = bool(expected and date_max and date_max >= expected)
-        # 会话缺尾：新浪近端强刷（有超时）
-        if on_expected and not bool(snap.get("session_complete")):
+        session_ok = bool(snap.get("session_complete"))
+        bare = "".join(ch for ch in str(code) if ch.isdigit())[-6:]
+        window_ok = bool(
+            clean_map.get(str(code).strip()) or clean_map.get(bare)
+        )
+        # 期望日未对齐、当日未齐，或近窗还有缺根：强制打远端。
+        # 凌晨预拉的 date_max 仍是上一交易日，fetched_at 落在今天也不能跳过。
+        if not on_expected or not session_ok or not window_ok:
             return code, "topup", True
-        # 同日已拉且会话齐窗：增量不再打远端；强更 5m 不受此限
+        # 同日已拉且期望会话日、近窗都已齐：增量不再打远端；强更 5m 不受此限
         if _minute_fetched_today(snap.get("fetched_at"), now=now):
             return code, "skip_today", False
-        if span >= min_span and on_expected:
-            return code, "skip", False
         if span >= min_span:
-            return code, "topup", False
+            return code, "skip", False
         return code, "full", False
 
     plans = [_plan(c) for c in watch]
@@ -717,8 +736,9 @@ def _minute_topup_core(
         "pace_stretched": pace.stretched,
         "errors": errors[:10],
         "note": (
-            f"增量补齐（L0） · 新浪 5 分钟 JSON，不拉日线 · 今日已拉且齐窗跳过 · 跨度≥{min_span}日且末根对齐跳过 · "
-            f"缺尾补拉 · 不截断本地仓 · 子进程隔离 · {n_workers} 并发 · "
+            f"增量补齐（L0） · 新浪 5 分钟 JSON，不拉日线 · 今日已拉且当日 48 根齐、近窗无缺才跳过 · "
+            f"跨度≥{min_span}日且末根对齐跳过 · 停在上一交易日、只到 14:55 或近窗缺根会补拉 · "
+            f"不截断本地仓 · 子进程隔离 · {n_workers} 并发 · "
             f"开工间隔 {pace.base:g}s"
             + (f"（失败后已拉长到 {pace.pace_sec:g}s）" if pace.stretched else "")
             + (f" · 批上限 {int(batch_timeout)}s" if to_fetch else "")
@@ -736,7 +756,7 @@ def refresh_minute_only(
     """预热观察池 5m 分钟线（数据中心；不占用 schedule slot）。
 
     ``mode=full``：强更（Ready 跳过 + 新浪近端重拉）。
-    ``mode=topup``：增量补齐（今日已拉且齐窗、或跨度够且末根对齐则跳过；缺尾补拉）。
+    ``mode=topup``：增量补齐（期望会话日 48 根齐、近窗无缺，且今日已拉，或跨度够且末根对齐，才跳过；停在上一交易日、只到 14:55，或近窗缺根，会补拉）。
     """
     from core.platform.schedule_jobs import _minute_warmup_core
 

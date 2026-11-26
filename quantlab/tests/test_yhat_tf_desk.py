@@ -184,6 +184,9 @@ class TestYhatTfHardenParams(unittest.TestCase):
         oo, warns = harden_fit_params("oo", {"loss": "mae", "lr": 5e-4})
         self.assertEqual(oo["loss"], "mse")
         self.assertTrue(any("loss:" in w and "mae→mse" in w for w in warns))
+        oo_rank, rank_warns = harden_fit_params("oo_rank", {"loss": "mae"})
+        self.assertEqual(oo_rank["loss"], "ranknet")
+        self.assertTrue(any("mae→ranknet" in w for w in rank_warns))
         from core.research.yhat_tf_desk import factory_scope
 
         with factory_scope("L"):
@@ -1306,6 +1309,9 @@ class TestYhatTfDesk(unittest.TestCase):
                     "--head oo_rank",
                     st0["scheme"]["per_head"]["oo_rank"]["script"] or "",
                 )
+                self.assertEqual(st0["scheme"]["per_head"]["oo"]["loss"], "mse")
+                self.assertEqual(st0["scheme"]["per_head"]["oo_rank"]["loss"], "ranknet")
+                self.assertEqual(st0["scheme"]["per_head"]["tc_rank"]["loss"], "ranknet")
                 st_l = desk_status(factory="L")
                 self.assertEqual(st_l["package"], "yhat_l")
                 self.assertEqual(st_l["scheme"]["per_head"]["oo"]["loss"], "l2")
@@ -1988,6 +1994,15 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertIn("ŷ_τ90", html_hl)
         self.assertIn('data-ht-param="seq_len"', html_ht)
         self.assertIn("/yhat-hl", html_ht)
+        self.assertEqual(html_ht.count("α_τh · 100"), 5)
+        self.assertEqual(html_ht.count("yhat-tf-feat-fixed"), 5)
+        self.assertNotIn('data-ht-param-radio="seq_feat_set"', html_ht)
+        self.assertNotIn("core · 61", html_ht)
+        self.assertNotIn("full · 218", html_ht)
+        from core.research.horizon_ridge import _horizon_ridge_config
+
+        for head in ("t30", "t45", "t60", "t75", "t90"):
+            self.assertEqual(len(_horizon_ridge_config(head)["z_features"]), 100)
         self.assertFalse(
             os.path.exists(os.path.join(root, "web/static/js/yhat_horizon.js")),
             "旧 yhat_horizon.js 兼容层已删；/yhat-h 只做 302",
@@ -2202,6 +2217,8 @@ class TestYhatTfPageWiring(unittest.TestCase):
             f"T: {{ holdout: {ARM_T_HOLDOUT}, lookback: {{ oo: {ARM_T_LOOKBACK}, tc: {ARM_T_LOOKBACK}, oo_rank: {ARM_T_LOOKBACK}, tc_rank: {ARM_T_LOOKBACK} }} }}",
             hub_js_src,
         )
+        self.assertEqual(hub_js_src.count('loss: "mse"'), 2)
+        self.assertEqual(hub_js_src.count('loss: "ranknet"'), 2)
         # 四头字段对齐：模型 d_model/layers/loss · 训练 batch/epochs/T采样%；仅 τc* 多 tau_end
         # nhead/mlp/dropout/lr 不进页面（CLI/草稿可配）
         self.assertIn("T采样%", html)
@@ -2240,6 +2257,9 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertNotIn("function readArms", js_src)
         self.assertNotIn("function applyArms", js_src)
         self.assertNotIn("function parseArms", js_src)
+        self.assertIn("CS rank · RankNet+ListNet", html)
+        self.assertEqual(html.count('option value="ranknet" selected>ranknet</option>'), 2)
+        self.assertEqual(html.count('option value="mse" selected>mse</option>'), 2)
         for head in ("oo", "tc", "oo_rank", "tc_rank"):
             panel = html.split(f'data-head-panel="{head}"', 1)[1].split(
                 "data-head-panel=", 1
@@ -2256,6 +2276,12 @@ class TestYhatTfPageWiring(unittest.TestCase):
                 "seq_len",
             ):
                 self.assertIn(f'data-param="{key}"', panel, msg=f"{head}.{key}")
+            want_loss = "ranknet" if head.endswith("_rank") else "mse"
+            self.assertIn(
+                f'<option value="{want_loss}" selected>{want_loss}</option>',
+                panel,
+                msg=f"{head}.loss_option",
+            )
             self.assertIn('type="checkbox" data-pool="pool"', panel, msg=f"{head}.pool")
             self.assertIn('data-pool="hs300"', panel, msg=f"{head}.hs300")
             self.assertNotIn("yhat-tf-arm-picks", panel, msg=f"{head}.no_arm_picks")
@@ -2296,6 +2322,8 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertIn("再点一次展开全部四头", yhat_js)
         self.assertIn('viewMode = "all"', yhat_js)
         self.assertNotIn("yhat-tf-toggle-view", yhat_js)
+        self.assertIn("ranknet（+α·ListNet）", yhat_js)
+        self.assertIn('return "ranknet"', yhat_js)
         self.assertIn("function currentFitMetrics", yhat_js)
         self.assertIn("function setFitInfoNote", yhat_js)
         self.assertIn(

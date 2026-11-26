@@ -2075,7 +2075,7 @@ class HorizonL1StitchTests(unittest.TestCase):
                 "head": "t30",
             },
         ), mock.patch(
-            "core.research.horizon_ridge.fit_horizon_dual_report",
+            "core.research.horizon_ridge.fit_horizon_lgb_report",
             return_value=dict(dual),
         ), mock.patch(
             "core.research.horizon_ridge.save_ridge_last_report",

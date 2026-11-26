@@ -9621,10 +9621,14 @@ body[data-page="quant"] .page-main,
 body[data-page="yhat_l"] .quant-page,
 body[data-page="yhat_t"] .quant-page,
 body[data-page="yhat_r"] .quant-page,
+body[data-page="yhat_hl"] .quant-page,
+body[data-page="yhat_ht"] .quant-page,
 body[data-page="yhat_bt"] .quant-page,
 body[data-page="yhat_l"] .page-main ,
 body[data-page="yhat_t"] .page-main,
 body[data-page="yhat_r"] .page-main ,
+body[data-page="yhat_hl"] .page-main ,
+body[data-page="yhat_ht"] .page-main ,
 body[data-page="yhat_bt"] .page-main {
   --sys-desk-r: 2px;
   --sys-r-tier1: var(--sys-desk-r);
@@ -13327,6 +13331,8 @@ body[data-page="quant"] .quant-page .quant-rg-card .quant-rg-kpi.is-bad .quant-p
 body[data-page="yhat_l"] .quant-page > .dashboard-section.quant-section ,
 body[data-page="yhat_t"] .quant-page > .dashboard-section.quant-section,
 body[data-page="yhat_r"] .quant-page > .dashboard-section.quant-section ,
+body[data-page="yhat_hl"] .quant-page > .dashboard-section.quant-section ,
+body[data-page="yhat_ht"] .quant-page > .dashboard-section.quant-section ,
 body[data-page="yhat_bt"] .quant-page > .dashboard-section.quant-section {
   display: flex;
   flex-direction: column;
@@ -13356,6 +13362,8 @@ body[data-page="yhat_bt"] .quant-page > .dashboard-section.quant-section {
 body[data-page="yhat_l"] .dashboard-head.quant-head.yhat-tf-head ,
 body[data-page="yhat_t"] .dashboard-head.quant-head.yhat-tf-head,
 body[data-page="yhat_r"] .dashboard-head.quant-head.yhat-tf-head ,
+body[data-page="yhat_hl"] .dashboard-head.quant-head.yhat-tf-head ,
+body[data-page="yhat_ht"] .dashboard-head.quant-head.yhat-tf-head ,
 body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head {
   position: relative;
   display: flex;
@@ -13371,6 +13379,8 @@ body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head {
 body[data-page="yhat_l"] .yhat-tf-head .dashboard-head-text ,
 body[data-page="yhat_t"] .yhat-tf-head .dashboard-head-text,
 body[data-page="yhat_r"] .yhat-tf-head .dashboard-head-text ,
+body[data-page="yhat_hl"] .yhat-tf-head .dashboard-head-text ,
+body[data-page="yhat_ht"] .yhat-tf-head .dashboard-head-text ,
 body[data-page="yhat_bt"] .yhat-tf-head .dashboard-head-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -13379,14 +13389,20 @@ body[data-page="yhat_bt"] .yhat-tf-head .dashboard-head-text {
 body[data-page="yhat_l"] .yhat-tf-head .quant-head-actions > .quant-desk-badge,
 body[data-page="yhat_t"] .yhat-tf-head .quant-head-actions > .quant-desk-badge,
 body[data-page="yhat_r"] .yhat-tf-head .quant-head-actions > .quant-desk-badge,
+body[data-page="yhat_hl"] .yhat-tf-head .quant-head-actions > .quant-desk-badge,
+body[data-page="yhat_ht"] .yhat-tf-head .quant-head-actions > .quant-desk-badge,
 body[data-page="yhat_bt"] .yhat-tf-head .quant-head-actions > .quant-desk-badge,
 body[data-page="yhat_l"] .yhat-tf-head .quant-head-actions > .quant-desk-guard,
 body[data-page="yhat_t"] .yhat-tf-head .quant-head-actions > .quant-desk-guard,
 body[data-page="yhat_r"] .yhat-tf-head .quant-head-actions > .quant-desk-guard,
+body[data-page="yhat_hl"] .yhat-tf-head .quant-head-actions > .quant-desk-guard,
+body[data-page="yhat_ht"] .yhat-tf-head .quant-head-actions > .quant-desk-guard,
 body[data-page="yhat_bt"] .yhat-tf-head .quant-head-actions > .quant-desk-guard,
 body[data-page="yhat_l"] .yhat-tf-head .quant-head-actions > .dialog-btn ,
 body[data-page="yhat_t"] .yhat-tf-head .quant-head-actions > .dialog-btn,
 body[data-page="yhat_r"] .yhat-tf-head .quant-head-actions > .dialog-btn ,
+body[data-page="yhat_hl"] .yhat-tf-head .quant-head-actions > .dialog-btn ,
+body[data-page="yhat_ht"] .yhat-tf-head .quant-head-actions > .dialog-btn ,
 body[data-page="yhat_bt"] .yhat-tf-head .quant-head-actions > .dialog-btn {
   box-sizing: border-box;
   display: inline-flex;
@@ -13407,6 +13423,8 @@ body[data-page="yhat_bt"] .yhat-tf-head .quant-head-actions > .dialog-btn {
 body[data-page="yhat_l"] .yhat-tf-head .quant-desk-badge ,
 body[data-page="yhat_t"] .yhat-tf-head .quant-desk-badge,
 body[data-page="yhat_r"] .yhat-tf-head .quant-desk-badge ,
+body[data-page="yhat_hl"] .yhat-tf-head .quant-desk-badge ,
+body[data-page="yhat_ht"] .yhat-tf-head .quant-desk-badge ,
 body[data-page="yhat_bt"] .yhat-tf-head .quant-desk-badge {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
@@ -13416,6 +13434,8 @@ body[data-page="yhat_bt"] .yhat-tf-head .quant-desk-badge {
 body[data-page="yhat_l"] .yhat-tf-head .quant-desk-guard ,
 body[data-page="yhat_t"] .yhat-tf-head .quant-desk-guard,
 body[data-page="yhat_r"] .yhat-tf-head .quant-desk-guard ,
+body[data-page="yhat_hl"] .yhat-tf-head .quant-desk-guard ,
+body[data-page="yhat_ht"] .yhat-tf-head .quant-desk-guard ,
 body[data-page="yhat_bt"] .yhat-tf-head .quant-desk-guard {
   color: var(--ink-2);
   background: color-mix(in srgb, var(--ink) 3%, var(--surface));
@@ -13428,6 +13448,8 @@ body[data-page="yhat_bt"] .yhat-tf-head .quant-desk-guard {
 body[data-page="yhat_l"] .dashboard-head.quant-head.yhat-tf-head.is-compact ,
 body[data-page="yhat_t"] .dashboard-head.quant-head.yhat-tf-head.is-compact,
 body[data-page="yhat_r"] .dashboard-head.quant-head.yhat-tf-head.is-compact ,
+body[data-page="yhat_hl"] .dashboard-head.quant-head.yhat-tf-head.is-compact ,
+body[data-page="yhat_ht"] .dashboard-head.quant-head.yhat-tf-head.is-compact ,
 body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head.is-compact {
   padding-top: 3px;
   padding-bottom: 5px;
@@ -13438,6 +13460,8 @@ body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head.is-compact {
 body[data-page="yhat_l"] .dashboard-head.quant-head.yhat-tf-head.is-compact::before ,
 body[data-page="yhat_t"] .dashboard-head.quant-head.yhat-tf-head.is-compact::before,
 body[data-page="yhat_r"] .dashboard-head.quant-head.yhat-tf-head.is-compact::before ,
+body[data-page="yhat_hl"] .dashboard-head.quant-head.yhat-tf-head.is-compact::before ,
+body[data-page="yhat_ht"] .dashboard-head.quant-head.yhat-tf-head.is-compact::before ,
 body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head.is-compact::before {
   content: "";
   position: absolute;
@@ -13782,6 +13806,8 @@ body[data-page="quant"] .quant-page [data-head-section] {
 body[data-page="yhat_l"] ,
 body[data-page="yhat_t"],
 body[data-page="yhat_r"] ,
+body[data-page="yhat_hl"] ,
+body[data-page="yhat_ht"] ,
 body[data-page="yhat_bt"] {
   --ytf-pad-x: 12px;
   --ytf-pad-y: 10px;
@@ -14138,7 +14164,7 @@ body[data-page="yhat_bt"] {
 .yhat-tf-hparams > .yhat-tf-param-group--model { grid-area: 2 / 1; }
 .yhat-tf-hparams > .yhat-tf-param-group--train { grid-area: 2 / 2; }
 
-/* 因子厂没有实验/训练两格。L 只剩数据一组。R 同一行：左 Ridge，右数据，等宽。 */
+/* 因子厂 L / Horizon·L 只剩数据一组。R 同一行：左 Ridge，右数据。Horizon·T 跟 Arm·T：四格。 */
 .yhat-tf-page[data-factory="L"] .quant-card-head--fit .quant-fit-params.yhat-tf-run-config {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -14161,6 +14187,22 @@ body[data-page="yhat_bt"] {
   grid-area: 1 / 1;
   border-right: 1px solid var(--line);
   border-bottom: 0;
+}
+
+/* Horizon·L：对齐 Arm·L，数据组独占整行 */
+.yhat-tf-page[data-factory="HL"] .quant-card-head--fit .quant-fit-params.yhat-tf-run-config {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.yhat-tf-page[data-factory="HL"] .yhat-tf-hparams > .yhat-tf-param-group--data {
+  grid-area: 1 / 1;
+  border-bottom: 0;
+  border-right: 0;
+}
+
+/* Horizon·T：实验 | 数据 / 模型 | 训练 */
+.yhat-tf-page[data-factory="HT"] .quant-card-head--fit .quant-fit-params.yhat-tf-run-config {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .yhat-tf-run-config > .yhat-tf-protocol,
@@ -14207,6 +14249,123 @@ body[data-page="yhat_bt"] {
 .yhat-tf-param-fields {
   display: grid;
   gap: 0;
+}
+
+/* Horizon 页前缀滑条：与研究枢纽 fit 行同一套网格，不走 pill 壳 */
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider {
+  grid-column: 1 / -1;
+  display: flex;
+  width: auto;
+  height: auto;
+  min-height: var(--ytf-row-h);
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--ytf-line-soft);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: var(--q-fs-caption, 0.75rem);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field {
+  display: grid;
+  grid-template-columns: var(--ytf-label-w) minmax(0, 1fr) 56px auto;
+  justify-content: start;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  padding: 0;
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field .quant-tau-end-slider-lab {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: var(--q-fs-micro, 0.6875rem);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field .quant-tau-end-range {
+  -webkit-appearance: none;
+  appearance: none;
+  grid-column: 3;
+  justify-self: end;
+  width: 56px;
+  min-width: 56px;
+  max-width: 56px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field .quant-tau-end-range:focus {
+  outline: none;
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field .quant-tau-end-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--sys-r-full, 999px);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ytf-accent, var(--accent, #2563eb)) 55%, var(--line)),
+    color-mix(in srgb, var(--ink-3) 28%, var(--line))
+  );
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field .quant-tau-end-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ytf-accent, var(--accent, #2563eb)) 70%, #1d4ed8);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field .quant-tau-end-range::-moz-range-track {
+  height: 4px;
+  border-radius: var(--sys-r-full, 999px);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ytf-accent, var(--accent, #2563eb)) 55%, var(--line)),
+    color-mix(in srgb, var(--ink-3) 28%, var(--line))
+  );
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field .quant-tau-end-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ytf-accent, var(--accent, #2563eb)) 70%, #1d4ed8);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
+.yhat-tf-page .yhat-tf-param-fields > .quant-tau-end-slider--field output {
+  grid-column: 4;
+  justify-self: end;
+  min-width: 0;
+  margin: 0;
+  padding-right: 2px;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--q-fs-body, 0.8125rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: right;
 }
 
 .yhat-tf-param-fields .quant-inline-num {
@@ -14379,7 +14538,7 @@ body[data-page="yhat_bt"] {
 }
 
 .yhat-tf-fit-params .quant-inline-num input[type="text"],
-.yhat-tf-fit-params .quant-inline-num select[data-param] {
+.yhat-tf-fit-params .quant-inline-num select {
   box-sizing: border-box;
   width: 100%;
   height: var(--sys-desk-chip-h);
@@ -14397,7 +14556,7 @@ body[data-page="yhat_bt"] {
   caret-color: var(--accent, #1890ff);
 }
 
-.yhat-tf-fit-params .quant-inline-num select[data-param] {
+.yhat-tf-fit-params .quant-inline-num select {
   width: calc(9.5ch + 18px);
   max-width: 100%;
   justify-self: end;
@@ -14414,13 +14573,19 @@ body[data-page="yhat_bt"] {
   background-repeat: no-repeat;
 }
 
+.yhat-tf-fit-params .quant-inline-num select:disabled {
+  cursor: default;
+  opacity: 1;
+  color: var(--ink);
+}
+
 .yhat-tf-fit-params .quant-inline-num:focus-within {
   border-bottom-color: color-mix(in srgb, var(--accent, #1890ff) 55%, var(--line));
 }
 
 .yhat-tf-fit-params .quant-inline-num input[type="number"]:focus,
 .yhat-tf-fit-params .quant-inline-num input[type="text"]:focus,
-.yhat-tf-fit-params .quant-inline-num select[data-param]:focus {
+.yhat-tf-fit-params .quant-inline-num select:focus {
   outline: none;
 }
 
@@ -14529,8 +14694,9 @@ body[data-page="yhat_bt"] {
   box-shadow: none;
 }
 
-/* Arm·L 数据组独占整行，按钮不要被拉满。宽高与 Arm·R 右半列的池子按钮一致，并贴齐右缘。 */
-.yhat-tf-page[data-factory="L"] .yhat-tf-param-fields .yhat-tf-pool-picks {
+/* Arm·L / Horizon·L：数据组独占整行，按钮不要被拉满。宽高与 Arm·R 右半列的池子按钮一致，并贴齐右缘。 */
+.yhat-tf-page[data-factory="L"] .yhat-tf-param-fields .yhat-tf-pool-picks,
+.yhat-tf-page[data-factory="HL"] .yhat-tf-param-fields .yhat-tf-pool-picks {
   justify-self: end;
   width: calc(50% - (var(--ytf-label-w) / 2) - 4px - var(--ytf-pad-x));
 }
@@ -14632,8 +14798,7 @@ body[data-page="yhat_bt"] {
   font-weight: 650;
 }
 
-.yhat-tf-protocol-row .yhat-tf-seq-picks,
-.yhat-tf-protocol-row .yhat-tf-factor-picks {
+.yhat-tf-protocol-row .yhat-tf-seq-picks {
   width: 100%;
 }
 
@@ -14669,6 +14834,11 @@ body[data-page="yhat_bt"] {
   justify-content: center;
   width: 100%;
   border-radius: var(--sys-r-tier4);
+}
+
+.yhat-tf-protocol-row .yhat-tf-seg > .yhat-tf-feat-fixed {
+  grid-column: 2;
+  cursor: default;
 }
 
 .yhat-tf-protocol-row:has(input[data-param="seq_len"]):hover,
@@ -15071,7 +15241,12 @@ body[data-page="yhat_bt"] {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-.yhat-tf-arm-metrics--five > div {
+.yhat-tf-arm-metrics--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.yhat-tf-arm-metrics--five > div,
+.yhat-tf-arm-metrics--three > div {
   padding: 7px 8px;
 }
 
@@ -15243,6 +15418,8 @@ body[data-page="yhat_bt"] {
 body[data-page="yhat_l"] .yhat-tf-page .dialog-btn.primary ,
 body[data-page="yhat_t"] .yhat-tf-page .dialog-btn.primary,
 body[data-page="yhat_r"] .yhat-tf-page .dialog-btn.primary ,
+body[data-page="yhat_hl"] .yhat-tf-page .dialog-btn.primary ,
+body[data-page="yhat_ht"] .yhat-tf-page .dialog-btn.primary ,
 body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.primary {
   background: var(--accent);
   color: #fff;
@@ -15252,6 +15429,8 @@ body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.primary {
 body[data-page="yhat_l"] .yhat-tf-page .dialog-btn.primary:hover:not(:disabled) ,
 body[data-page="yhat_t"] .yhat-tf-page .dialog-btn.primary:hover:not(:disabled),
 body[data-page="yhat_r"] .yhat-tf-page .dialog-btn.primary:hover:not(:disabled) ,
+body[data-page="yhat_hl"] .yhat-tf-page .dialog-btn.primary:hover:not(:disabled) ,
+body[data-page="yhat_ht"] .yhat-tf-page .dialog-btn.primary:hover:not(:disabled) ,
 body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.primary:hover:not(:disabled) {
   background: var(--accent-hover, var(--accent));
 }
@@ -15259,6 +15438,8 @@ body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.primary:hover:not(:disabled)
 body[data-page="yhat_l"] .yhat-tf-page .dialog-btn.warn ,
 body[data-page="yhat_t"] .yhat-tf-page .dialog-btn.warn,
 body[data-page="yhat_r"] .yhat-tf-page .dialog-btn.warn ,
+body[data-page="yhat_hl"] .yhat-tf-page .dialog-btn.warn ,
+body[data-page="yhat_ht"] .yhat-tf-page .dialog-btn.warn ,
 body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.warn {
   background: var(--warn, #f59e0b);
   color: #fff;
@@ -15268,6 +15449,8 @@ body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.warn {
 body[data-page="yhat_l"] .yhat-tf-page .dialog-btn.warn:hover:not(:disabled) ,
 body[data-page="yhat_t"] .yhat-tf-page .dialog-btn.warn:hover:not(:disabled),
 body[data-page="yhat_r"] .yhat-tf-page .dialog-btn.warn:hover:not(:disabled) ,
+body[data-page="yhat_hl"] .yhat-tf-page .dialog-btn.warn:hover:not(:disabled) ,
+body[data-page="yhat_ht"] .yhat-tf-page .dialog-btn.warn:hover:not(:disabled) ,
 body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.warn:hover:not(:disabled) {
   box-shadow: none;
   transform: none;
@@ -15276,6 +15459,8 @@ body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.warn:hover:not(:disabled) {
 body[data-page="yhat_l"] .yhat-tf-page .dialog-btn.secondary:hover:not(:disabled) ,
 body[data-page="yhat_t"] .yhat-tf-page .dialog-btn.secondary:hover:not(:disabled),
 body[data-page="yhat_r"] .yhat-tf-page .dialog-btn.secondary:hover:not(:disabled) ,
+body[data-page="yhat_hl"] .yhat-tf-page .dialog-btn.secondary:hover:not(:disabled) ,
+body[data-page="yhat_ht"] .yhat-tf-page .dialog-btn.secondary:hover:not(:disabled) ,
 body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.secondary:hover:not(:disabled) {
   box-shadow: none;
   transform: none;
@@ -15284,6 +15469,8 @@ body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn.secondary:hover:not(:disable
 body[data-page="yhat_l"] .yhat-tf-page .dialog-btn:disabled ,
 body[data-page="yhat_t"] .yhat-tf-page .dialog-btn:disabled,
 body[data-page="yhat_r"] .yhat-tf-page .dialog-btn:disabled ,
+body[data-page="yhat_hl"] .yhat-tf-page .dialog-btn:disabled ,
+body[data-page="yhat_ht"] .yhat-tf-page .dialog-btn:disabled ,
 body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn:disabled {
   opacity: 1;
   border-color: var(--line);
@@ -15298,6 +15485,8 @@ body[data-page="yhat_bt"] .yhat-tf-page .dialog-btn:disabled {
 body[data-page="yhat_l"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disabled ,
 body[data-page="yhat_t"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disabled,
 body[data-page="yhat_r"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disabled ,
+body[data-page="yhat_hl"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disabled ,
+body[data-page="yhat_ht"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disabled ,
 body[data-page="yhat_bt"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disabled {
   background: var(--accent);
   border-color: var(--accent);
@@ -15854,8 +16043,9 @@ body[data-page="yhat_bt"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disa
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  /* 五头保持一行，避免 3+2；窄屏再在 720 断成两列 */
   .yhat-h-page .yhat-h-head-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
@@ -15941,6 +16131,8 @@ body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head {
 
 .yhat-tf-page[data-factory="L"] .yhat-tf-arm-grid,
 .yhat-tf-page[data-factory="T"] .yhat-tf-arm-grid,
-.yhat-tf-page[data-factory="R"] .yhat-tf-arm-grid {
+.yhat-tf-page[data-factory="R"] .yhat-tf-arm-grid,
+.yhat-tf-page[data-factory="HL"] .yhat-tf-arm-grid,
+.yhat-tf-page[data-factory="HT"] .yhat-tf-arm-grid {
   grid-template-columns: 1fr;
 }

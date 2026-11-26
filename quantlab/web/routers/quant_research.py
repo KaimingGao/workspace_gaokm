@@ -519,6 +519,7 @@ def quant_t30_ridge(body: T30RidgeRequest) -> Dict[str, Any]:
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
+        feature_set=body.feature_set,
         ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
@@ -557,6 +558,7 @@ def quant_t45_ridge(body: T45RidgeRequest) -> Dict[str, Any]:
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
+        feature_set=body.feature_set,
         ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
@@ -595,6 +597,7 @@ def quant_t60_ridge(body: T60RidgeRequest) -> Dict[str, Any]:
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
+        feature_set=body.feature_set,
         ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
@@ -633,6 +636,7 @@ def quant_t75_ridge(body: T75RidgeRequest) -> Dict[str, Any]:
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
+        feature_set=body.feature_set,
         ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
@@ -671,6 +675,7 @@ def quant_t90_ridge(body: T90RidgeRequest) -> Dict[str, Any]:
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
+        feature_set=body.feature_set,
         ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
@@ -712,6 +717,7 @@ def quant_yhat_ht_fit(head: str, body: YhatHtFitRequest) -> Dict[str, Any]:
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
+        feature_set=body.feature_set,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
         tau_hm=body.tau_hm,
@@ -723,6 +729,8 @@ def quant_yhat_ht_fit(head: str, body: YhatHtFitRequest) -> Dict[str, Any]:
         d_model=body.d_model,
         nlayers=body.nlayers,
         epochs=body.epochs,
+        batch_size=body.batch_size,
+        t_sample_pct=body.t_sample_pct,
     )
     try:
         if body.sync:
@@ -740,6 +748,30 @@ def quant_yhat_ht_model(head: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"unknown head: {head}")
     try:
         return deps.quant.get_yhat_ht_model(h)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.delete("/api/quant/yhat-ht/{head}/versions")
+def quant_yhat_ht_delete_version(head: str) -> Dict[str, Any]:
+    """删 Horizon·T 验证草稿（当前仅 last）。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    try:
+        return deps.quant.delete_yhat_ht_last(h)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.delete("/api/quant/yhat-hl/{head}/versions")
+def quant_yhat_hl_delete_version(head: str) -> Dict[str, Any]:
+    """删 Horizon·L 研究草稿（``{head}_ridge_last_report.json``）；不动 live。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    try:
+        return deps.quant.delete_horizon_ridge_last(h)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 

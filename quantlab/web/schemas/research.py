@@ -233,6 +233,11 @@ class T30RidgeRequest(_CrossSectionZscore):
         le=MODEL_FIT_MAX_SIZE,
         description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）；拟合只读本地 5m 缓存、不拉远端",
     )
+    feature_set: str = Field(
+        default="pool",
+        max_length=16,
+        description="拟合宇宙：pool=观察池；hs300=沪深300成分",
+    )
     ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(
@@ -287,6 +292,11 @@ class T45RidgeRequest(_CrossSectionZscore):
         ge=2,
         le=MODEL_FIT_MAX_SIZE,
         description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）；拟合只读本地 5m 缓存、不拉远端",
+    )
+    feature_set: str = Field(
+        default="pool",
+        max_length=16,
+        description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
     ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
@@ -343,6 +353,11 @@ class T60RidgeRequest(_CrossSectionZscore):
         le=MODEL_FIT_MAX_SIZE,
         description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）；拟合只读本地 5m 缓存、不拉远端",
     )
+    feature_set: str = Field(
+        default="pool",
+        max_length=16,
+        description="拟合宇宙：pool=观察池；hs300=沪深300成分",
+    )
     ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(
@@ -397,6 +412,11 @@ class T75RidgeRequest(_CrossSectionZscore):
         ge=2,
         le=MODEL_FIT_MAX_SIZE,
         description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）；拟合只读本地 5m 缓存、不拉远端",
+    )
+    feature_set: str = Field(
+        default="pool",
+        max_length=16,
+        description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
     ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
@@ -505,10 +525,9 @@ class MinuteRefreshRequest(BaseModel):
 
     period: str = Field(default="5", description="分钟周期；默认 5m")
     watching_limit: int = Field(default=MODEL_FIT_MAX_SIZE, ge=3, le=MODEL_FIT_MAX_SIZE)
-    min_span_days: int = Field(default=40, ge=10, le=120)
     mode: str = Field(
         default="full",
-        description="full=强更（新浪近端）；topup=增量补齐",
+        description="full=强更（已 Ready 跳过）；topup=增量补齐（近窗缺根会再拉）",
     )
     sync: bool = Field(
         default=False,
@@ -525,6 +544,11 @@ class T90RidgeRequest(_CrossSectionZscore):
         ge=2,
         le=MODEL_FIT_MAX_SIZE,
         description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）；拟合只读本地 5m 缓存、不拉远端",
+    )
+    feature_set: str = Field(
+        default="pool",
+        max_length=16,
+        description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
     ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
@@ -581,6 +605,11 @@ class YhatHtFitRequest(_CrossSectionZscore):
         le=MODEL_FIT_MAX_SIZE,
         description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）",
     )
+    feature_set: str = Field(
+        default="pool",
+        max_length=16,
+        description="拟合宇宙：pool=观察池；hs300=沪深300成分",
+    )
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(default="5", max_length=4)
     holdout_trading_days: int = Field(default=20, ge=0, le=60)
@@ -595,6 +624,13 @@ class YhatHtFitRequest(_CrossSectionZscore):
     d_model: int = Field(default=64, ge=16, le=256)
     nlayers: int = Field(default=2, ge=1, le=4)
     epochs: int = Field(default=10, ge=1, le=40)
+    batch_size: int = Field(default=256, ge=16, le=4096)
+    t_sample_pct: float = Field(
+        default=100.0,
+        ge=0.1,
+        le=100.0,
+        description="相对 Holdout 训练段采样 %；100=不截断",
+    )
     sync: bool = Field(
         default=False,
         description="true=同步跑（单测）；默认入队 GET /api/jobs/yhat-ht-{head}",

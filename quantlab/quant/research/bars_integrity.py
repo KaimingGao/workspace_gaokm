@@ -358,6 +358,20 @@ def classify_minute_day_stats(
     return "ok"
 
 
+def minute_miss_is_halt(
+    *,
+    has_daily_in_window: bool,
+    daily_that_day: bool,
+    is_latest: bool,
+) -> bool:
+    """这一日没有分钟，也不算 Ready 缺口。
+
+    窗内其他交易日有日 K、这一日没有日 K、且不是最新收盘日：停牌或尚未上市。
+    最新收盘日不豁免，避免当天分钟还没拉就被当成停牌。
+    """
+    return bool(has_daily_in_window) and not bool(daily_that_day) and not bool(is_latest)
+
+
 def minute_windows_clean(
     codes: Sequence[str],
     *,
@@ -367,6 +381,7 @@ def minute_windows_clean(
     """最近 ``days`` 个交易日是否都齐。盘中当日不算缺。
 
     缺指 miss / head / tail / both / gap。没有收盘日可查时为 False。
+    停牌日（见 ``minute_miss_is_halt``）不算缺。
     """
     from core.market.calendar import resolve_session_date
     from core.store import bars_backend
@@ -387,12 +402,17 @@ def minute_windows_clean(
     closed = [d for d in dates if not (live and d == live)]
     hms = _sqlite_sets(bare, dates, minute=True)
     by_code = hms if isinstance(hms, dict) else {}
+    daily_raw = _sqlite_sets(bare, closed, minute=False) if closed else {}
+    daily = daily_raw if isinstance(daily_raw, dict) else {}
+    latest = closed[-1] if closed else ""
     out: Dict[str, bool] = {}
     for code in bare:
         by_day = by_code.get(code) or {}
         if not closed:
             out[code] = False
             continue
+        traded = daily.get(code) or set()
+        has_daily = bool(traded)
         ok = True
         for d in closed:
             val = by_day.get(d)
@@ -400,9 +420,16 @@ def minute_windows_clean(
                 cell = val
             else:
                 cell = classify_minute_day(val or set(), live=False)
-            if cell != "ok":
-                ok = False
-                break
+            if cell == "ok":
+                continue
+            if cell == "miss" and minute_miss_is_halt(
+                has_daily_in_window=has_daily,
+                daily_that_day=d in traded,
+                is_latest=(d == latest),
+            ):
+                continue
+            ok = False
+            break
         out[code] = ok
         orig = orig_of.get(code)
         if orig and orig != code:

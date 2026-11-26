@@ -197,12 +197,14 @@ function normalizeLoss(raw) {
   const key = String(raw || "")
     .trim()
     .toLowerCase();
-  // Arm·T 四头统一 mse（旧稿 lambdarank 收回）；L/R 由 scrub / desk 另锁。
+  // Arm·T：回归 mse；排序 ranknet（+α·ListNet）。L/R 由 scrub / desk 另锁。
   if (pageFactory === "L") {
     if (key === "lambdarank") return "lambdarank";
     if (key === "l2") return "l2";
   }
   if (pageFactory === "R") return "ridge";
+  if (key === "listnet" || key === "ranknet") return "ranknet";
+  if (key === "lambdarank" || key === "rank_mse") return "ranknet";
   return "mse";
 }
 

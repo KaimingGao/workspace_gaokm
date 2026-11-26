@@ -104,5 +104,57 @@ class BarsIntegrityTests(unittest.TestCase):
         self.assertEqual(clamp_integrity_days(60), 60)
         self.assertEqual(clamp_integrity_days(200), 90)
 
+    def test_halt_day_does_not_block_ready_window(self):
+        from unittest.mock import patch
+
+        from quant.research.bars_integrity import minute_miss_is_halt, minute_windows_clean
+
+        self.assertTrue(
+            minute_miss_is_halt(
+                has_daily_in_window=True, daily_that_day=False, is_latest=False
+            )
+        )
+        self.assertFalse(
+            minute_miss_is_halt(
+                has_daily_in_window=True, daily_that_day=False, is_latest=True
+            )
+        )
+        self.assertFalse(
+            minute_miss_is_halt(
+                has_daily_in_window=False, daily_that_day=False, is_latest=False
+            )
+        )
+
+        dates = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"]
+        ok_days = {"2026-11-24": "ok", "2026-11-25": "ok", "2026-11-26": "ok"}
+
+        def _sets(codes, days, *, minute):
+            if minute:
+                return {
+                    "000892": dict(ok_days),  # 11-23 无分钟
+                    "603389": {**ok_days, "2026-11-23": "gap"},
+                    "600000": {"2026-11-23": "ok", "2026-11-24": "ok", "2026-11-25": "ok"},
+                }
+            return {
+                "000892": {"2026-11-24", "2026-11-25", "2026-11-26"},
+                "603389": set(dates),
+                "600000": {"2026-11-23", "2026-11-24", "2026-11-25"},
+            }
+
+        with patch("core.store.bars_backend", return_value="sqlite"), patch(
+            "core.market.calendar.resolve_session_date", return_value="2026-11-26"
+        ), patch(
+            "quant.research.bars_integrity.recent_trading_days", return_value=dates
+        ), patch(
+            "quant.research.bars_integrity._live_date", return_value=""
+        ), patch(
+            "quant.research.bars_integrity._sqlite_sets", side_effect=_sets
+        ):
+            out = minute_windows_clean(["000892", "603389", "600000"], days=4)
+        self.assertTrue(out["000892"])
+        self.assertFalse(out["603389"])
+        self.assertFalse(out["600000"])
+
+
 if __name__ == "__main__":
     unittest.main()

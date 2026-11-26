@@ -124,6 +124,8 @@ export function installMinuteUi(q) {
     `${WARMUP_WORKERS} 并发 · 只走新浪 ${SINA_HINT} · 子进程单票≤45s（超时 kill 继续） · 开工间隔 ${WARMUP_PACE_SEC}s`;
   const FULL_WARMUP_HINT_RUNNING =
     `${FULL_WARMUP_HINT} · Ready% 为近 ${MIN_SPAN_DAYS} 个交易日无缺（≠ Job 进度）`;
+  const TOPUP_SKIP_HINT =
+    "今日已拉且当日 48 根齐、近窗无缺才跳过 · 停在上一交易日、只到 14:55 或近窗缺根会补拉";
 
   let inflight = null;
   let kpiInflight = null;
@@ -205,7 +207,7 @@ export function installMinuteUi(q) {
       `<div class="quant-bars-progress-fill" style="width:${width.toFixed(1)}%"></div>` +
       `</div>` +
       `<div class="quant-bars-progress-facts">${facts.map((f) => `<span>${f}</span>`).join("")}</div>` +
-      `<p class="quant-bars-progress-hint">增量补齐（L0）· 今日已拉且齐窗跳过 · 缺尾补拉</p>`;
+      `<p class="quant-bars-progress-hint">增量补齐（L0）· ${TOPUP_SKIP_HINT}</p>`;
   }
 
   function paintProgressFailed(job, errText) {
@@ -241,7 +243,7 @@ export function installMinuteUi(q) {
       tone: "primary",
       hideMessage: true,
       hint: topup
-        ? `增量补齐（L0） · 今日已拉/末根对齐则跳过 · 缺尾补拉 · 新浪固定窗 · ${TOPUP_WORKERS} 并发`
+        ? `增量补齐（L0） · ${TOPUP_SKIP_HINT} · 新浪固定窗 · ${TOPUP_WORKERS} 并发`
         : FULL_WARMUP_HINT,
     });
   }
@@ -311,7 +313,7 @@ export function installMinuteUi(q) {
       esc,
       mode: "running",
       hint: topup
-        ? `今日已拉且齐窗跳过 · 跨度≥20日且末根对齐跳过 · 缺尾补拉 · 新浪固定窗不截断 · ${TOPUP_WORKERS} 并发`
+        ? `${TOPUP_SKIP_HINT} · 跨度≥20日且末根对齐跳过 · 新浪固定窗不截断 · ${TOPUP_WORKERS} 并发`
         : FULL_WARMUP_HINT_RUNNING,
       extraFacts: l0ParsedFacts(parsed),
     });
@@ -886,7 +888,6 @@ export function installMinuteUi(q) {
         const body = {
           watching_limit: limit,
           period: "5",
-          min_span_days: MIN_SPAN_DAYS,
           mode: modeS,
         };
         const { ok, data, error } = await apiFetch("/api/quant/minute/refresh", {

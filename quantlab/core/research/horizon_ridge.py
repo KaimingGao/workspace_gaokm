@@ -1004,6 +1004,219 @@ def _backend_pack_from_report(
     return None
 
 
+def fit_horizon_lgb_report(
+    head: str,
+    stock_bars: Sequence[Dict[str, Any]],
+    *,
+    min_history: int = 12,
+    gap_trigger_pct: float = 2.0,
+    theme_boost: float = 1.5,
+    holdout_trading_days: int = 20,
+    use_theme_weights: bool = True,
+    tau_hm: str = "10:30",
+    tau_grid: Optional[Sequence[str]] = None,
+    cross_section_zscore: bool = True,
+    n_estimators: Optional[int] = None,
+    max_depth: Optional[int] = None,
+    learning_rate: Optional[float] = None,
+    subsample: Optional[float] = None,
+    enriched_panels: Optional[Sequence[Dict[str, Any]]] = None,
+    compact_panel: Optional[Dict[str, Any]] = None,
+    calendar_dates: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Horizon·L：仅 LightGBM（不再双训 Ridge）。
+
+    报告形状仍带 ``backends.tree`` / ``recommended_backend=tree``，兼容落盘与研究台。
+    """
+    from core.research.feature_standardize import reject_global_zscore
+    from core.research.horizon_compact import (
+        release_stock_bar_payloads,
+        take_calendar_and_release,
+    )
+    from core.research.horizon_tree import fit_horizon_tree_report
+    from core.research.materialize.consumer import MaterializeRequired
+
+    err_cs = reject_global_zscore(cross_section_zscore)
+    if err_cs:
+        return {"success": False, "ok": False, "error": err_cs, "task": str(head or "")}
+    cross_section_zscore = True
+
+    cfg = _horizon_ridge_config(head)
+    h = cfg["head"]
+    num = cfg["num"]
+
+    prepared = prepare_horizon_compact(
+        head,
+        stock_bars,
+        enriched_panels=enriched_panels,
+        compact_panel=compact_panel,
+        min_history=min_history,
+        gap_trigger_pct=gap_trigger_pct,
+        tau_hm=tau_hm,
+        tau_grid=tau_grid,
+    )
+    compact = prepared["compact"]
+    live_hm = str(prepared["live_hm"])
+    grid = list(prepared["tau_grid"] or [])
+
+    cal = (
+        list(calendar_dates)
+        if calendar_dates is not None
+        else take_calendar_and_release(stock_bars)
+    )
+    if calendar_dates is not None:
+        release_stock_bar_payloads(stock_bars)
+
+    tree_kw: Dict[str, Any] = dict(
+        min_history=min_history,
+        gap_trigger_pct=gap_trigger_pct,
+        theme_boost=theme_boost,
+        holdout_trading_days=holdout_trading_days,
+        use_theme_weights=use_theme_weights,
+        tau_hm=live_hm,
+        tau_grid=grid,
+        compact_panel=compact,
+        calendar_dates=cal,
+        skip_ridge_baseline=True,
+    )
+    if n_estimators is not None:
+        tree_kw["n_estimators"] = n_estimators
+    if max_depth is not None:
+        tree_kw["max_depth"] = max_depth
+    if learning_rate is not None:
+        tree_kw["learning_rate"] = learning_rate
+    if subsample is not None:
+        tree_kw["subsample"] = subsample
+
+    try:
+        tree_rep = fit_horizon_tree_report(head, stock_bars, **tree_kw)
+    except MaterializeRequired as exc:
+        payload = exc.to_dict() if hasattr(exc, "to_dict") else {}
+        return {
+            "success": False,
+            "ok": False,
+            "error_code": str(payload.get("error_code") or "materialize_required"),
+            "error": str(payload.get("error") or exc),
+            "hint": str(payload.get("hint") or "分钟线物化"),
+            "layer": str(payload.get("layer") or "l2"),
+            "clocks": payload.get("clocks"),
+            "task": f"{h}_ridge",
+            "tree_success": False,
+            "tree_error": str(payload.get("error") or exc),
+            "recommended_backend": "tree",
+            "backend": "tree",
+        }
+
+    if _is_materialize_tree_fail(tree_rep):
+        tree_err = str(tree_rep.get("error") or "请先物化 L2")
+        tree_hint = (
+            str(tree_rep.get("hint") or "").strip()
+            if isinstance(tree_rep, dict)
+            else ""
+        )
+        return {
+            "success": False,
+            "ok": False,
+            "error_code": str(
+                (tree_rep or {}).get("error_code") or "materialize_required"
+            ),
+            "error": tree_err,
+            "hint": tree_hint or "分钟线物化",
+            "layer": str((tree_rep or {}).get("layer") or "l2"),
+            "clocks": tree_rep.get("clocks") if isinstance(tree_rep, dict) else None,
+            "task": f"{h}_ridge",
+            "tree_success": False,
+            "tree_error": tree_err,
+            "recommended_backend": "tree",
+            "backend": "tree",
+        }
+
+    if not isinstance(tree_rep, dict) or not tree_rep.get("success"):
+        return {
+            "success": False,
+            "ok": False,
+            "error": (
+                tree_rep.get("error")
+                if isinstance(tree_rep, dict)
+                else "LightGBM fit failed"
+            ),
+            "task": f"{h}_ridge",
+            "tree_success": False,
+            "tree_error": (
+                tree_rep.get("error")
+                if isinstance(tree_rep, dict)
+                else "LightGBM fit failed"
+            ),
+            "recommended_backend": "tree",
+            "backend": "tree",
+        }
+
+    tree_rm = tree_rep.get("tree_return_model") or tree_rep.get("return_model")
+    if not isinstance(tree_rm, dict):
+        return {
+            "success": False,
+            "ok": False,
+            "error": "LightGBM 未产出 return_model",
+            "task": f"{h}_ridge",
+            "tree_success": False,
+            "recommended_backend": "tree",
+            "backend": "tree",
+        }
+
+    oos_tree = tree_rep.get("oos") if isinstance(tree_rep.get("oos"), dict) else {}
+    merged_oos: Dict[str, Any] = dict(oos_tree) if oos_tree else {}
+    if oos_tree:
+        merged_oos["tree"] = oos_tree
+    merged_oos["recommended_backend"] = "tree"
+
+    backends: Dict[str, Any] = {
+        "tree": {
+            "return_model": tree_rm,
+            "return_model_research": tree_rm,
+        }
+    }
+    if isinstance(tree_rep.get("feature_importance"), list):
+        pack = dict(backends["tree"])
+        rm_t = dict(tree_rm)
+        rm_t["feature_importance"] = tree_rep.get("feature_importance")
+        pack["return_model"] = rm_t
+        pack["return_model_research"] = rm_t
+        backends["tree"] = pack
+        tree_rm = rm_t
+
+    report: Dict[str, Any] = dict(tree_rep)
+    report.update(
+        {
+            "task": f"{h}_ridge",
+            "schema": cfg["schema"],
+            "backend": "tree",
+            "recommended_backend": "tree",
+            "backends": backends,
+            "oos": merged_oos,
+            "return_model": tree_rm,
+            "return_model_research": tree_rm,
+            "tree_return_model": tree_rm,
+            "ridge_oos": None,
+            "tree_oos": oos_tree or None,
+            "delta_vs_ridge": None,
+            "tree_success": True,
+            "tree_error": None,
+            "skip_ridge_baseline": True,
+            "note": (
+                f"ŷ_τ{num} LightGBM（Horizon·L；不再双训 Ridge）。"
+                "特征包 alpha_τh；进 ŷ_τw 投票；不进 fuse。"
+            ),
+        }
+    )
+    from core.signal.factors.alpha_th import alpha_th_report_meta
+
+    if not report.get("feature_pack"):
+        n_ath = len(tuple(cfg.get("ath_features") or ()))
+        report.update(alpha_th_report_meta(n_alpha_th_features=n_ath))
+    report["promote_gate"] = horizon_promote_gate(report)
+    return report
+
+
 def fit_horizon_dual_report(
     head: str,
     stock_bars: Sequence[Dict[str, Any]],
@@ -1025,13 +1238,9 @@ def fit_horizon_dual_report(
     compact_panel: Optional[Dict[str, Any]] = None,
     calendar_dates: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
-    """同窗双训 LightGBM + Ridge（**串行**：先 Ridge 再 LightGBM）；Holdout AUC 择优（打平→ridge）。
+    """遗留：同窗双训 LightGBM + Ridge；Holdout AUC 择优。
 
-    产出 ``backends`` / ``recommended_backend``；顶层 ``return_model`` 为胜出侧。
-    LightGBM / Ridge 同 X（alpha_τh）。面板只建一次（或传入 ``enriched_panels`` /
-    ``compact_panel``），折 float64 后共用；分钟线与日线 ``bars`` 在抽日历后释放。
-    Ridge 走紧凑矩阵（无 dict 物化）；树腿 ``skip_ridge_baseline`` 复用本函数 Ridge OOS。
-    拟合固定日截面 Z；``cross_section_zscore=False`` 已下线。
+    Horizon·L 正式路径已改为 :func:`fit_horizon_lgb_report`（仅 LightGBM）。
     """
     from core.research.feature_standardize import reject_global_zscore
     from core.research.horizon_compact import (
@@ -1362,6 +1571,34 @@ def load_ridge_last_report(head: str) -> Optional[Dict[str, Any]]:
     if not isinstance(doc.get("return_model"), dict):
         return None
     return doc
+
+
+def clear_ridge_last_report(head: str) -> Dict[str, Any]:
+    """删 Horizon·L 研究草稿 ``{head}_ridge_last_report.json``；不动 live 套槽。"""
+    h = _horizon_ridge_config(head)["head"]
+    path = ridge_last_report_path(h)
+    removed = False
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+            removed = True
+        except OSError as exc:
+            return {
+                "success": False,
+                "ok": False,
+                "error": f"删除失败: {exc}",
+                "head": h,
+                "path": path,
+            }
+    _RIDGE_MODEL_CACHE.pop(h, None)
+    return {
+        "success": True,
+        "ok": True,
+        "head": h,
+        "removed": removed,
+        "path": path,
+        "note": "已清除研究草稿；执行槽未动" if removed else "无研究草稿",
+    }
 
 
 def load_ridge_model(head: str, *, role: Optional[str] = None) -> Optional[Dict[str, Any]]:

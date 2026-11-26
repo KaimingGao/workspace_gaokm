@@ -7,6 +7,17 @@ from datetime import datetime
 from unittest.mock import patch
 
 
+def _windows_all_clean(codes, **_kwargs):
+    out = {}
+    for code in codes or []:
+        text = str(code).strip()
+        out[text] = True
+        bare = "".join(ch for ch in text if ch.isdigit())[-6:]
+        if bare:
+            out[bare] = True
+    return out
+
+
 class TestMinuteStatus(unittest.TestCase):
     def test_build_status_counts(self):
         from quant.research.minute_status import build_minute_status
@@ -270,6 +281,9 @@ class TestMinuteStatus(unittest.TestCase):
             "quant.research.minute_status._minute_snapshot_for_code",
             side_effect=_snap,
         ), patch(
+            "quant.research.bars_integrity.minute_windows_clean",
+            side_effect=_windows_all_clean,
+        ), patch(
             "adapters.market.minute_history.fetch_a_minute_bars_isolated",
             side_effect=_fetch,
         ):
@@ -323,6 +337,9 @@ class TestMinuteStatus(unittest.TestCase):
             "quant.research.minute_status._minute_snapshot_for_code",
             side_effect=_snap,
         ), patch(
+            "quant.research.bars_integrity.minute_windows_clean",
+            side_effect=_windows_all_clean,
+        ), patch(
             "adapters.market.minute_history.fetch_a_minute_bars_isolated",
             side_effect=_fetch,
         ):
@@ -336,6 +353,100 @@ class TestMinuteStatus(unittest.TestCase):
         self.assertEqual(out["bootstrapped"], 1)
         self.assertEqual(set(calls), {"000001", "300750"})
         self.assertNotIn("600050", calls)
+
+    def test_minute_day_complete_requires_close_slot(self):
+        """Ready 要 48 根含 15:00。只到 14:55 不算齐，否则增量会把缺收盘的票跳过。"""
+        from quant.research.bars_integrity import FIVE_MINUTE_SLOTS
+        from quant.research.minute_status import _minute_day_complete
+
+        def _bars(slots):
+            return [
+                {"datetime": f"2026-11-26 {hm}:00", "date": "2026-11-26", "close": 1.0}
+                for hm in slots
+            ]
+
+        self.assertFalse(_minute_day_complete(_bars(FIVE_MINUTE_SLOTS[:-1])))
+        self.assertTrue(_minute_day_complete(_bars(FIVE_MINUTE_SLOTS)))
+        self.assertFalse(_minute_day_complete(_bars(FIVE_MINUTE_SLOTS[:40])))
+
+    def test_topup_refetches_when_today_pull_misses_session(self):
+        """凌晨已拉过、末根仍停在上一交易日：盘后增量必须再拉，不能因 fetched_at 在今天就跳过。"""
+        from quant.research.minute_status import _minute_topup_core
+
+        today = datetime.now().strftime("%Y-%m-%dT00:19:03")
+
+        def _snap(code: str, *, period: str = "5"):
+            return {
+                "span_days": 81,
+                "date_max": "2026-11-25",
+                "bar_count": 4000,
+                "fetched_at": today,
+                "session_complete": True,
+                "last_bar_hm": "15:00",
+            }
+
+        calls = []
+
+        def _fetch(code, **kwargs):
+            calls.append((code, kwargs.get("use_cache")))
+            return [{"date": "2026-11-26 15:00:00"}], {"ok": True}
+
+        with patch(
+            "quant.research.minute_status.expected_minute_asof",
+            return_value="2026-11-26",
+        ), patch(
+            "quant.research.minute_status._minute_snapshot_for_code",
+            side_effect=_snap,
+        ), patch(
+            "adapters.market.minute_history.fetch_a_minute_bars_isolated",
+            side_effect=_fetch,
+        ):
+            out = _minute_topup_core(codes=["000001"], workers=1)
+        self.assertEqual(out["skipped_today"], 0)
+        self.assertEqual(out["topped"], 1)
+        self.assertEqual(out.get("refreshed_truncated"), 1)
+        self.assertEqual(calls, [("000001", False)])
+
+    def test_topup_refetches_when_ready_window_has_gap(self):
+        """当天 48 根已齐且今天拉过，但近窗还有缺根：增量仍要补，不能当成已齐跳过。"""
+        from quant.research.minute_status import _minute_topup_core
+
+        today = datetime.now().strftime("%Y-%m-%dT15:10:00")
+        expected = datetime.now().strftime("%Y-%m-%d")
+
+        def _snap(code: str, *, period: str = "5"):
+            return {
+                "span_days": 80,
+                "date_max": expected,
+                "bar_count": 4000,
+                "fetched_at": today,
+                "session_complete": True,
+                "last_bar_hm": "15:00",
+            }
+
+        calls = []
+
+        def _fetch(code, **kwargs):
+            calls.append((code, kwargs.get("use_cache")))
+            return [{"date": f"{expected} 15:00:00"}], {"ok": True}
+
+        with patch(
+            "quant.research.minute_status.expected_minute_asof",
+            return_value=expected,
+        ), patch(
+            "quant.research.minute_status._minute_snapshot_for_code",
+            side_effect=_snap,
+        ), patch(
+            "quant.research.bars_integrity.minute_windows_clean",
+            return_value={"603389": False},
+        ), patch(
+            "adapters.market.minute_history.fetch_a_minute_bars_isolated",
+            side_effect=_fetch,
+        ):
+            out = _minute_topup_core(codes=["603389"], workers=1)
+        self.assertEqual(out["skipped_today"], 0)
+        self.assertEqual(out["topped"], 1)
+        self.assertEqual(calls, [("603389", False)])
 
     def test_topup_refreshes_truncated_session_even_if_fetched_today(self):
         from quant.research.minute_status import _minute_topup_core
@@ -374,6 +485,9 @@ class TestMinuteStatus(unittest.TestCase):
         ), patch(
             "quant.research.minute_status._minute_snapshot_for_code",
             side_effect=_snap,
+        ), patch(
+            "quant.research.bars_integrity.minute_windows_clean",
+            side_effect=_windows_all_clean,
         ), patch(
             "adapters.market.minute_history.fetch_a_minute_bars_isolated",
             side_effect=_fetch,

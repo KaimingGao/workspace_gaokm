@@ -3739,7 +3739,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn('list="quant-fit-tau-end-ticks-hz"', panel)
         self.assertIn("formatHorizonFitErrorMessage", js)
         self.assertIn("isHorizonMaterializeFail", js)
-        self.assertIn("双训中止 · 请先", js)
+        self.assertIn("训练中止 · 请先", js)
         # τc 默认 09:30（value=0）；τ* 默认 11:00（value=17）
         self.assertRegex(
             panel,

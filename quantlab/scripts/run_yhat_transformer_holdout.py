@@ -1732,6 +1732,8 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         "patience": report.get("patience"),
         "val_frac": report.get("val_frac"),
         "listnet_weight": report.get("listnet_weight"),
+        "rank_listnet_weight": report.get("rank_listnet_weight"),
+        "rank_listnet_tau": report.get("rank_listnet_tau"),
         **span,
     }
     if report.get("ndcg_k") is not None:
@@ -2236,7 +2238,7 @@ def _run_holdout(args: argparse.Namespace) -> int:
     args.factory = factory
     from core.research.yhat_tf_desk import loss_for_factory
 
-    # 日志和 Arm·T 训练都读这一份。L=l2/lambdarank，R=ridge；T 锁名 mse（排序 MSE 标签=稠密名次，再融 ListNet）。
+    # 日志和 Arm·T 训练都读这一份。L=l2/lambdarank，R=ridge；T 回归 mse、排序 RankNet+α·ListNet。
     args.loss = loss_for_factory(head_spec, "T" if factory == "LT" else factory)
     if "T" in arms:
         from core.research.yhat_tf_desk import resolve_arm_t_lr

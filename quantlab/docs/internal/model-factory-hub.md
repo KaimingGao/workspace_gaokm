@@ -190,7 +190,7 @@ Holdout OOS 之外，还要看这版模型的历史回测收益。每个成功�
 |--|--|--|
 | LightGBM / LambdaRank | 数据：Holdout、训练窗。ŷ_τc / ŷ_τc_rank 另有前缀 | 因子表 |
 | Ridge | 数据，另加 λ | 系数表 |
-| Arm·T | 实验、数据、训练、模型与工厂同一套，可改。loss 四头统一 mse（排序头 MSE 标签=日内稠密名次，再 +λ·ListNet） | 运行台：排序头 Rank IC、ICIR、NDCG@30、Top10% y；回归头 MSE、Rank IC、ICIR、命中、Top10% y。无因子表 |
+| Arm·T | 实验、数据、训练、模型与工厂同一套，可改。回归 mse；排序 RankNet+0.1·ListNet | 运行台：排序头 Rank IC、ICIR、NDCG@30、Top10% y；回归头 MSE、Rank IC、ICIR、命中、Top10% y。无因子表 |
 
 ŷ_τc 在枢纽的 id 是 `tau`，工厂是 `tc`，卡上做这一层映射。ŷ_τ30…90 和回测中心不进这张卡。当前页 `data-quant-recipe="transformer"`。四头各自从 Arm·R / Arm·L / Arm·T 里三选一，选择落在 `live/yhat_hub/arms.json`，缺省全是 T。卡上没有「研究 | 执行」切换，也不铺研究浅蓝。按钮是「拟合研究」「拟合执行」，调用所选工厂的 `start_holdout_fit`。Arm·T 参数与工厂一致（采样 100%、oo 与 τc 都用 full、Holdout 60、四头训练窗 1000、截面沪深300）。Arm·L / Arm·R 用该厂默认窗长（oo 600、τc 120、两条排序头 700、Holdout 20），池子是大池或沪深300，Arm·R 另有 λ。换臂时，训练窗和 Holdout 仍等于上一臂默认值的才改成新臂默认，改过的数字保留。指标从该厂状态画到运行台。每头研究框与执行框各一行。研究框与该臂模型中心同一列表（`suite=research`），执行框只收执行套（`suite=live`）。回测中心的版本列表与研究框同一范围。可预览、可删除。历史回测按头读取对应工厂里已启用、且带权重的版本。
 

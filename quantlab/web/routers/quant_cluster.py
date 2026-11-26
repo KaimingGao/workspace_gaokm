@@ -147,7 +147,7 @@ def quant_minute_status(
 def quant_minute_refresh(body: MinuteRefreshRequest) -> Dict[str, Any]:
     """预热观察池 5m 分钟线；默认后台 Job（``GET /api/jobs/minute-refresh``）。
 
-    ``mode=topup``：增量补齐（预演调仓日常用）；``mode=full``：强更全窗口。
+    ``mode=topup``：增量补齐（预演调仓日常用；近窗缺根会再拉）；``mode=full``：强更（已 Ready 跳过）。
     """
     kwargs = dict(
         watching_limit=body.watching_limit,
