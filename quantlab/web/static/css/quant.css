@@ -13638,6 +13638,17 @@ body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head.is-compact::be
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
+/* Horizon 版本框宽度跟 Arm（.yhat-tf-version-btn min 24rem）；仅收紧行内列距 */
+.yhat-h-page .yhat-tf-version-item {
+  grid-template-columns: 6.2rem minmax(5.2rem, auto) minmax(0, 1fr) auto;
+  column-gap: 10px;
+}
+
+.yhat-h-page .yhat-tf-version-stamp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .quant-page .quant-desk-view-bar {
   display: flex;
   align-items: center;

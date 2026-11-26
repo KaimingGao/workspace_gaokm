@@ -582,6 +582,9 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 | **API** | `/api/quant/t{N}-ridge` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}` |
 | **落盘** | 套槽 `t{N}_ridge_model*.json`（人审启用在枢纽） | `live/yhat_ht/{head}/last.json`（一期不写 live） |
 | **启用** | 研究枢纽套槽 | 一期验证轨；增益后再人审晋级 |
+| **缺 L1/L2** | 拟合只读；`materialize_required` → console「请先物化」 | 同左（`@consume_materialized`） |
+| **运行台** | Job `log_tail` 回放建面板 / L1 / 训练；失败也刷 console | 同左 |
+| **版本名时间** | `fitted_at`（UTC）→ 本地时区短戳（`shortStamp` / `localFitStamp`） | 同左 |
 
 ### `/yhat-bt` 回测中心
 

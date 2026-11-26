@@ -1218,6 +1218,110 @@ class HorizonL1StitchTests(unittest.TestCase):
         self.assertAlmostEqual(float(panel["metas"][0]["price_tau30"]), 10.3)
         self.assertNotIn("minute_bars", panel)
 
+    def test_stitch_reuses_shorter_lake_when_fit_longer(self):
+        """物化短窗（5m 够格）、拟合长窗：湖 bars 为真后缀时整包复用。"""
+        import tempfile
+        from unittest.mock import patch
+
+        from core.research.feature_lake import write_stock_panel
+        from core.research.horizon_l1 import (
+            horizon_tau_clock_fingerprint,
+            try_stitch_horizon_l1_panel,
+        )
+        from core.research.incremental_panel import stem_extra_meta
+        from core.research.lake_bridge import family_for_tc
+        from tests.conftest import _panel_bars as _bars
+
+        full = _bars(40, seed=5)
+        lake_bars = full[-16:]
+        clock = "10:30"
+        names = ["f1", "f2"]
+        dates = [str(b["date"])[:10] for b in lake_bars]
+        meta = stem_extra_meta(lake_bars)
+        fp = horizon_tau_clock_fingerprint(
+            lake_bars,
+            clock,
+            min_history=2,
+            include_alpha_tc=True,
+            include_alpha_th=True,
+            bars_fp=meta["bars_fp"],
+        )
+        X = np.asarray([[float(i), float(i) + 0.5] for i in range(len(dates))])
+        y = np.asarray([0.1] * len(dates))
+        M = np.column_stack(
+            [
+                np.full(len(dates), 1030.0),
+                np.full(len(dates), 11.0),
+                np.full(len(dates), 11.3),
+                np.full(len(dates), np.nan),
+                np.full(len(dates), np.nan),
+                np.full(len(dates), np.nan),
+                np.full(len(dates), np.nan),
+            ]
+        )
+        m_names = [
+            "tau_hm",
+            "price_tau",
+            "price_tau30",
+            "price_tau45",
+            "price_tau60",
+            "price_tau75",
+            "price_tau90",
+        ]
+        meta["m_names"] = list(m_names)
+        prev = {
+            "QUANTLAB_FEATURE_LAKE_DIR": os.environ.get("QUANTLAB_FEATURE_LAKE_DIR"),
+            "QUANTLAB_FEATURE_LAKE": os.environ.get("QUANTLAB_FEATURE_LAKE"),
+        }
+        tmp = tempfile.TemporaryDirectory()
+        os.environ["QUANTLAB_FEATURE_LAKE_DIR"] = tmp.name
+        os.environ["QUANTLAB_FEATURE_LAKE"] = "1"
+        try:
+            self.assertTrue(
+                write_stock_panel(
+                    family_for_tc(tau_hm=clock),
+                    "300751",
+                    dates=dates,
+                    X=X,
+                    names=names,
+                    fingerprint=fp,
+                    y=y,
+                    extra_meta=meta,
+                    M=M,
+                    m_names=m_names,
+                )
+            )
+            with patch(
+                "core.research.materialize.horizon_names.horizon_l1_feature_names",
+                return_value=names,
+            ), patch(
+                "core.research.panel_matrix._tc_matrix_seed_names",
+                return_value=names,
+            ):
+                panel = try_stitch_horizon_l1_panel(
+                    "300751",
+                    full,
+                    [clock],
+                    min_history=2,
+                    include_alpha_tc=True,
+                    include_alpha_th=True,
+                )
+        finally:
+            for k, v in prev.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            tmp.cleanup()
+        self.assertIsNotNone(panel)
+        assert panel is not None
+        self.assertTrue(panel.get("l1_stitched"))
+        self.assertEqual(len(panel["xs"]), len(lake_bars))
+        self.assertEqual(panel["dates"][0], str(lake_bars[0]["date"])[:10])
+        self.assertAlmostEqual(float(panel["metas"][0]["price_tau"]), 11.0)
+        self.assertAlmostEqual(float(panel["metas"][0]["price_tau30"]), 11.3)
+        self.assertNotIn("minute_bars", panel)
+
     def test_stitch_keeps_other_clock_when_one_fails(self):
         """某一钟读盘失败时留下其余钟，命中过半仍算 L1。"""
         from core.research.horizon_l1 import try_stitch_horizon_l1_panel
@@ -1869,6 +1973,55 @@ class HorizonL1StitchTests(unittest.TestCase):
         self.assertIn("分钟线物化", str(payload.get("error") or ""))
         self.assertEqual(payload.get("hint"), "分钟线物化")
         self.assertTrue((payload.get("request") or {}).get("do_l1_tau_grid"))
+        load_min.assert_not_called()
+        build_panels.assert_not_called()
+
+    def test_horizon_t_fit_entry_returns_materialize_required_when_l1_cold(self):
+        """Horizon·T UI/Job 入口：@consume_materialized 把 cold 收成返回体（不啃 5m）。"""
+        from quant.services.quant_service_factors import QuantFactorMixin
+
+        svc = QuantFactorMixin()
+        with mock.patch(
+            "core.research_universe.resolve_model_fit_codes",
+            return_value={
+                "ok": True,
+                "codes": ["000001", "000002"],
+                "source": "watching",
+            },
+        ), mock.patch(
+            "core.research.materialize.cover_policy.resolve_fit_minute_covered_dates",
+            return_value=["2026-04-01", "2026-04-02"],
+        ), mock.patch(
+            "core.research.horizon_l1.probe_tau_grid_l1_coverage",
+            return_value={
+                "rate": 0.0,
+                "present": 10,
+                "with_meta": 0,
+                "n_probed": 2,
+                "n_slots": 36,
+                "cold": True,
+                "probe_ok": True,
+                "hint": "τ 网格 L1 热覆盖约 0%；请先跑分钟线「物化特征（L1/L2）」",
+                "lake_enabled": True,
+            },
+        ), mock.patch(
+            "core.store.load_minute_cache",
+        ) as load_min, mock.patch(
+            "core.research.tc_model_compact.build_tau_panels_from_bars",
+        ) as build_panels:
+            payload = svc.run_yhat_ht_experiment(
+                "t30",
+                watching_limit=2,
+                lookback=40,
+                tau_end_hm="11:00",
+                cross_section_zscore=True,
+            )
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload.get("error_code"), "materialize_required")
+        self.assertEqual(payload.get("reason"), "cold")
+        self.assertFalse(payload.get("success"))
+        self.assertIn("分钟线物化", str(payload.get("error") or ""))
+        self.assertEqual(payload.get("hint"), "分钟线物化")
         load_min.assert_not_called()
         build_panels.assert_not_called()
 

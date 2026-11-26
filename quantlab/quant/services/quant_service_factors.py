@@ -363,12 +363,15 @@ def _start_ridge_fit_job(
         tot_i = max(0, int(tot or 0))
         total = max(job_total, tot_i if tot_i > 1 else job_total)
         text = str(msg or message)
+        kind_s = str(kind or "")
+        # Horizon·L（*_ridge）与 Horizon·T（yhat-ht-*）都攒 log_tail，供运行台回放
+        keep_log = kind_s.startswith("yhat-ht-") or kind_s.endswith("_ridge")
         slot.update(
             current=max(0, int(cur or 0)),
             total=max(1, total),
             message=text,
             job_id=job_id,
-            log_line=text if str(kind).startswith("yhat-ht-") else None,
+            log_line=text if keep_log else None,
         )
 
     def _job_alive() -> bool:
@@ -2097,14 +2100,16 @@ class QuantFactorMixin:
         """泛化 ŷ_τ horizon：Horizon·L 仅 LightGBM；horizon ∈ {t30…t90}。
 
         ``structure="T"``：Horizon·T（序列 Transformer · BCE）；不写套槽。
+        产品入口须经 ``@consume_materialized``（``run_t*_ridge_experiment`` /
+        ``run_yhat_ht_experiment``）：cold / 探测失败 / L1 命中过低 →
+        ``materialize_required``，不整池静默啃 5m。脚本/单测未开只读时仍可
+        L1-first 后个别票回退本地 5m。
 
-        建面板 L1-first：``hz_*`` → stitch ``tc_HHMM``（日线指纹）→ 未命中再读本地 5m。
+        建面板：``hz_*`` → stitch ``tc_HHMM``（日线指纹）→ 未命中再读本地 5m。
         进度：``L1命中… · 5m回退…``；报告 ``timing.panel_s`` / ``l1_hit_rate``。
-        产品消费路径（fail-closed）：开跑前 ``l1_tau_coverage`` cold / 探测失败 /
-        湖关闭 → ``materialize_required``；建面板实际 L1 命中过低（含指纹 miss）
-        提前或收尾阻断，不整池啃 5m。面板数据超过 3GB，或进程当前占用超过
-        机器内存约六成时，任务停在「内存保护」并放掉已建面板。判定前先把
-        上一头拟合已归还的堆页交回系统，避免旧水位把下一头立刻停掉。
+        面板数据超过 3GB，或进程当前占用超过机器内存约六成时，任务停在
+        「内存保护」并放掉已建面板。判定前先把上一头拟合已归还的堆页交回系统，
+        避免旧水位把下一头立刻停掉。
         ``tau_end_hm``：训练前缀终点 09:35…11:00（ŷ_τ* 组滑条，与 ŷ_τc 独立；默认 11:00）。
         方案 B：窗头仅分钟钟，``09:30``/open 上抬为 09:35；不读日线 open Cube。
         日线与 ŷ_oo / ŷ_τc 同源（``load_portfolio_stock_bars``：本地仓够长则不补远端）。
@@ -2145,12 +2150,12 @@ class QuantFactorMixin:
         fit_log: List[str] = []
 
         def _progress(cur: int, tot: int, msg: str) -> None:
-            if ht_mode:
-                text = str(msg or "").strip()
-                if text and (not fit_log or fit_log[-1] != text):
-                    fit_log.append(text)
-                    if len(fit_log) > 200:
-                        del fit_log[:-200]
+            # L/T 共用：建面板 / 训练阶段文案进报告 log_tail，UI 运行台可回放
+            text = str(msg or "").strip()
+            if text and (not fit_log or fit_log[-1] != text):
+                fit_log.append(text)
+                if len(fit_log) > 200:
+                    del fit_log[:-200]
             if not callable(progress_cb):
                 return
             try:
@@ -2801,7 +2806,7 @@ class QuantFactorMixin:
         report["minute_codes_miss"] = minute_codes_miss
         report["minute_codes_universe"] = len(codes)
         report["minute_cache_only"] = True
-        if ht_mode and fit_log:
+        if fit_log:
             report["log_tail"] = "\n".join(fit_log)
         if not _job_alive():
             report["success"] = False
@@ -3215,7 +3220,6 @@ class QuantFactorMixin:
             note=note or "",
             holdout_trading_days=holdout_trading_days,
             cross_section_zscore=bool(cross_section_zscore),
-            structure="T",
             seq_len=int(seq_len or 20),
             d_model=int(d_model or 64),
             nlayers=int(nlayers or 2),
@@ -3228,7 +3232,8 @@ class QuantFactorMixin:
             kind=slot_name,
             message=f"ŷ_τ{hn} Transformer · BCE…",
             watching_limit=int(watching_limit or WATCHING_MAX_SIZE),
-            worker_fn=lambda progress_cb=None, job_alive_cb=None: self._run_horizon_ridge_experiment(
+            # structure=T 由 run_yhat_ht_experiment 固定；经 @consume_materialized
+            worker_fn=lambda progress_cb=None, job_alive_cb=None: self.run_yhat_ht_experiment(
                 horizon,
                 **kwargs,
                 progress_cb=progress_cb,
@@ -3236,11 +3241,14 @@ class QuantFactorMixin:
             ),
         )
 
+    @consume_materialized
     def run_yhat_ht_experiment(self, head: str, **kwargs):
+        """Horizon·T 拟合入口：只读 L1/L2；缺覆盖收成 ``materialize_required``。"""
+        # Job kwargs 也可能带 persist/structure；统一压成 T + 不写 live
+        kwargs["structure"] = "T"
+        kwargs["persist"] = False
         return self._run_horizon_ridge_experiment(
             str(head or "t30").strip().lower(),
-            structure="T",
-            persist=False,
             **kwargs,
         )
 

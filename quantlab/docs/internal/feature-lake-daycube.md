@@ -185,6 +185,8 @@ panel meta 额外写入：
 
 **物化写入 vs 拟合切片**：`try_slice_shorter_lookback(allow_end_lag=True)` 在 bars 末日与湖不一致时可只切双方交集、不重算。拟合 / 回测消费可以这样省算力。**物化写入**（`materialize_writer` → `allow_l1_end_lag()=False`）禁止这条短路：日线新于湖时必须重算写穿，否则 Job 仍报 ok、L1 却停在旧日，下游会出现「oo 缺 1 日」。τ L1 stitch / `horizon_l1` 同样走 `allow_l1_end_lag()`。写入路径尾窗 `collect_tail` 空行不得回旧矩阵（`try_incremental_merge`）。实现：`consumer.py` · `incremental_panel.py` · `tests/test_l1_release.py` · `tests/test_incremental_panel.py`。
 
+**ŷ_τ* stitch 双向旁路**（`horizon_l1._pack_fingerprint_miss`）：精确指纹 miss 时先试「湖短窗是拟合日线真后缀 → 整包复用」（5m 够格窗常短于日线 lookback），再试「湖长 / 拟合短 → `try_slice_shorter_lookback`」。两侧都要求口径（`spec_fp`）与湖一致且带 `M`/`price_tau*`。测试：`HorizonL1StitchTests.test_stitch_slices_shorter_fit_lookback` · `test_stitch_reuses_shorter_lake_when_fit_longer`。
+
 ### 4.2 bars topup 失效与 L2 回收
 
 `quant/research/bars_status.py` · `refresh_bars_only`：只对价量指纹变了的票调用 `invalidate_l1_many`。指纹未变不删 L1，也不动 L2。无 oo meta 但盘上仍有 tc*/hz_* 等 family 时，日线已动也失效。

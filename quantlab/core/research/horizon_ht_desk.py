@@ -16,11 +16,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from core.paths import LIVE_DIR
+from core.paths import YHAT_HT_DIR
 
 logger = logging.getLogger(__name__)
 
-YHAT_HT_DIR = os.path.join(LIVE_DIR, "yhat_ht")
 HT_HEADS = ("t30", "t45", "t60", "t75", "t90")
 
 

@@ -2,6 +2,12 @@
 
 import { apiFetch } from "./api_client.js";
 import { escapeHtml, formatApiDetail } from "./shared.js";
+import { tryMaterializeFailFromJob } from "./quant/horizon_job_fail.js";
+import {
+  buildHorizonVersionItem,
+  fillHorizonVersionSelect,
+  localFitStamp,
+} from "./quant/horizon_version_ui.js";
 import {
   createResearchParams,
   watchingPoolLimitReady,
@@ -170,21 +176,58 @@ function paintSideMetrics(root, tag, side) {
   setMetric(root, tag, "acc", fmtPct(hit));
 }
 
+function setConsoleHtml(el, text, html) {
+  if (el.textContent !== text) el.innerHTML = html;
+}
+
+function paintFitFailure(head, err) {
+  const message = err && err.message ? err.message : "拟合失败";
+  paintStatus(head, { state: "error", chip: "失败", message });
+  renderFitConsole(head, {
+    success: false,
+    error: message,
+    log_tail: err && err.logTail ? err.logTail : "",
+  });
+}
+
 function setArmLog(root, tag, lines) {
   const el = root?.querySelector(`[data-arm-log="${tag}"]`);
   if (!el) return;
   const text = Array.isArray(lines)
-    ? lines.filter((x) => String(x || "").trim()).join("\n")
-    : String(lines || "");
+    ? lines.map((x) => String(x ?? "")).filter((x) => x.trim()).join("\n")
+    : String(lines || "").trim();
+  const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   el.hidden = false;
-  el.textContent = text;
+  setConsoleHtml(el, text, text ? escapeHtml(text).replace(/\n/g, "<br>") : "");
+  if (text && stick) el.scrollTop = el.scrollHeight;
 }
 
 function clearFitConsole(head) {
   renderFitConsole(head, null, { running: false, message: "尚未拟合" });
 }
 
-function renderFitConsole(head, data, { running = false, message = "" } = {}) {
+function fitSummaryLines(data, tree, hasMetrics) {
+  const lines = [
+    hasMetrics ? "Holdout 完成" : "尚无 Holdout",
+    tree?.auc != null ? `AUC ${fmtNum(tree.auc)}` : "",
+    tree?.brier != null ? `Brier ${fmtNum(tree.brier)}` : "",
+    hitOf(tree) != null ? `Acc@0.5 ${fmtPct(hitOf(tree))}` : "",
+  ];
+  if (!data || typeof data !== "object") return lines;
+  if (data.l1_hit_rate != null && Number.isFinite(Number(data.l1_hit_rate))) {
+    lines.push(`L1命中 ${Math.round(Number(data.l1_hit_rate) * 100)}%`);
+  }
+  const l1n =
+    (Number(data.l1_head_hit) || 0) + (Number(data.l1_stitch_hit) || 0);
+  if (l1n || data.rebuild_5m != null) {
+    lines.push(`L1=${l1n} · 5m回退=${Number(data.rebuild_5m) || 0}`);
+  }
+  if (data.lookback != null) lines.push(`lookback ${data.lookback}`);
+  if (data.tau_end_hm) lines.push(`前缀→${data.tau_end_hm}`);
+  return lines;
+}
+
+function renderFitConsole(head, data, { running = false, message = "", logTail = "" } = {}) {
   const root = fitInfo(head);
   if (!root) return;
   root.hidden = false;
@@ -217,18 +260,23 @@ function renderFitConsole(head, data, { running = false, message = "" } = {}) {
       statusEl.dataset.state = running ? "busy" : bad ? "error" : "idle";
     }
     if (metaEl) metaEl.textContent = message || (unset ? "尚未拟合" : "");
-    const idleLog = running
-      ? message || "后台 LightGBM 训练中…"
-      : bad
-        ? err || "拟合失败"
-        : "待命 · 点拟合后在此输出进度";
     setArmState(root.querySelector('[data-arm-state="L"]'), {
       text: running ? "训练中" : bad ? "失败" : "待运行",
       tone: running ? "busy" : bad ? "error" : "idle",
     });
     if (!running) paintSideMetrics(root, "L", null);
     root.querySelector('[data-arm-console="L"]')?.classList.remove("is-lead");
-    setArmLog(root, "L", idleLog);
+    let streamed = String(logTail || (data && data.log_tail) || "").trim();
+    if (!streamed) {
+      streamed = running
+        ? message || "后台 LightGBM 训练中…"
+        : bad
+          ? err || "拟合失败"
+          : "待命 · 点拟合后在此输出进度";
+    } else if (!running && bad && err && !streamed.includes(err)) {
+      streamed = `${streamed}\n${err}`;
+    }
+    setArmLog(root, "L", streamed);
     if (verdict) {
       verdict.textContent = running
         ? "LightGBM · logistic · Holdout"
@@ -254,9 +302,7 @@ function renderFitConsole(head, data, { running = false, message = "" } = {}) {
 
   const tree = pickTreeOos(data);
   const hasMetrics = hasOosMetrics(tree);
-  const fitted = data.fitted_at
-    ? String(data.fitted_at).slice(0, 19).replace("T", " ")
-    : "";
+  const fitted = localFitStamp(data.fitted_at);
 
   if (statusEl) {
     statusEl.textContent = hasMetrics ? "Holdout 完成" : "待命";
@@ -278,12 +324,12 @@ function renderFitConsole(head, data, { running = false, message = "" } = {}) {
     tone: hasMetrics ? "ok" : "idle",
   });
   paintSideMetrics(root, "L", tree);
-  setArmLog(root, "L", [
-    hasMetrics ? "Holdout 完成" : "尚无 Holdout",
-    tree?.auc != null ? `AUC ${fmtNum(tree.auc)}` : "",
-    tree?.brier != null ? `Brier ${fmtNum(tree.brier)}` : "",
-    hitOf(tree) != null ? `Acc@0.5 ${fmtPct(hitOf(tree))}` : "",
-  ]);
+  const streamed = String(data.log_tail || "").trim();
+  setArmLog(
+    root,
+    "L",
+    streamed || fitSummaryLines(data, tree, hasMetrics)
+  );
 
   const gate = data.promote_gate || {};
   const gateBit =
@@ -344,9 +390,7 @@ function wireHeadSelect() {
 
 function versionItemFromData(data) {
   if (!data) return null;
-  const fitted = data.fitted_at
-    ? String(data.fitted_at).slice(0, 19).replace("T", " ")
-    : "";
+  const fittedRaw = String(data.fitted_at || "").trim();
   const tree = pickTreeOos(data);
   if (
     data.success === false &&
@@ -355,77 +399,30 @@ function versionItemFromData(data) {
   ) {
     return null;
   }
-  if (!fitted && !hasOosMetrics(tree)) return null;
-  const id = String(data.run_id || fitted || "last").trim() || "last";
-  const bits = [fitted || "last"];
-  if (tree?.auc != null) bits.push(`AUC ${fmtNum(tree.auc)}`);
-  bits.push("LightGBM");
+  if (!fittedRaw && !hasOosMetrics(tree)) return null;
   const gate = data.promote_gate || {};
-  if (gate.ok === true) bits.push("过闸");
-  else if (gate.ok === false) bits.push("未过闸");
-  const deletable = !!(data.last_report_exists || data.shadow);
-  return { id, label: bits.join(" · "), status: "done", model_id: id, deletable };
-}
-
-function versionDelBtn(id, stamp) {
-  const del = document.createElement("button");
-  del.type = "button";
-  del.className = "yhat-tf-version-del";
-  del.dataset.versionDelete = id;
-  del.textContent = "×";
-  del.title = "删除该版本（研究草稿）";
-  del.setAttribute("aria-label", `删除版本 ${stamp}`);
-  return del;
+  // 研究草稿可删（last / shadow）；仅 live 且无 last 时不挂 ×
+  const deletable = !!(
+    data.last_report_exists ||
+    data.shadow ||
+    (data.success && !data.promoted)
+  );
+  return buildHorizonVersionItem({
+    fittedAt: fittedRaw,
+    auc: tree?.auc,
+    gateOk: gate.ok === true ? true : gate.ok === false ? false : null,
+    arm: "L",
+    id: String(data.run_id || fittedRaw || "last").trim() || "last",
+    deletable,
+  });
 }
 
 function fillVersionSelect(head) {
-  const root = sectionOf(head)?.querySelector("[data-version-for]");
-  const btn = root?.querySelector(".yhat-tf-version-btn");
-  const menu = root?.querySelector(".yhat-tf-version-menu");
-  if (!root || !btn || !menu) return;
-  const items = versionLists[head] || [];
-  const current = String(root.dataset.value || items[0]?.id || "");
-  const shown = items.find((it) => String(it.id) === current) || items[0];
-  btn.textContent = shown ? String(shown.label || shown.id) : "尚无版本";
-  btn.title = shown?.model_id ? String(shown.model_id) : btn.textContent;
-  root.dataset.value = shown ? String(shown.id) : "";
-  menu.replaceChildren();
-  if (!items.length) {
-    const empty = document.createElement("div");
-    empty.className = "yhat-tf-version-empty";
-    empty.textContent = "尚无版本";
-    menu.append(empty);
-    return;
-  }
-  for (const it of items) {
-    const id = String(it.id || "");
-    if (!id) continue;
-    const row = document.createElement("div");
-    row.className = "yhat-tf-version-item";
-    row.dataset.versionId = id;
-    row.setAttribute("role", "option");
-    const on = id === String(root.dataset.value || "");
-    row.setAttribute("aria-selected", on ? "true" : "false");
-    if (on) row.classList.add("is-current");
-    const stamp = document.createElement("span");
-    stamp.className = "yhat-tf-version-stamp";
-    const stampText = String(it.label || id).split(" · ")[0] || id;
-    stamp.textContent = stampText;
-    const metric = document.createElement("span");
-    metric.className = "yhat-tf-version-metric";
-    const aucBit = String(it.label || "")
-      .split(" · ")
-      .find((b) => b.startsWith("AUC"));
-    metric.textContent = aucBit || "";
-    const meta = document.createElement("span");
-    meta.className = "yhat-tf-version-meta";
-    if (it.deletable !== false) {
-      row.append(stamp, metric, meta, versionDelBtn(id, stampText));
-    } else {
-      row.append(stamp, metric, meta);
-    }
-    menu.append(row);
-  }
+  fillHorizonVersionSelect({
+    root: sectionOf(head)?.querySelector("[data-version-for]"),
+    items: versionLists[head] || [],
+    deleteTitle: "删除该版本（研究草稿）",
+  });
 }
 
 function setVersionFromData(head, data) {
@@ -493,6 +490,7 @@ function wireVersions() {
     if (!btn || !menu || btn.disabled) return;
     const del = ev.target.closest("[data-version-delete]");
     if (del) {
+      ev.stopImmediatePropagation?.();
       void onVersionDelete(head, del.dataset.versionDelete || "");
       return;
     }
@@ -559,7 +557,17 @@ async function pollJob(jobName, { jobId, head, label } = {}) {
       continue;
     }
     if (job.status === "failed") {
-      throw new Error(job.error || `${label} 失败`);
+      const mat = await tryMaterializeFailFromJob({
+        job,
+        jobName,
+        label,
+        apiFetch,
+        shape: "payload",
+      });
+      if (mat) return mat;
+      const err = new Error(job.error || `${label} 失败`);
+      err.logTail = String(job.log_tail || "");
+      throw err;
     }
     if (job.status === "done") {
       const full = await apiFetch(`/api/jobs/${jobName}`);
@@ -573,7 +581,11 @@ async function pollJob(jobName, { jobId, head, label } = {}) {
       chip: "拟合中",
       message: msg,
     });
-    renderFitConsole(head, null, { running: true, message: msg });
+    renderFitConsole(head, null, {
+      running: true,
+      message: msg,
+      logTail: job.log_tail || "",
+    });
     await new Promise((r) => setTimeout(r, 1200));
   }
 }
@@ -602,7 +614,7 @@ async function loadHeadModel(head) {
     setVersionFromData(head, data);
     return data;
   }
-  const fitted = data.fitted_at ? String(data.fitted_at).slice(0, 19).replace("T", " ") : "";
+  const fitted = localFitStamp(data.fitted_at);
   paintStatus(head, {
     state: "ok",
     chip: "LightGBM",
@@ -720,11 +732,7 @@ async function runFit(head) {
     setVersionFromData(head, data);
     setMeta(`${label} 拟合完成 · LightGBM · 启用在研究枢纽`);
   } catch (err) {
-    paintStatus(head, {
-      state: "error",
-      chip: "失败",
-      message: err && err.message ? err.message : "拟合失败",
-    });
+    paintFitFailure(head, err);
   } finally {
     busy[head] = false;
     syncFitButtons();
@@ -746,12 +754,27 @@ async function resumeRunningJobs() {
         chip: "拟合中",
         message: job.message || "后台拟合进行中…",
       });
+      renderFitConsole(head, null, {
+        running: true,
+        message: job.message || "后台拟合进行中…",
+        logTail: job.log_tail || "",
+      });
       const label = HEAD_LABEL[head];
       const result = await pollJob(`${head}-ridge`, {
         jobId: job.id,
         head,
         label,
       });
+      if (result && result.success === false) {
+        paintStatus(head, {
+          state: "error",
+          chip: "失败",
+          message: formatApiDetail(result.error || result.detail, "拟合失败"),
+        });
+        paintGate(head, result.promote_gate || null);
+        renderFitConsole(head, result);
+        continue;
+      }
       const model = await apiFetch(`/api/quant/${head}-ridge/model`);
       const dataOut =
         model.ok && model.data && typeof model.data === "object"
@@ -766,11 +789,7 @@ async function resumeRunningJobs() {
       renderFitConsole(head, dataOut);
       setVersionFromData(head, dataOut);
     } catch (err) {
-      paintStatus(head, {
-        state: "error",
-        chip: "失败",
-        message: err && err.message ? err.message : "拟合失败",
-      });
+      paintFitFailure(head, err);
     } finally {
       busy[head] = false;
       syncFitButtons();

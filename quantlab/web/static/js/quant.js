@@ -24,6 +24,7 @@ import {
   applyWatchingNameEl,
 } from "./quant/names.js";
 import { createResearchParams, watchingPoolLimitReady } from "./quant/params.js";
+import { tryMaterializeFailFromJob } from "./quant/horizon_job_fail.js";
 const _V = (typeof window !== "undefined" && window.__ASSET_V__) || "dev";
 const { createFactorMetaCache } = await import(
   `./quant/factor_meta.js?v=${encodeURIComponent(_V)}`
@@ -5318,6 +5319,15 @@ export function initQuant(ctx) {
         continue;
       }
       if (job.status === "failed") {
+        // 缺 L1/L2：保留 result，交给 formatHorizonFitErrorMessage / isHorizonMaterializeFail
+        const matJob = await tryMaterializeFailFromJob({
+          job,
+          jobName,
+          label: label || "拟合",
+          apiFetch,
+          shape: "result",
+        });
+        if (matJob) return matJob;
         throw new Error(job.error || `${label || "拟合"} 失败`);
       }
       if (job.status === "done") {

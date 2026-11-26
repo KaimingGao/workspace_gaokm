@@ -2,6 +2,12 @@
 
 import { apiFetch } from "./api_client.js";
 import { escapeHtml, formatApiDetail } from "./shared.js";
+import { tryMaterializeFailFromJob } from "./quant/horizon_job_fail.js";
+import {
+  buildHorizonVersionItem,
+  fillHorizonVersionSelect,
+  localFitStamp,
+} from "./quant/horizon_version_ui.js";
 import {
   createResearchParams,
   watchingPoolLimitReady,
@@ -335,9 +341,7 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
 
   const tf = pickTransformerOos(data);
   const hasMetrics = hasOosMetrics(tf);
-  const fitted = data.fitted_at
-    ? String(data.fitted_at).slice(0, 19).replace("T", " ")
-    : "";
+  const fitted = localFitStamp(data.fitted_at);
   const nTest = tf.n_test != null ? tf.n_test : tf.n_valid;
 
   if (statusEl) {
@@ -360,18 +364,23 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
   });
   paintSideMetrics(root, "T", tf);
   const streamed = String(data.log_tail || "").trim();
-  setArmLog(
-    root,
-    "T",
-    streamed || [
-      hasMetrics ? "Holdout 完成" : "尚无 Holdout",
-      tf?.auc != null ? `AUC ${fmtNum(tf.auc)}` : "",
-      tf?.brier != null ? `Brier ${fmtNum(tf.brier)}` : "",
-      hitOf(tf) != null ? `Acc@0.5 ${fmtPct(hitOf(tf))}` : "",
-      data.device ? `device ${data.device}` : "",
-      data.epochs_ran != null ? `epochs ${data.epochs_ran}` : "",
-    ]
-  );
+  const summary = [
+    hasMetrics ? "Holdout 完成" : "尚无 Holdout",
+    tf?.auc != null ? `AUC ${fmtNum(tf.auc)}` : "",
+    tf?.brier != null ? `Brier ${fmtNum(tf.brier)}` : "",
+    hitOf(tf) != null ? `Acc@0.5 ${fmtPct(hitOf(tf))}` : "",
+    data.device ? `device ${data.device}` : "",
+    data.epochs_ran != null ? `epochs ${data.epochs_ran}` : "",
+  ];
+  if (data.l1_hit_rate != null && Number.isFinite(Number(data.l1_hit_rate))) {
+    summary.push(`L1命中 ${Math.round(Number(data.l1_hit_rate) * 100)}%`);
+  }
+  const l1n =
+    (Number(data.l1_head_hit) || 0) + (Number(data.l1_stitch_hit) || 0);
+  if (l1n || data.rebuild_5m != null) {
+    summary.push(`L1=${l1n} · 5m回退=${Number(data.rebuild_5m) || 0}`);
+  }
+  setArmLog(root, "T", streamed || summary);
 
   const gate = data.promote_gate || {};
   const gateBit =
@@ -446,80 +455,26 @@ function readHtParams(head) {
 
 function versionItemFromData(data) {
   if (!data || data.success === false) return null;
-  const fitted = data.fitted_at
-    ? String(data.fitted_at).slice(0, 19).replace("T", " ")
-    : "";
+  const fittedRaw = String(data.fitted_at || "").trim();
   const tf = pickTransformerOos(data);
-  if (!fitted && !hasOosMetrics(tf)) return null;
-  const id = String(data.run_id || fitted || "last").trim() || "last";
-  const bits = [fitted || "last"];
-  if (tf?.auc != null) bits.push(`AUC ${fmtNum(tf.auc)}`);
+  if (!fittedRaw && !hasOosMetrics(tf)) return null;
   const gate = data.promote_gate || {};
-  if (gate.ok === true) bits.push("过闸");
-  else if (gate.ok === false) bits.push("未过闸");
-  bits.push("验证");
-  return { id, label: bits.join(" · "), status: "done", model_id: id, deletable: true };
-}
-
-function versionDelBtn(id, stamp) {
-  const del = document.createElement("button");
-  del.type = "button";
-  del.className = "yhat-tf-version-del";
-  del.dataset.versionDelete = id;
-  del.textContent = "×";
-  del.title = "删除该版本（验证草稿）";
-  del.setAttribute("aria-label", `删除版本 ${stamp}`);
-  return del;
+  return buildHorizonVersionItem({
+    fittedAt: fittedRaw,
+    auc: tf?.auc,
+    gateOk: gate.ok === true ? true : gate.ok === false ? false : null,
+    arm: "T",
+    id: String(data.run_id || fittedRaw || "last").trim() || "last",
+    deletable: true,
+  });
 }
 
 function fillVersionSelect(head) {
-  const root = sectionOf(head)?.querySelector("[data-version-for]");
-  const btn = root?.querySelector(".yhat-tf-version-btn");
-  const menu = root?.querySelector(".yhat-tf-version-menu");
-  if (!root || !btn || !menu) return;
-  const items = versionLists[head] || [];
-  const current = String(root.dataset.value || items[0]?.id || "");
-  const shown = items.find((it) => String(it.id) === current) || items[0];
-  btn.textContent = shown ? String(shown.label || shown.id) : "尚无版本";
-  btn.title = shown?.model_id ? String(shown.model_id) : btn.textContent;
-  root.dataset.value = shown ? String(shown.id) : "";
-  menu.replaceChildren();
-  if (!items.length) {
-    const empty = document.createElement("div");
-    empty.className = "yhat-tf-version-empty";
-    empty.textContent = "尚无版本";
-    menu.append(empty);
-    return;
-  }
-  for (const it of items) {
-    const id = String(it.id || "");
-    if (!id) continue;
-    const row = document.createElement("div");
-    row.className = "yhat-tf-version-item";
-    row.dataset.versionId = id;
-    row.setAttribute("role", "option");
-    const on = id === String(root.dataset.value || "");
-    row.setAttribute("aria-selected", on ? "true" : "false");
-    if (on) row.classList.add("is-current");
-    const stamp = document.createElement("span");
-    stamp.className = "yhat-tf-version-stamp";
-    const stampText = String(it.label || id).split(" · ")[0] || id;
-    stamp.textContent = stampText;
-    const metric = document.createElement("span");
-    metric.className = "yhat-tf-version-metric";
-    const aucBit = String(it.label || "")
-      .split(" · ")
-      .find((b) => b.startsWith("AUC"));
-    metric.textContent = aucBit || "";
-    const meta = document.createElement("span");
-    meta.className = "yhat-tf-version-meta";
-    if (it.deletable !== false) {
-      row.append(stamp, metric, meta, versionDelBtn(id, stampText));
-    } else {
-      row.append(stamp, metric, meta);
-    }
-    menu.append(row);
-  }
+  fillHorizonVersionSelect({
+    root: sectionOf(head)?.querySelector("[data-version-for]"),
+    items: versionLists[head] || [],
+    deleteTitle: "删除该版本（验证草稿）",
+  });
 }
 
 function setVersionFromData(head, data) {
@@ -585,6 +540,7 @@ function wireVersions() {
     if (!btn || !menu || btn.disabled) return;
     const del = ev.target.closest("[data-version-delete]");
     if (del) {
+      ev.stopImmediatePropagation?.();
       void onVersionDelete(head, del.dataset.versionDelete || "");
       return;
     }
@@ -641,6 +597,14 @@ async function pollJob(jobName, { jobId, head, label } = {}) {
       continue;
     }
     if (job.status === "failed") {
+      const mat = await tryMaterializeFailFromJob({
+        job,
+        jobName,
+        label,
+        apiFetch,
+        shape: "payload",
+      });
+      if (mat) return mat;
       const err = new Error(job.error || `${label} 失败`);
       err.logTail = String(job.log_tail || "");
       throw err;
@@ -691,7 +655,7 @@ async function loadHeadModel(head) {
     return data;
   }
   const rec = backendLabel(recommendedBackend(data));
-  const fitted = data.fitted_at ? String(data.fitted_at).slice(0, 19).replace("T", " ") : "";
+  const fitted = localFitStamp(data.fitted_at);
   paintStatus(head, {
     state: "ok",
     chip: rec !== "—" ? rec : "已拟合",

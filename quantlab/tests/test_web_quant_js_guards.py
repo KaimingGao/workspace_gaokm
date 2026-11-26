@@ -749,7 +749,41 @@ class TestWebQuantJsGuards(unittest.TestCase):
         ridge_poll = ridge_poll.split("async function ", 1)[0]
         self.assertIn("90 * 60 * 1000", ridge_poll)
         self.assertNotIn("40 * 60 * 1000", ridge_poll)
+        # 缺 L1/L2：failed 保留 materialize_required（与 /yhat-hl·ht 同 helper）
+        self.assertIn("tryMaterializeFailFromJob", quant_js)
+        self.assertIn("tryMaterializeFailFromJob", ridge_poll)
         self.assertIn("awaitRidgeFitIfBackground", quant_js)
+        helper = self._read("web", "static", "js", "quant", "horizon_job_fail.js")
+        self.assertIn("export async function tryMaterializeFailFromJob", helper)
+        self.assertIn("materialize_required", helper)
+        for page in ("yhat_horizon_l.js", "yhat_horizon_t.js"):
+            src = self._read("web", "static", "js", page)
+            self.assertIn("tryMaterializeFailFromJob", src)
+            self.assertIn('shape: "payload"', src)
+            self.assertIn("fillHorizonVersionSelect", src)
+            self.assertIn("buildHorizonVersionItem", src)
+            self.assertIn("/versions", src)
+            self.assertIn('method: "DELETE"', src)
+            # 运行台回放 job.log_tail；失败也刷 console（勿只改顶栏 status）
+            self.assertIn("logTail:", src)
+            self.assertIn("paintFitFailure", src)
+            self.assertIn("job.log_tail", src)
+        ver_ui = self._read("web", "static", "js", "quant", "horizon_version_ui.js")
+        self.assertIn("export function shortStamp", ver_ui)
+        self.assertIn("export function localFitStamp", ver_ui)
+        # fitted_at 多为 UTC ISO，须 Date 转本地时区，禁止裸 slice 字符串
+        self.assertIn("d.getHours()", ver_ui)
+        self.assertIn("export function fillHorizonVersionSelect", ver_ui)
+        self.assertIn("yhat-tf-version-del", ver_ui)
+        css = self._read("web", "static", "css", "quant.css")
+        # 框宽跟 Arm 共用 .yhat-tf-version-btn（min-width: 24rem），勿再缩 Horizon
+        self.assertIn("min-width: 24rem", css)
+        self.assertNotIn(".yhat-h-page .yhat-tf-version-btn", css)
+        self.assertIn(".yhat-h-page .yhat-tf-version-item", css)
+        for panel in ("yhat_horizon_l_panel.html", "yhat_horizon_t_panel.html"):
+            html = self._read("web", "static", "partials", panel)
+            self.assertIn('class="yhat-tf-version" role="group"', html)
+            self.assertNotIn('<label class="yhat-tf-version"', html)
         # 落盘摘要勿盖掉 /model 完整报告
         await_fn = quant_js.split("async function awaitRidgeFitIfBackground", 1)[1]
         await_fn = await_fn.split("async function ", 1)[0]

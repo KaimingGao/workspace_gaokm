@@ -212,7 +212,26 @@ def metas_from_price_matrix(
     return out
 
 
-def _pack_shorter_lookback(
+def _pack_from_slice(
+    sliced: Optional[Tuple],
+) -> Optional[Dict[str, Any]]:
+    """``try_slice_shorter_lookback(..., with_m=True)`` → stitch 用 pack。"""
+    if not sliced or len(sliced) < 6:
+        return None
+    X, y_arr, got_names, dates_l, M, m_names = sliced
+    if y_arr is None:
+        return None
+    return {
+        "X": X,
+        "y": y_arr,
+        "names": [str(n) for n in (got_names or [])],
+        "dates": [str(d)[:10] for d in (dates_l or [])],
+        "M": M,
+        "_meta": {"m_names": [str(n) for n in (m_names or [])]},
+    }
+
+
+def _pack_lake_bars_suffix(
     code: str,
     bars: Sequence[dict],
     *,
@@ -221,7 +240,134 @@ def _pack_shorter_lookback(
     names: Optional[Sequence[str]],
     min_rows: int,
 ) -> Optional[Dict[str, Any]]:
-    """精确指纹 miss 时，把物化长窗切成与当前日线重叠的后缀（含 ``M``）。"""
+    """拟合窗长于物化窗：湖 ``bars_fp`` 是当前日线真后缀时，整包复用（含 ``M``）。
+
+    分钟够格窗往往短于日线 lookback；精确指纹会 miss，而
+    ``try_slice_shorter_lookback`` 只覆盖「湖更长」。此旁路补对称情形。
+    """
+    from core.research.feature_lake import load_stock_panel, read_stock_meta
+    from core.research.incremental_panel import (
+        _align_matrix_names,
+        history_extend_prefix_bars,
+    )
+
+    try:
+        meta = read_stock_meta(family, code) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(meta, dict):
+        return None
+    stored_fp = str(meta.get("fingerprint") or "")
+    stored_bars = str(meta.get("bars_fp") or "")
+    if not stored_fp or not stored_bars:
+        return None
+    try:
+        if spec_fp(stored_bars) != stored_fp:
+            return None
+    except Exception:  # noqa: BLE001
+        logger.debug(
+            "horizon lake-suffix spec_fp failed code=%s family=%s",
+            code,
+            family,
+            exc_info=True,
+        )
+        return None
+    # 湖窗必须是当前 bars 的真后缀（前面多出 ≥1 根）
+    prefix = history_extend_prefix_bars(bars, meta)
+    if prefix is None or int(prefix) < 1:
+        return None
+    try:
+        pack = load_stock_panel(family, code, fingerprint=stored_fp)
+    except Exception:  # noqa: BLE001
+        logger.debug(
+            "horizon lake-suffix load failed code=%s family=%s",
+            code,
+            family,
+            exc_info=True,
+        )
+        return None
+    if not pack or pack.get("X") is None or pack.get("y") is None:
+        return None
+    try:
+        X = np.asarray(pack["X"], dtype=np.float64)
+        y_arr = np.asarray(pack["y"], dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    dates_l = [str(d)[:10] for d in (pack.get("dates") or [])]
+    if (
+        X.ndim != 2
+        or y_arr.ndim != 1
+        or X.shape[0] != y_arr.shape[0]
+        or len(dates_l) != X.shape[0]
+        or len(dates_l) < max(1, int(min_rows or 1))
+    ):
+        return None
+    bar_days = {
+        str(b.get("date") or b.get("trade_date") or "")[:10]
+        for b in (bars or [])
+        if isinstance(b, dict)
+        and len(str(b.get("date") or b.get("trade_date") or "")[:10]) >= 10
+    }
+    if any(d not in bar_days for d in dates_l):
+        return None
+    got_names = [str(n) for n in (pack.get("names") or [])]
+    want = [str(n) for n in names] if names is not None else got_names
+    aligned = _align_matrix_names(X, got_names, want)
+    if aligned is None:
+        return None
+    m_names = [str(n) for n in ((pack.get("_meta") or {}).get("m_names") or [])]
+    M_out = pack.get("M")
+    if M_out is not None:
+        try:
+            Marr = np.asarray(M_out, dtype=np.float64)
+        except (TypeError, ValueError):
+            Marr = None
+            m_names = []
+        else:
+            if Marr.ndim != 2 or int(Marr.shape[0]) != len(dates_l):
+                Marr = None
+                m_names = []
+            elif m_names and int(Marr.shape[1]) != len(m_names):
+                Marr = None
+                m_names = []
+        M_out = Marr
+    logger.debug(
+        "horizon lake-suffix hit code=%s family=%s rows=%s prefix=%s",
+        code,
+        family,
+        len(dates_l),
+        prefix,
+    )
+    return {
+        "X": aligned,
+        "y": y_arr,
+        "names": want,
+        "dates": dates_l,
+        "M": M_out,
+        "_meta": {"m_names": m_names},
+    }
+
+
+def _pack_fingerprint_miss(
+    code: str,
+    bars: Sequence[dict],
+    *,
+    family: str,
+    spec_fp: Any,
+    names: Optional[Sequence[str]],
+    min_rows: int,
+) -> Optional[Dict[str, Any]]:
+    """精确指纹 miss 旁路：湖短后缀复用 → 再切物化长窗。"""
+    hit = _pack_lake_bars_suffix(
+        code,
+        bars,
+        family=family,
+        spec_fp=spec_fp,
+        names=names,
+        min_rows=int(min_rows),
+    )
+    if hit is not None:
+        return hit
     from core.research.incremental_panel import try_slice_shorter_lookback
     from core.research.materialize.consumer import allow_l1_end_lag
 
@@ -244,19 +390,7 @@ def _pack_shorter_lookback(
             exc_info=True,
         )
         return None
-    if not sliced or len(sliced) < 6:
-        return None
-    X, y_arr, got_names, dates_l, M, m_names = sliced
-    if y_arr is None:
-        return None
-    return {
-        "X": X,
-        "y": y_arr,
-        "names": [str(n) for n in (got_names or [])],
-        "dates": [str(d)[:10] for d in (dates_l or [])],
-        "M": M,
-        "_meta": {"m_names": [str(n) for n in (m_names or [])]},
-    }
+    return _pack_from_slice(sliced)
 
 
 _SHARED_STR: Dict[str, str] = {}
@@ -576,9 +710,12 @@ def try_stitch_horizon_l1_panel(
 ) -> Optional[Dict[str, Any]]:
     """按钟拼 ``tc_HHMM``；日线指纹命中则可不带 ``minute_bars``。
 
-    物化长窗、拟合短窗时切重叠决策日（含 ``M``）。末日相差时只留双方都有的日期，
-    这段 K 线必须仍是湖序列的真后缀。单钟损坏或列缺失则跳过该钟；命中钟数
-    低于一半整票 miss。口径变了或无 ``price_tau*`` 仍 miss。
+    精确指纹 miss 时走 ``_pack_fingerprint_miss``：
+    - 湖短、拟合长：湖 ``bars_fp`` 为当前日线真后缀 → 整包复用（5m 够格窗常见）；
+    - 湖长、拟合短：``try_slice_shorter_lookback`` 切重叠决策日（含 ``M``）。
+    末日相差时只留双方都有的日期，且这段 K 线仍须是湖序列真后缀。
+    单钟损坏或列缺失则跳过该钟；命中钟数低于一半整票 miss。
+    口径变了或无 ``price_tau*`` 仍 miss。
     命中时 metas 带 ``price_tau*``（若物化写入了 ``M``），供 enrich/relabel。
     ``as_matrix=True``：按钟竖叠 float64，可选 ``project_names`` 只留入模列，
     不把每一格展开成 dict（8GB 上全池 dict 会把进程打死）。
@@ -645,7 +782,7 @@ def try_stitch_horizon_l1_panel(
             )
             pack = None
         if not pack:
-            pack = _pack_shorter_lookback(
+            pack = _pack_fingerprint_miss(
                 code,
                 bars,
                 family=fam,
@@ -795,7 +932,7 @@ def try_load_horizon_head_panel(
                 bars, head, tau_grid, min_history=min_history, bars_fp=bars_fp
             )
 
-        pack = _pack_shorter_lookback(
+        pack = _pack_fingerprint_miss(
             code,
             bars,
             family=fam,
