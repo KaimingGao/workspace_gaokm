@@ -638,6 +638,7 @@ function splitFitLog(raw) {
     )
       L.push(line);
     else if (/^ArmT\b/.test(s) || /^transformer\b/.test(s) || /^T_transformer\b/.test(s)) T.push(line);
+    else if (/^={3,}.*(大池预训练|沪深300微调)/.test(s)) T.push(line);
     else if (
       /^={3,}/.test(s) ||
       /^arm(\s+rankIC)?\s*$/i.test(s) ||
@@ -669,25 +670,42 @@ function isEpochTrainStatusLine(line) {
   );
 }
 
-/** 本次日志里该臂走到哪一步。完成行一出现就定状态，不跟另一臂对齐。 */
+/** 链式：预训练结束后进入微调。这些行要把「完成」拉回训练中。 */
+function isChainFinetuneStartLine(line) {
+  return (
+    /^={3,}.*沪深300微调/.test(line) ||
+    /^ArmT\s+finetune\b/.test(line) ||
+    /^transformer\s+init=pretrain\b/.test(line)
+  );
+}
+
+/** 本次日志里该臂走到哪一步。完成行一出现就定状态，不跟另一臂对齐。
+ *  大池→沪深300 链式：预训练完成行之后若开了微调，须回到训练中，不能一直显示「完成」。 */
 export function liveArmFromLog(lines) {
   let started = false;
   let phase = "idle";
   let pack = null;
+  let finetuneStarted = false;
   for (const line of lines || []) {
     const s = String(line).trim();
     if (!s) continue;
     started = true;
+    if (isChainFinetuneStartLine(s)) {
+      finetuneStarted = true;
+      if (phase !== "fail") phase = "busy";
+      continue;
+    }
     // 每轮 Holdout 带 rankIC= / 「失败」，不能当成该臂结束；后面的 step= 仍是训练中。
     // 指标先记下来，卡片在训练中就能看到这一轮。
+    // 链式：预训练已标 ok 后，微调的 ep/val/holdout 必须把状态拉回 busy。
     if (isEpochHoldoutLine(s)) {
       const preview = readArmMetricPack(s);
       if (preview) pack = preview;
-      if (phase === "idle") phase = "busy";
+      if (phase !== "fail") phase = "busy";
       continue;
     }
     if (isEpochTrainStatusLine(s)) {
-      if (phase === "idle") phase = "busy";
+      if (phase !== "fail") phase = "busy";
       continue;
     }
     if (/失败/.test(s)) {
@@ -727,9 +745,9 @@ export function liveArmFromLog(lines) {
     phase = "ok";
     pack = packed;
   }
-  if (!started) return { phase: "idle", pack: null };
-  if (phase === "idle") return { phase: "busy", pack: null };
-  return { phase, pack };
+  if (!started) return { phase: "idle", pack: null, finetuneStarted: false };
+  if (phase === "idle") return { phase: "busy", pack: null, finetuneStarted };
+  return { phase, pack, finetuneStarted };
 
   function readArmMetricPack(s) {
     // 须词界：勿把 valMSE= / bestMSE= / valNDCG30= / bestNDCG30= 误认成 rankIC=
@@ -763,10 +781,22 @@ export function liveArmFromLog(lines) {
   }
 }
 
+function isChainFitJob(st) {
+  return String(st?.job?.params?.train_stage || "") === "chain";
+}
+
 export function armStatus(st, tag, pack, live) {
   if (st?.fit_running && live) {
     if (live.phase === "fail") return { text: "失败", tone: "fail" };
     if (live.phase === "ok") {
+      // 链式预训练刚出指标、微调尚未开始：任务还在跑，不能标「完成」。
+      if (isChainFitJob(st) && !live.finetuneStarted) {
+        return {
+          text: "预训练完成",
+          dur: fmtDur(live.pack?.elapsed_sec),
+          tone: "busy",
+        };
+      }
       return { text: "完成", dur: fmtDur(live.pack?.elapsed_sec), tone: "ok" };
     }
     if (live.phase === "busy") return { text: "训练中", tone: "busy" };
@@ -991,7 +1021,7 @@ function renderContrast(root, st, metrics) {
     if (state.text === "训练中" && !state.dur) state.dur = trainHint(logs[tag]);
     if (
       st?.fit_running &&
-      (state.text === "准备中" || state.text === "训练中") &&
+      (state.text === "准备中" || state.text === "训练中" || state.text === "预训练完成") &&
       st.job?.started_at
     ) {
       state.clockFrom = st.job.started_at;

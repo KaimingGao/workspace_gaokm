@@ -4,17 +4,55 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import unittest
 
 from tests.conftest import ROOT
 
 # 与 yhat_tf.js isEpochHoldoutLine 同一条。轮次 Holdout 带 rankIC=，不能当成结束行。
 _EPOCH_HOLDOUT = re.compile(r"^transformer\s+ep=\d+/\d+\s+holdout\b")
+_YHAT_TF_JS = os.path.join(ROOT, "web", "static", "js", "yhat_tf.js")
+
+
+def _eval_live_arm(lines: list[str]) -> dict:
+    """用 node 跑 liveArmFromLog（链式回归）。本机 node 较旧时去掉 ?. / ??。"""
+    import json
+    import tempfile
+
+    with open(_YHAT_TF_JS, encoding="utf-8") as f:
+        src = f.read()
+    start = src.index("function numOrNull")
+    end = src.index("function isChainFitJob")
+    chunk = src[start:end]
+    chunk = chunk.replace("export function liveArmFromLog", "function liveArmFromLog")
+    # Node 11 不认 optional chaining / nullish；语义对这几处等价
+    chunk = chunk.replace("pack?.mse ?? null", "(pack && pack.mse != null ? pack.mse : null)")
+    chunk = chunk.replace("pack?.elapsed_sec ?? null", "(pack && pack.elapsed_sec != null ? pack.elapsed_sec : null)")
+    payload = (
+        chunk
+        + "\nconst lines = "
+        + json.dumps(lines, ensure_ascii=False)
+        + ";\nconst out = liveArmFromLog(lines);\n"
+        + "process.stdout.write(JSON.stringify(out));\n"
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
+        tmp.write(payload)
+        path = tmp.name
+    try:
+        proc = subprocess.run(
+            ["node", path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        os.unlink(path)
+    return json.loads(proc.stdout)
 
 
 class TestYhatTfArmLog(unittest.TestCase):
     def test_epoch_holdout_skipped_before_done(self):
-        path = os.path.join(ROOT, "web", "static", "js", "yhat_tf.js")
+        path = _YHAT_TF_JS
         with open(path, encoding="utf-8") as f:
             src = f.read()
         fn = src.split("export function liveArmFromLog", 1)[1].split(
@@ -35,10 +73,17 @@ class TestYhatTfArmLog(unittest.TestCase):
         self.assertIn("cs_ndcg_30: nums[4]", fn)
         self.assertNotIn("cs_ndcg_30: pack?.cs_ndcg_30 ?? null", fn)
         self.assertIn("isEpochTrainStatusLine", src)
+        self.assertIn("isChainFinetuneStartLine", src)
+        self.assertIn("预训练完成", src)
+        self.assertIn("finetuneStarted", src)
         self.assertIn("valMSE", src)  # 注释提醒勿与 rankIC 混淆
         self.assertIn("bestMSE", src)
         self.assertIn("valNDCG30", src)
         self.assertIn("bestNDCG30", src)
+        self.assertIn("大池预训练|沪深300微调", src)
+        # 微调 ep 行要把预训练 ok 拉回 busy，不能只在 idle 时标 busy
+        self.assertIn('if (phase !== "fail") phase = "busy";', fn)
+        self.assertNotIn('if (phase === "idle") phase = "busy";', fn)
         hub = os.path.join(ROOT, "web", "static", "partials", "quant_panel.html")
         with open(hub, encoding="utf-8") as f:
             hub_html = f.read()
@@ -95,6 +140,53 @@ class TestYhatTfArmLog(unittest.TestCase):
             "T_transformer   0.036    0.210    0.229    0.532    0.650    0.194",
         ):
             self.assertIsNone(_EPOCH_HOLDOUT.match(line), msg=line)
+
+    def test_chain_finetune_does_not_stick_on_pretrain_done(self):
+        pretrain_done = (
+            "ArmT seed=42 rankIC=0.0362 ICIR=0.2292 "
+            "sign_hit=0.5319 topY=0.1935 2509.98s"
+        )
+        after_pretrain = _eval_live_arm(
+            [
+                "transformer fit start",
+                "transformer ep=1/6 done train_loss=1.4 val_loss=1.2",
+                pretrain_done,
+            ]
+        )
+        self.assertEqual(after_pretrain["phase"], "ok")
+        self.assertFalse(after_pretrain["finetuneStarted"])
+
+        during_finetune = _eval_live_arm(
+            [
+                "==== 大池预训练 ====",
+                "transformer fit start",
+                pretrain_done,
+                "==== 沪深300微调 ====",
+                "ArmT finetune from oo-20261126-pre",
+                "transformer init=pretrain",
+                "transformer fit start",
+                "transformer ep=1/6 done train_loss=1.1 val_loss=1.0",
+                "transformer ep=1/6 holdout rankIC=0.04 ICIR=0.2 "
+                "sign_hit=0.51 topY=0.01 n=100",
+            ]
+        )
+        self.assertEqual(during_finetune["phase"], "busy")
+        self.assertTrue(during_finetune["finetuneStarted"])
+        self.assertIsNotNone(during_finetune["pack"])
+
+        finetune_done = _eval_live_arm(
+            [
+                pretrain_done,
+                "==== 沪深300微调 ====",
+                "ArmT finetune from oo-20261126-pre",
+                "transformer ep=2/6 done train_loss=1.0 val_loss=0.9",
+                "ArmT seed=42 rankIC=0.0410 ICIR=0.2400 "
+                "sign_hit=0.5400 topY=0.2100 800.00s",
+            ]
+        )
+        self.assertEqual(finetune_done["phase"], "ok")
+        self.assertTrue(finetune_done["finetuneStarted"])
+        self.assertAlmostEqual(finetune_done["pack"]["cs_rank_ic"], 0.041)
 
 
 if __name__ == "__main__":
