@@ -823,7 +823,7 @@ class TestFactoryBacktestConsoleColor(unittest.TestCase):
         with open(css, encoding="utf-8") as f:
             style = f.read()
         self.assertNotIn("买序 · 原始分", script)
-        self.assertIn("买序 · 当日名次", script)
+        self.assertNotIn("买序 · 当日名次", script)
         self.assertNotIn('/^(?:开|持) \\d+$/', script)
         self.assertIn("持仓 \\d+", script)
         self.assertIn('raw === "开" || raw === "持"', script)

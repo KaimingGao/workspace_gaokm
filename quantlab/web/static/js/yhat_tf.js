@@ -2185,18 +2185,6 @@ function scheduleBacktestRulesSave() {
   btRulesTimer = window.setTimeout(() => void saveBacktestRules(false), 400);
 }
 
-function paintBacktestBlend(blend) {
-  const blendEl = document.querySelector("[data-bt-blend]");
-  if (!blendEl) return;
-  if (blend === "day_rank") {
-    blendEl.hidden = false;
-    blendEl.textContent = "买序 · 当日名次";
-    return;
-  }
-  blendEl.hidden = true;
-  blendEl.textContent = "";
-}
-
 function renderBacktest(data) {
   const reportEl = $("[data-bt-report]");
   const errorEl = $("[data-bt-error]");
@@ -2279,7 +2267,6 @@ function renderBacktest(data) {
     }
     const picksEl = document.querySelector("[data-bt-picks]");
     if (picksEl && !data?.picks) picksEl.hidden = true;
-    paintBacktestBlend(String(data?.rank_blend || ""));
     syncBacktestOutput();
     renderBacktestHistory(data);
     return;
@@ -2303,7 +2290,6 @@ function renderBacktest(data) {
     picksEl.textContent = picks;
     picksEl.hidden = !picks;
   }
-  paintBacktestBlend(String(report.rank_blend || data?.rank_blend || ""));
   paint(retEl, pct(report.cumulative_return), signed(report.cumulative_return));
   paint(excessEl, points(report.excess_pct, 2), signed(report.excess_pct));
   if (excessEl) excessEl.title = report.benchmark_label ? `相对${report.benchmark_label}` : "相对观察池等权";

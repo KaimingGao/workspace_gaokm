@@ -220,10 +220,7 @@ def _combo_console(spec: Mapping[str, Any]) -> str:
         one = specs.get(head) if isinstance(specs.get(head), Mapping) else {}
         mark = _version_stamp(one, vid)
         names.append(" ".join(bit for bit in (head, arm, mark) if bit))
-    text = "组合 " + " · ".join(names)
-    if str(spec.get("rank_blend") or "") == "day_rank":
-        text += " · 买序 当日名次"
-    return text
+    return "组合 " + " · ".join(names)
 
 
 def _console_num(raw: Any, *, digits: Optional[int] = None, scale: float = 1.0, suffix: str = "") -> str:
