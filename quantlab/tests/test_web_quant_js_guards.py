@@ -649,6 +649,8 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("ΔTopK=", quant_js)
         self.assertNotIn("不进 ranking / C_τ", panel)
         self.assertIn("P(窗收益>0) · 双 backend", panel)
+        self.assertIn('href="/yhat-hl"', panel)
+        self.assertIn('href="/yhat-ht"', panel)
         self.assertNotIn("对齐 ŷ_oo_rank · P(窗收益>0)", panel)
         self.assertNotIn("Ridge / oo_rank / τ 双训", self._read("docs", "quant.md"))
         self.assertNotIn(

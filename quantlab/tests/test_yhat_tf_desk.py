@@ -1992,6 +1992,8 @@ class TestYhatTfPageWiring(unittest.TestCase):
             os.path.exists(os.path.join(root, "web/static/js/yhat_horizon.js")),
             "旧 yhat_horizon.js 兼容层已删；/yhat-h 只做 302",
         )
+        with self.assertRaises(ValueError):
+            render_tool_html("yhat_h")
         from fastapi.testclient import TestClient
         from web.app import app
 
