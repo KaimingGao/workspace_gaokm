@@ -179,10 +179,11 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | 项 | 行为 |
 |--|--|
 | **seed** | 固定 **42** |
-| **epochs** | 默认 **20**；跑满，不提前停 |
-| **保存** | 最后一个 epoch 的权重 |
-| **eval** | 每个 epoch 在 Holdout 上做一次 `no_grad` 测试。排序头打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / Top10% y。回归头同一行再打 MSE。训练日用到 Holdout 隔离之前的全部交易日。不反传，不选权重，不改学习率日程 |
-| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。只显示，不选权重 |
+| **epochs** | 默认 **20**；`patience` 默认 **3**（val 主指标连续无提升则停；`0`=只选权不早停） |
+| **val** | 训练日历末尾切验证日，默认 **`val_frac=0.10`**，钳在 **5%–10%**；先切 val 再只抽训练日。日历太短则无 val、退回 `save=last` |
+| **保存** | 有 val 时存 `best`：回归看 **val MSE**（越小越好），排序看 **val NDCG@30**（越大越好）；日志打 `bestMSE=` / `bestNDCG30=`（真实指标，不是 −MSE）。无 val 时存最后一版 |
+| **eval** | 每个 epoch 在 val 与 Holdout 上各做一次 `no_grad` 测试。选权 / 早停只看上表 val 主指标；Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
+| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val |
 | **optimizer** | AdamW，`weight_decay=1e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
 | **grad clip** | 1.0 |
@@ -207,7 +208,7 @@ HeadSpec 上仍写 `mse` / `lambdarank`（工厂锁名）；实际反传是上�
 
 Arm·L 排序树：120 棵、`max_depth=5`、`num_leaves=32`、`subsample=0.85`、`colsample=0.9`、L2=1。
 
-排序（及回归融合）损失只在训练日反传。每个 epoch 的 Holdout 测试另打 NDCG@30（排序）或 MSE（回归），只记日志。训练结束后的完成行再打一次同一份最后权重的 Holdout。
+排序（及回归融合）损失只在训练日反传。每个 epoch 在 val 上打主指标用于选权（回归 MSE、排序 NDCG@30），Holdout 另打一套截面指标只记日志。训练结束后用 **best** 权重再打一次 Holdout。
 
 ---
 
@@ -271,14 +272,15 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 | holdout_trading_days | 60 |
 | seq_len / seq_feat_set | 60 / seq_core |
 | d_model / nhead / nlayers | **128 / 4 / 2** |
-| dropout / epochs | 0.1 / 20 |
+| dropout / epochs / patience | 0.1 / 20 / **3** |
+| val_frac | **0.10**（钳 0.05–0.10） |
 | batch_size / lr | **2048** / 沪深300 **1e-4**，大池 **1e-3** |
 | t_sample_pct | **100**（frac 1，不截断） |
 | device | cpu |
 | seed | **42** |
 | full_aoo / full_atc | True / True（不进编码器；序列档另看 `seq_feat_set`） |
 
-边界：`d_model≥16`；`nlayers 1–6`；`batch 16–4096`；`epochs 1–40`；`seq_len 5–60`；`t_sample_pct (0.1,100]`；`d_model % nhead == 0`。
+边界：`d_model≥16`；`nlayers 1–6`；`batch 16–4096`；`epochs 1–40`；`patience 0–40`；`val_frac 0.05–0.10`；`seq_len 5–60`；`t_sample_pct (0.1,100]`；`d_model % nhead == 0`。
 
 ---
 
@@ -321,7 +323,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 2. **不改写** 研究枢纽里 ŷ_τ30…90 的套槽模型。四头 ŷ 由枢纽选臂后读本厂版本
 3. 采样可以调低；默认是 **100%**。L 始终全样本
 4. 因子 core/full **只作用于 T**
-5. Holdout 上的 epoch 指标 **不选权重**
+5. Holdout 上的 epoch 指标 **不选权重**；选权 / 早停只用 train 尾部 validation（回归 MSE / 排序 NDCG@30）
 6. 不做多 seed 搜索（seed=42）。页内单臂；双臂只留 CLI `--factory LT`
 7. τc 仅开盘锚；不做其它 τ 网格
 8. 不写套槽模型文件，不做例行调度。本页不挂历史回测。枢纽选中 Arm·T 时，历史回测读本厂已启用的版本。离线收益在回测中心 `/yhat-bt`，成交固定 09:30，版本列表只收研究套。本页不再放离线回测（见 [model-factory-hub.md](model-factory-hub.md) §3.4）
@@ -332,7 +334,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 | 日期 | 说明 |
 |--|--|
-| 2026-11-25 | 训练落地：warmup 默认总步数 1/10；回归/排序融 ListNet。同日晚：`weight_decay` 退回 `1e-3`；回归 λ / 排序 α 从 0.3 降到 **0.1**（可用环境变量改或退回纯主损失） |
+| 2026-11-25 | 恢复 train 尾 val 选权/早停：默认 `val_frac=0.10`（钳 5%–10%）、`patience=3`；回归监控 val MSE、排序监控 val NDCG@30；Holdout 仍只测不选。同日早：warmup 默认总步数 1/10；回归/排序融 ListNet；`weight_decay` 退回 `1e-3`；回归 λ / 排序 α 从 0.3 降到 **0.1** |
 | 2026-11-22 | 回归头版本名用 Holdout MSE。排序头仍是 RankIC。已有归档在快照里有 MSE 时，列表显示换成 MSE |
 | 2026-11-22 | 训练函数改为 `train_arm_t` / `predict_arm_t`。去掉 SmoothL1 旁路、`mlp_hidden` 和因子支路参数。权重键不变 |
 | 2026-11-22 | 模型类由 `SeqFactorTransformer` 改名为 `ArmTModel`。权重键不变 |

@@ -21,16 +21,24 @@ class TestYhatTfArmLog(unittest.TestCase):
             "export function armStatus", 1
         )[0]
         holdout_at = fn.find("if (isEpochHoldoutLine(s))")
+        train_at = fn.find("if (isEpochTrainStatusLine(s))")
         fail_at = fn.find("if (/失败/.test(s))")
-        rank_at = fn.find("s.match(/rankIC=")
+        rank_at = fn.find("s.match(/(?:^|\\s)rankIC=")
         ok_at = fn.find('phase = "ok"')
         self.assertGreater(holdout_at, 0)
+        self.assertGreater(train_at, 0)
         self.assertLess(holdout_at, fail_at)
+        self.assertLess(train_at, fail_at)
         self.assertLess(holdout_at, rank_at)
         self.assertLess(holdout_at, ok_at)
         self.assertIn("if (preview) pack = preview;", fn)
         self.assertIn("cs_ndcg_30: nums[4]", fn)
         self.assertNotIn("cs_ndcg_30: pack?.cs_ndcg_30 ?? null", fn)
+        self.assertIn("isEpochTrainStatusLine", src)
+        self.assertIn("valMSE", src)  # 注释提醒勿与 rankIC 混淆
+        self.assertIn("bestMSE", src)
+        self.assertIn("valNDCG30", src)
+        self.assertIn("bestNDCG30", src)
         hub = os.path.join(ROOT, "web", "static", "partials", "quant_panel.html")
         with open(hub, encoding="utf-8") as f:
             hub_html = f.read()
@@ -76,9 +84,11 @@ class TestYhatTfArmLog(unittest.TestCase):
         self.assertIsNotNone(_EPOCH_HOLDOUT.match(current_fail))
         for line in (
             "transformer step=22021 ep=5/6 [4041/4495] loss=1.3766",
-            "transformer ep=4/6 done train_loss=1.4498",
-            "transformer ep=4/6 probe rankIC=0.0781 ICIR=0.4629 sign_hit=0.5386 topY=-0.0128 n=95629",
-            "transformer ep=3/6 probe 失败：RuntimeError: boom",
+            "transformer ep=4/6 done train_loss=1.4498 val_loss=1.2 valMSE=1.1 bestMSE=1.05",
+            "transformer ep=4/6 done train_loss=1.4498 val_loss=1.2 valNDCG30=0.42 bestNDCG30=0.45",
+            "transformer ep=4/6 val 失败：RuntimeError: boom",
+            "transformer early stop at ep=4 step=100 best_epoch=2 best_valMSE=1.05",
+            "transformer early stop at ep=4 step=100 best_epoch=2 best_valNDCG30=0.45",
             "ArmL rankIC=0.0378 ICIR=0.2271 sign_hit=0.5046 topY=-0.0448 740.94s",
             "ArmT seed=42 rankIC=0.0362 ICIR=0.2292 sign_hit=0.5319 topY=0.1935 2509.98s",
             "ArmT 失败：MaterializeRequired: cube miss",

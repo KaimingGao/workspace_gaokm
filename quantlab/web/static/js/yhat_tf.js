@@ -227,6 +227,7 @@ const FACTOR_PARAM_NOISE = new Set([
   "mlp_hidden",
   "dropout",
   "patience",
+  "val_frac",
   "batch_size",
   "epochs",
   "lr",
@@ -653,6 +654,16 @@ function isEpochHoldoutLine(line) {
   return /^transformer\s+ep=\d+\/\d+\s+holdout\b/.test(line);
 }
 
+/** 训练中的 ep 摘要 / val / 早停行：不能当成该臂结束或失败。
+ *  done 行可带 valMSE= / bestMSE= / valNDCG30= / bestNDCG30=，勿当成完成行的 rankIC=。 */
+function isEpochTrainStatusLine(line) {
+  return (
+    /^transformer\s+ep=\d+\/\d+\s+(?:done|val)\b/.test(line) ||
+    /^transformer\s+early stop\b/.test(line) ||
+    /^transformer\s+fit (?:start|done)\b/.test(line)
+  );
+}
+
 /** 本次日志里该臂走到哪一步。完成行一出现就定状态，不跟另一臂对齐。 */
 export function liveArmFromLog(lines) {
   let started = false;
@@ -667,6 +678,10 @@ export function liveArmFromLog(lines) {
     if (isEpochHoldoutLine(s)) {
       const preview = readArmMetricPack(s);
       if (preview) pack = preview;
+      if (phase === "idle") phase = "busy";
+      continue;
+    }
+    if (isEpochTrainStatusLine(s)) {
       if (phase === "idle") phase = "busy";
       continue;
     }
@@ -712,7 +727,8 @@ export function liveArmFromLog(lines) {
   return { phase, pack };
 
   function readArmMetricPack(s) {
-    const ic = s.match(/rankIC=(\S+)/);
+    // 须词界：勿把 valMSE= / bestMSE= / valNDCG30= / bestNDCG30= 误认成 rankIC=
+    const ic = s.match(/(?:^|\s)rankIC=(\S+)/);
     if (!ic) return null;
     const icir = s.match(/(?:^|\s)ICIR=(\S+)/);
     const rankIcir = s.match(/(?:^|\s)rankICIR=(\S+)/);

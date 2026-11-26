@@ -1520,7 +1520,7 @@ def _try_save_transformer(state: Dict[str, Any], meta: Dict[str, Any]) -> None:
 
 
 def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
-    """Arm·T。固定 seed=42，跑满 epochs。
+    """Arm·T。固定 seed=42；train 尾 val 选权/早停，Holdout 只评测。
 
     因子面板只负责对齐样本。序列里的因子列走开盘立方截面 z。
     早于立方的行已在对齐后丢掉；序列缺立方则显式失败，不做列标准化回退。
@@ -1528,6 +1528,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     import gc
 
     from core.research.materialize.consumer import MaterializeRequired
+    from core.research.yhat_transformer.heads import ARM_T_PATIENCE, ARM_T_VAL_FRAC
     from core.research.yhat_transformer.train import (
         predict_arm_t,
         train_arm_t,
@@ -1647,6 +1648,12 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
             max_train_rows=max_tr,
             loss=getattr(args, "loss", "mse"),
             holdout_idx=list(test_idx),
+            val_frac=float(getattr(args, "val_frac", ARM_T_VAL_FRAC) or ARM_T_VAL_FRAC),
+            patience=int(
+                getattr(args, "patience", ARM_T_PATIENCE)
+                if getattr(args, "patience", None) is not None
+                else ARM_T_PATIENCE
+            ),
             init_state=init_state,
         )
     except ValueError as exc:
@@ -1677,8 +1684,21 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     m["elapsed_sec"] = round(time.time() - t0, 2)
     m["n_params"] = report.get("n_params")
     m["holdout_by_epoch"] = list(report.get("holdout_by_epoch") or [])
+    m["val_by_epoch"] = list(report.get("val_by_epoch") or [])
+    m["save"] = report.get("save")
+    m["best_epoch"] = report.get("best_epoch")
+    m["stopped_epoch"] = report.get("stopped_epoch")
+    m["best_val_rank_ic"] = report.get("best_val_rank_ic")
+    m["best_val_mse"] = report.get("best_val_mse")
+    m["best_val_ndcg30"] = report.get("best_val_ndcg30")
+    m["monitor"] = report.get("monitor")
+    m["n_val"] = report.get("n_val")
+    m["n_val_days"] = report.get("n_val_days")
+    m["patience"] = report.get("patience")
+    m["val_frac"] = report.get("val_frac")
     print(
         f"  ArmT seed={seed} {_arm_done_bits(m)} "
+        f"save={m.get('save')} best_ep={m.get('best_epoch')} "
         f"{m['elapsed_sec']}s rss={_rss_mb()}",
         flush=True,
     )
@@ -1699,6 +1719,14 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         "seq_cs_z": bool(seq_cs_z),
         "seq_through_decision": True,
         "z_clip": z_clip,
+        "save": report.get("save"),
+        "best_epoch": report.get("best_epoch"),
+        "monitor": report.get("monitor"),
+        "best_val_mse": report.get("best_val_mse"),
+        "best_val_ndcg30": report.get("best_val_ndcg30"),
+        "best_val_rank_ic": report.get("best_val_rank_ic"),
+        "patience": report.get("patience"),
+        "val_frac": report.get("val_frac"),
         **span,
     }
     if report.get("lambdarank_truncation") is not None:
@@ -1982,7 +2010,9 @@ def main() -> int:
         ARM_T_HOLDOUT,
         ARM_T_LOOKBACK,
         ARM_T_NLAYERS,
+        ARM_T_PATIENCE,
         ARM_T_SEQ_LEN,
+        ARM_T_VAL_FRAC,
     )
 
     p = argparse.ArgumentParser(
@@ -2017,6 +2047,18 @@ def main() -> int:
     p.add_argument("--nlayers", type=int, default=ARM_T_NLAYERS)
     p.add_argument("--dropout", type=float, default=0.1)
     p.add_argument("--epochs", type=int, default=ARM_T_EPOCHS)
+    p.add_argument(
+        "--patience",
+        type=int,
+        default=ARM_T_PATIENCE,
+        help="Arm·T val 早停耐心（回归 MSE / 排序 NDCG@30）；0=只选权不早停",
+    )
+    p.add_argument(
+        "--val-frac",
+        type=float,
+        default=ARM_T_VAL_FRAC,
+        help="Arm·T 训练日历末尾 val 占比，钳在 0.05–0.10",
+    )
     p.add_argument(
         "--batch-size",
         type=int,
@@ -2259,11 +2301,20 @@ def _run_holdout(args: argparse.Namespace) -> int:
             flush=True,
         )
     else:
+        from core.research.yhat_transformer.heads import ARM_T_PATIENCE, ARM_T_VAL_FRAC
+
+        t_bits = ""
+        if factory in ("T", "LT"):
+            t_bits = (
+                f" patience={int(getattr(args, 'patience', ARM_T_PATIENCE) or 0)} "
+                f"val_frac={float(getattr(args, 'val_frac', ARM_T_VAL_FRAC) or ARM_T_VAL_FRAC):.3g}"
+            )
         print(
             f"臂={arms} 池≤{len(codes)} lookback={args.lookback} L={args.seq_len} "
             f"seq_feat={getattr(args, 'seq_feat_set', 'seq_core')} "
             f"holdout={args.holdout_trading_days} ArmT_sample_frac={frac_s} "
-            f"lr={float(args.lr):.6g} rss={_rss_mb()}",
+            f"lr={float(args.lr):.6g}{t_bits} "
+            f"rss={_rss_mb()}",
             flush=True,
         )
     stock_bars = _load_bars(codes, lookback=args.lookback)
@@ -2273,7 +2324,7 @@ def _run_holdout(args: argparse.Namespace) -> int:
     print(f"有效日线 {len(stock_bars)} 只 rss={_rss_mb()}", flush=True)
 
     recorded_args = dict(vars(args))
-    if factory == "R":
+    if factory in ("L", "R"):
         for key in (
             "seq_len",
             "seq_feat_set",
@@ -2282,13 +2333,15 @@ def _run_holdout(args: argparse.Namespace) -> int:
             "nlayers",
             "dropout",
             "epochs",
+            "patience",
+            "val_frac",
             "batch_size",
             "lr",
             "device",
             "t_sample_frac",
         ):
             recorded_args.pop(key, None)
-        if head_spec.id in ("oo", "oo_rank"):
+        if factory == "R" and head_spec.id in ("oo", "oo_rank"):
             recorded_args["full_aoo"] = True
     summary: Dict[str, Any] = {
         "role": "research_yhat_factory_holdout",

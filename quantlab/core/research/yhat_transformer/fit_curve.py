@@ -1,4 +1,7 @@
-"""Arm·T 拟合曲线：步损失和每个 epoch 的 Holdout。只记显示，不选权重。"""
+"""Arm·T 拟合曲线：步损失、val / Holdout epoch 点。
+
+选权看 val（回归 MSE / 排序 NDCG@30）；Holdout 只显示。
+"""
 
 from __future__ import annotations
 

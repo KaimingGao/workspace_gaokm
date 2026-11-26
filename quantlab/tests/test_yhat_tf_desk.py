@@ -274,7 +274,9 @@ class TestYhatTfHardenParams(unittest.TestCase):
             ARM_T_HOLDOUT,
             ARM_T_LOOKBACK,
             ARM_T_NLAYERS,
+            ARM_T_PATIENCE,
             ARM_T_SEQ_LEN,
+            ARM_T_VAL_FRAC,
         )
 
         oo_t = default_fit_params("oo")
@@ -283,6 +285,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertEqual(oo_t["d_model"], ARM_T_D_MODEL)
         self.assertEqual(oo_t["nlayers"], ARM_T_NLAYERS)
         self.assertEqual(oo_t["epochs"], ARM_T_EPOCHS)
+        self.assertEqual(oo_t["patience"], ARM_T_PATIENCE)
+        self.assertAlmostEqual(float(oo_t["val_frac"]), ARM_T_VAL_FRAC)
         self.assertEqual(oo_t["batch_size"], ARM_T_BATCH)
         self.assertEqual(oo_t["seq_len"], ARM_T_SEQ_LEN)
         self.assertEqual(oo_t["t_sample_pct"], 100.0)
@@ -297,6 +301,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
             self.assertEqual(oo_l["holdout_trading_days"], 20)
             self.assertEqual(oo_l["arms"], "L")
             self.assertNotIn("feature_set", oo_l)
+            self.assertNotIn("patience", oo_l)
+            self.assertNotIn("val_frac", oo_l)
             self.assertTrue(oo_l["full_aoo"])
             self.assertEqual(oo_l["factor_pack"], "aoo_full")
             self.assertEqual(default_fit_params("tc")["lookback"], 120)
@@ -306,6 +312,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
         argv = build_holdout_argv("tc", factory="L")
         self.assertEqual(argv[argv.index("--lookback") + 1], "120")
         self.assertEqual(argv[argv.index("--holdout-trading-days") + 1], "20")
+        self.assertNotIn("--patience", argv)
+        self.assertNotIn("--val-frac", argv)
         argv_t = build_holdout_argv("oo", factory="T")
         self.assertEqual(argv_t[argv_t.index("--lookback") + 1], str(ARM_T_LOOKBACK))
         self.assertEqual(
@@ -314,6 +322,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertEqual(argv_t[argv_t.index("--d-model") + 1], str(ARM_T_D_MODEL))
         self.assertEqual(argv_t[argv_t.index("--batch-size") + 1], str(ARM_T_BATCH))
         self.assertEqual(argv_t[argv_t.index("--epochs") + 1], str(ARM_T_EPOCHS))
+        self.assertEqual(argv_t[argv_t.index("--patience") + 1], str(ARM_T_PATIENCE))
+        self.assertEqual(argv_t[argv_t.index("--val-frac") + 1], f"{ARM_T_VAL_FRAC:.6g}")
         self.assertEqual(argv_t[argv_t.index("--seq-len") + 1], str(ARM_T_SEQ_LEN))
         self.assertEqual(argv_t[argv_t.index("--nlayers") + 1], str(ARM_T_NLAYERS))
         import inspect
@@ -325,6 +335,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertEqual(sig.parameters["nlayers"].default, ARM_T_NLAYERS)
         self.assertEqual(sig.parameters["epochs"].default, ARM_T_EPOCHS)
         self.assertEqual(sig.parameters["batch_size"].default, ARM_T_BATCH)
+        self.assertEqual(sig.parameters["patience"].default, ARM_T_PATIENCE)
+        self.assertEqual(sig.parameters["val_frac"].default, ARM_T_VAL_FRAC)
 
     def test_arm_t_both_pools_chain_finetune(self):
         from core.research.yhat_tf_desk import build_holdout_argv, factory_scope
@@ -519,6 +531,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
             self.assertEqual(p["arms"], "L")
             self.assertTrue(p["full_aoo"])
             self.assertEqual(p["factor_pack"], "aoo_full")
+            self.assertNotIn("patience", p)
+            self.assertNotIn("val_frac", p)
 
     def test_bool_strings_share_one_table(self):
         from core.research.yhat_tf_desk import _protocol_matches, compute_parity
@@ -1555,6 +1569,8 @@ class TestYhatTfDesk(unittest.TestCase):
                 from core.research.yhat_transformer.heads import (
                     ARM_T_BATCH_MAX,
                     ARM_T_BATCH_MIN,
+                    ARM_T_PATIENCE,
+                    ARM_T_VAL_FRAC,
                 )
 
                 # batch 跟训练入口同一对边界；factor_pack 跟 T 列宽；模型超参进 CLI
@@ -1583,6 +1599,7 @@ class TestYhatTfDesk(unittest.TestCase):
                         "mlp_hidden": 128,
                         "dropout": 0.2,
                         "patience": 6,
+                        "val_frac": 0.08,
                         "nhead": 8,
                         "d_model": 64,
                         "lr": 5e-4,
@@ -1592,7 +1609,8 @@ class TestYhatTfDesk(unittest.TestCase):
                 self.assertNotIn("mlp_hidden", p_full)
                 self.assertEqual(p_full["nhead"], 8)
                 self.assertEqual(p_full["dropout"], 0.2)
-                self.assertNotIn("patience", p_full)
+                self.assertEqual(p_full["patience"], 6)
+                self.assertAlmostEqual(float(p_full["val_frac"]), 0.08)
                 p_def, _ = harden_fit_params(
                     "oo", {"d_model": 128, "full_aoo": True}
                 )
@@ -1600,13 +1618,15 @@ class TestYhatTfDesk(unittest.TestCase):
                 self.assertNotIn("mlp_hidden", p_def)
                 self.assertEqual(p_def["dropout"], 0.1)
                 self.assertEqual(p_def["lr"], 1e-3)
-                self.assertNotIn("patience", p_def)
+                self.assertEqual(p_def["patience"], ARM_T_PATIENCE)
+                self.assertAlmostEqual(float(p_def["val_frac"]), ARM_T_VAL_FRAC)
                 from core.research.yhat_tf_desk import build_holdout_cli
 
                 cli = build_holdout_cli("oo", p_full)
                 self.assertNotIn("--mlp-hidden", cli)
                 self.assertIn("--dropout 0.2", cli)
-                self.assertNotIn("--patience", cli)
+                self.assertIn("--patience 6", cli)
+                self.assertIn("--val-frac 0.08", cli)
                 self.assertIn("--nhead 8", cli)
                 self.assertIn("--lr 0.0005", cli)
                 self.assertEqual(
@@ -2154,7 +2174,7 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertIn('data-param="t_sample_pct"', html)
         self.assertNotIn('data-param="max_train_rows"', html)
         self.assertNotIn('data-arm="', html)  # 臂勾选已下线
-        for hidden in ("nhead", "mlp_hidden", "dropout", "lr", "patience"):
+        for hidden in ("nhead", "mlp_hidden", "dropout", "lr", "patience", "val_frac"):
             self.assertNotIn(f'data-param="{hidden}"', html)
         self.assertNotIn('data-gate-item="hard_gate"', html)
         self.assertNotIn("data-slots-for=", html)

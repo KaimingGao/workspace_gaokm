@@ -556,7 +556,7 @@ OMS 级盘口布局仍禁止。
 
 ### `/yhat-t` · `/yhat-l` · `/yhat-r` 模型中心
 
-Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划见 **[docs/internal/model-factory-hub.md](internal/model-factory-hub.md)**（A0 已拆页）。旧 `/yhat-tf` **302 → `/yhat-t`**。目标定位：本页验证配方（结构、因子包、超参、训练实现）。模型中心拉起的成功版本除 OOS 外，按版本号把权重落在 `{版本号}.weights/`。这三页不放离线回测，组合回测在 `/yhat-bt`。不写套槽模型文件，不做例行调度，不改 live。历史回测页的四头另读枢纽所选臂的启用版本。页面回看仍是设置、指标、曲线和日志。Arm·T 曲线只显示，不选权重。
+Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划见 **[docs/internal/model-factory-hub.md](internal/model-factory-hub.md)**（A0 已拆页）。旧 `/yhat-tf` **302 → `/yhat-t`**。目标定位：本页验证配方（结构、因子包、超参、训练实现）。模型中心拉起的成功版本除 OOS 外，按版本号把权重落在 `{版本号}.weights/`。这三页不放离线回测，组合回测在 `/yhat-bt`。不写套槽模型文件，不做例行调度，不改 live。历史回测页的四头另读枢纽所选臂的启用版本。页面回看仍是设置、指标、曲线和日志。Arm·T 选权/早停看 train 尾 val（回归 MSE / 排序 NDCG@30）；Holdout 曲线只显示，不选权重。
 
 | | `/yhat-t` Arm·T | `/yhat-l` Arm·L | `/yhat-r` Arm·R |
 |--|--|--|--|

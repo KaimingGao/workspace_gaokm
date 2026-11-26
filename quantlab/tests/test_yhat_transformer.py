@@ -508,14 +508,35 @@ class TestYhatModelSmoke(unittest.TestCase):
         order = [1, 3, 0, 2, 4, 5]
         self.assertFalse(torch.allclose(y, model(x[:, order, :], g), atol=1e-4))
 
-    def test_arm_t_holdout_each_epoch_does_not_pick_weights(self):
+    def test_split_train_val_frac_clamped(self):
+        from core.research.yhat_transformer.train import split_train_val_indices
+
+        dates = []
+        for d in range(40):
+            for _ in range(3):
+                dates.append(f"2024-02-{d + 1:02d}" if d < 28 else f"2024-03-{d - 27:02d}")
+        # 40 个交易日 × 3 行
+        train_idx = list(range(len(dates)))
+        tr, va = split_train_val_indices(dates, train_idx, val_frac=0.01)
+        va_days = {dates[i] for i in va}
+        # 1% 被抬到 5% → round(40*0.05)=2 日
+        self.assertEqual(len(va_days), 2)
+        tr2, va2 = split_train_val_indices(dates, train_idx, val_frac=0.5)
+        va_days2 = {dates[i] for i in va2}
+        # 50% 被压到 10% → 4 日
+        self.assertEqual(len(va_days2), 4)
+        self.assertTrue(set(tr).isdisjoint(va))
+        self.assertEqual(len(tr) + len(va), len(train_idx))
+
+    def test_arm_t_val_selects_weights_holdout_display_only(self):
         from core.research.yhat_transformer.seq_dataset import SeqPanel
         from core.research.yhat_transformer.train import train_arm_t
 
         rng = np.random.RandomState(0)
         dates: list = []
         codes: list = []
-        for d in range(11):
+        # 足够日历：切 5%–10% val 后仍有 holdout
+        for d in range(20):
             for c in range(6):
                 dates.append(f"2024-01-{d + 1:02d}")
                 codes.append(f"{c:06d}")
@@ -529,8 +550,8 @@ class TestYhatModelSmoke(unittest.TestCase):
             seq_len=4,
             feature_names=("a", "b", "c", "d"),
         )
-        train_idx = list(range(42))
-        holdout_idx = list(range(42, 48))
+        train_idx = list(range(96))  # 前 16 日
+        holdout_idx = list(range(96, 120))  # 后 4 日
         _state, report = train_arm_t(
             panel,
             train_idx,
@@ -541,15 +562,21 @@ class TestYhatModelSmoke(unittest.TestCase):
             batch_size=16,
             seed=0,
             holdout_idx=holdout_idx,
+            val_frac=0.10,
+            patience=3,
         )
         rows = report.get("holdout_by_epoch") or []
         self.assertEqual([r["epoch"] for r in rows], [1, 2])
         self.assertTrue(all(int(r["n"]) == len(holdout_idx) for r in rows))
         self.assertTrue(all(r.get("cs_top_mean_y") is not None for r in rows))
         self.assertNotIn("probe_by_epoch", report)
-        self.assertNotIn("n_val", report)
-        self.assertNotIn("best_val_loss", report)
-        self.assertEqual(report.get("n_train"), len(train_idx))
+        self.assertGreater(int(report.get("n_val") or 0), 0)
+        self.assertLess(int(report.get("n_train") or 0), len(train_idx))
+        self.assertEqual(report.get("save"), "best_val")
+        # 回归烟雾用例：monitor=mse
+        self.assertEqual(report.get("monitor"), "mse")
+        self.assertIsNotNone(report.get("best_epoch"))
+        self.assertTrue(report.get("val_by_epoch"))
         self.assertNotIn("arch", report)
         self.assertNotIn("false_open_weight", report)
         self.assertNotIn("missed_up_weight", report)

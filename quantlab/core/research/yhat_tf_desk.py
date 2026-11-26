@@ -35,8 +35,12 @@ from core.research.yhat_transformer.heads import (
     ARM_T_HOLDOUT,
     ARM_T_LOOKBACK,
     ARM_T_NLAYERS,
+    ARM_T_PATIENCE,
     ARM_T_SEQ_LEN,
     ARM_T_SEQ_MIN,
+    ARM_T_VAL_FRAC,
+    ARM_T_VAL_FRAC_MAX,
+    ARM_T_VAL_FRAC_MIN,
     get_head,
     head_ids,
     iter_heads,
@@ -523,6 +527,8 @@ _PROMOTE_PROTOCOL_KEYS = (
     "dropout",
     "batch_size",
     "epochs",
+    "patience",
+    "val_frac",
     "lr",
     "loss",
 )
@@ -770,6 +776,8 @@ def default_fit_params(head: str) -> Dict[str, Any]:
         "dropout": 0.1,
         "batch_size": ARM_T_BATCH,
         "epochs": ARM_T_EPOCHS,
+        "patience": ARM_T_PATIENCE,
+        "val_frac": ARM_T_VAL_FRAC,
         "lr": ARM_T_POOL_LR,
         # Arm·T 相对训练段 subsample（%）；默认 100=不截断。Arm·L 仍全样本。
         "t_sample_pct": 100.0,
@@ -806,6 +814,9 @@ def default_fit_params(head: str) -> Dict[str, Any]:
             base["nlayers"] = 3
             base["epochs"] = 12
             base["t_sample_pct"] = 10.0
+            # Arm·T 选权键不进因子厂协议。
+            base.pop("patience", None)
+            base.pop("val_frac", None)
         if spec.id == "oo":
             base["lookback"] = 600
         elif spec.id == "tc":
@@ -821,6 +832,8 @@ def default_fit_params(head: str) -> Dict[str, Any]:
                 "dropout",
                 "batch_size",
                 "epochs",
+                "patience",
+                "val_frac",
                 "lr",
                 "t_sample_pct",
                 "seq_feat_set",
@@ -849,6 +862,8 @@ _DESK_PARAM_KEYS = frozenset(
         "dropout",
         "batch_size",
         "epochs",
+        "patience",
+        "val_frac",
         "lr",
         "t_sample_pct",
         "arms",
@@ -951,10 +966,17 @@ def harden_fit_params(head: str, params: Dict[str, Any]) -> tuple[Dict[str, Any]
     if abs(drop_orig - drop) > 1e-9 or drop_orig != drop_orig:
         warns.append(f"dropout: {raw_drop}→{drop:g}")
     out["dropout"] = float(f"{drop:.6g}")
-    out.pop("patience", None)
     # 与训练入口同一边界：低于下限抬上去，高于上限收回来。
     _clamp("batch_size", ARM_T_BATCH, ARM_T_BATCH_MIN, ARM_T_BATCH_MAX, label="batch")
     _clamp("epochs", ARM_T_EPOCHS, 1, 40, label="epochs")
+    if normalize_factory() in ("T", "LT"):
+        _clamp("patience", ARM_T_PATIENCE, 0, 40, label="patience")
+        out["val_frac"] = float(
+            f"{_as_bounded_float(out.get('val_frac'), ARM_T_VAL_FRAC, ARM_T_VAL_FRAC_MIN, ARM_T_VAL_FRAC_MAX):.6g}"
+        )
+    else:
+        out.pop("patience", None)
+        out.pop("val_frac", None)
     out["lr"] = _as_bounded_float(out.get("lr"), ARM_T_POOL_LR, 1e-5, 1e-1)
     # Arm·T subsample %：(0,100]；默认 100=不截断。旧键 max_train_rows 丢弃。
     out.pop("max_train_rows", None)
@@ -1083,6 +1105,8 @@ def harden_fit_params(head: str, params: Dict[str, Any]) -> tuple[Dict[str, Any]
             "dropout",
             "batch_size",
             "epochs",
+            "patience",
+            "val_frac",
             "lr",
             "t_sample_pct",
             "seq_feat_set",
@@ -1255,6 +1279,10 @@ def build_holdout_argv(
                 str(int(p["batch_size"])),
                 "--epochs",
                 str(int(p["epochs"])),
+                "--patience",
+                str(int(p.get("patience") if p.get("patience") is not None else ARM_T_PATIENCE)),
+                "--val-frac",
+                f"{float(p.get('val_frac') if p.get('val_frac') is not None else ARM_T_VAL_FRAC):.6g}",
                 "--device",
                 str(p.get("device") or "cpu").strip(),
                 "--seq-feat-set",
