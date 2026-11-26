@@ -15863,7 +15863,8 @@ body[data-page="yhat_bt"] .yhat-tf-page .yhat-tf-run-cta.dialog-btn.primary:disa
   body[data-page="yhat_l"] .dashboard-head.quant-head.yhat-tf-head ,
 body[data-page="yhat_t"] .dashboard-head.quant-head.yhat-tf-head,
 body[data-page="yhat_r"] .dashboard-head.quant-head.yhat-tf-head ,
-body[data-page="yhat_h"] .dashboard-head.quant-head.yhat-tf-head ,
+body[data-page="yhat_hl"] .dashboard-head.quant-head.yhat-tf-head ,
+body[data-page="yhat_ht"] .dashboard-head.quant-head.yhat-tf-head ,
 body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head {
     align-items: flex-start;
     flex-wrap: nowrap;

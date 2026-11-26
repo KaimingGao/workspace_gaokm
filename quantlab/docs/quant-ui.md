@@ -553,23 +553,12 @@ OMS 级盘口布局仍禁止。
 - **各头卡**：ŷ_oo / ŷ_τc / ŷ_oo_rank / ŷ_τc_rank；ŷ_τ30…90 在实验记录下面
 - **ŷ_oo_rank**：单头 LambdaRank（样式对齐 ŷ_oo）；标签为日截面 **稠密名次**；鲁棒默认 truncation=100 / z±3 / min_leaf=50 / num_leaves=16 / L2=5；拟合固定全池（训练档下拉已下线）；过入场后买序按相对分；与 τc_rank 共用 `/replay` **rank 阈值**（限制 oo_rank / τc_rank 相对分，不是 y_oo / y_τc）。因子表 KPI **主看 Gate lift**（IC / ICIR / Rank IC 仅对照）。卡头若仍显示旧 Ridge：有同窗 LambdaRank 包则**重新启用研究**即可（不重训）；否则先拟合
 - **ŷ_τc_rank**：同协议（样式对齐 ŷ_τc）；**前缀滑条与 ŷ_τc 同组同步**（默认 09:30）；拟合固定全池；不进 fuse；进合成 rank_score；因子表 KPI 同 ŷ_oo_rank（Gate lift 主）
-- **ŷ_τ30…90**（`#quant-section-t30`…`t90`，在实验记录下面）：`P(窗收益>0)` 双 backend；Holdout AUC 择优
+- **ŷ_τ30…90**（`#quant-section-t30`…`t90`，在实验记录下面）：`P(窗收益>0)` 双 backend；Holdout AUC 择优；配方验证另见 `/yhat-hl` · `/yhat-ht`
 - **滚动验证**（`#quant-section-roll-gate`）：Walk-forward · **沪深300** lookback 900 · holdout 10×3 · ŷ>0.3% ∧ 当天名次 **<6**（1=最高）等权 · oo/τc 两臂；不写模型；蓝主按钮 + 上次执行时间；Job `roll-gate`
 
 ### `/yhat-t` · `/yhat-l` · `/yhat-r` 模型中心
 
 Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划见 **[docs/internal/model-factory-hub.md](internal/model-factory-hub.md)**（A0 已拆页）。旧 `/yhat-tf` **302 → `/yhat-t`**。目标定位：本页验证配方（结构、因子包、超参、训练实现）。模型中心拉起的成功版本除 OOS 外，按版本号把权重落在 `{版本号}.weights/`。这三页不放离线回测，组合回测在 `/yhat-bt`。不写套槽模型文件，不做例行调度，不改 live。历史回测页的四头另读枢纽所选臂的启用版本。页面回看仍是设置、指标、曲线和日志。Arm·T 选权/早停看 train 尾 val（回归 MSE / 排序 NDCG@30）；Holdout 曲线只显示，不选权重。
-
-### `/yhat-hl` · `/yhat-ht` 模型中心 · Horizon
-
-与 Arm·R/L/T **不同轴**：不是「同四头换三种结构」，而是 **同五窗换结构**（ŷ_τ30…90）。标签均为 `P(窗收益>0)`；仅 ⌘⇧K；不进侧栏；不进 `/yhat-bt`。旧 `/yhat-h` **302 → `/yhat-hl`**。
-
-| | Horizon·L `/yhat-hl` | Horizon·T `/yhat-ht` |
-|--|--|--|
-| **结构** | 同窗双训 logistic Ridge + LightGBM，Holdout AUC 择优 | 日序列 Transformer · BCE，Holdout AUC / Brier |
-| **API** | `/api/quant/t{N}-ridge` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}` |
-| **落盘** | 套槽 `t{N}_ridge_model*.json`（人审启用在枢纽） | `live/yhat_ht/{head}/last.json`（一期不写 live） |
-| **启用** | 研究枢纽套槽 | 一期验证轨；增益后再人审晋级 |
 
 | | `/yhat-t` Arm·T | `/yhat-l` Arm·L | `/yhat-r` Arm·R |
 |--|--|--|--|
@@ -582,6 +571,17 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 | **信息窗** | 默认本次拟合；选中历史版本时回放该版参数、指标、切分、评测口径、曲线和日志。`holdout_failed` 仍展示该版日志。曲线在运行台卡片下面，损失和 Holdout 各自带坐标轴。卡底「技术详情 · CLI / 原始 JSON」的长行在框内滚动，不把页面撑宽 | 同左，无训练曲线 | 同左，无训练曲线 |
 | **版本** | 跑次下拉只列研究套。研究枢纽的执行套留在枢纽执行框，不进这里；磁盘上刚结束的执行套也不再当作本页当前拟合，运行台改看研究套里最新一条。名字只留时间、回归头的 MSE 或排序头的 RankIC、一字徽标（正 正式、预 预训练、过 过闸、未 未过闸、败 失败、半 部分完成）和 R/L/T。悬停徽标可见全称。选中只回看；改参或再拟合写成新版本，不覆盖旧档，不写 draft。删除该条归档、日志和权重目录，不改磁盘上的 last / job。已删掉的失败不再当作上次拟合；还有版本时概览改看最新一条 | 同左 | 同左 |
 | **禁止** | live / active / 生产 score；版本选择不改打分 | 同左 | 同左 |
+
+### `/yhat-hl` · `/yhat-ht` 模型中心 · Horizon
+
+与 Arm·R/L/T **不同轴**：不是「同四头换三种结构」，而是 **同五窗换结构**（ŷ_τ30…90）。标签均为 `P(窗收益>0)`；仅 ⌘⇧K；不进侧栏；不进 `/yhat-bt`。旧 `/yhat-h` **302 → `/yhat-hl`**。
+
+| | Horizon·L `/yhat-hl` | Horizon·T `/yhat-ht` |
+|--|--|--|
+| **结构** | 同窗双训 logistic Ridge + LightGBM，Holdout AUC 择优 | 日序列 Transformer · BCE，Holdout AUC / Brier |
+| **API** | `/api/quant/t{N}-ridge` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}` |
+| **落盘** | 套槽 `t{N}_ridge_model*.json`（人审启用在枢纽） | `live/yhat_ht/{head}/last.json`（一期不写 live） |
+| **启用** | 研究枢纽套槽 | 一期验证轨；增益后再人审晋级 |
 
 ### `/yhat-bt` 回测中心
 

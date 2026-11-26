@@ -1979,14 +1979,25 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertIn("<title>QuantLab · 模型中心 · Arm·R</title>", html_r)
         self.assertIn("<title>QuantLab · 模型中心 · Horizon·L</title>", html_hl)
         self.assertIn("<title>QuantLab · 模型中心 · Horizon·T</title>", html_ht)
-        self.assertIn('data-factory="H"', html_hl)
+        self.assertIn('data-factory="HL"', html_hl)
         self.assertIn('data-factory="HT"', html_ht)
+        self.assertIn("/yhat-ht", html_hl)
         self.assertIn('data-head-select="t30"', html_hl)
         self.assertIn('data-head-select="t90"', html_hl)
         self.assertIn("ŷ_τ30", html_hl)
         self.assertIn("ŷ_τ90", html_hl)
         self.assertIn('data-ht-param="seq_len"', html_ht)
         self.assertIn("/yhat-hl", html_ht)
+        self.assertFalse(
+            os.path.exists(os.path.join(root, "web/static/js/yhat_horizon.js")),
+            "旧 yhat_horizon.js 兼容层已删；/yhat-h 只做 302",
+        )
+        from fastapi.testclient import TestClient
+        from web.app import app
+
+        redir = TestClient(app).get("/yhat-h", follow_redirects=False)
+        self.assertIn(redir.status_code, (301, 302, 307, 308))
+        self.assertEqual(redir.headers.get("location"), "/yhat-hl")
         self.assertIn('data-factory="T"', html_t)
         self.assertIn('data-factory="L"', html_l)
         self.assertIn('data-factory="R"', html_r)
