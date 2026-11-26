@@ -1,0 +1,383 @@
+<div class="dashboard-head quant-head yhat-tf-head" data-factory="HT">
+  <div class="dashboard-head-text quant-head-text">
+    <p class="dashboard-eyebrow">Horizon · T</p>
+    <h2>模型中心 · Horizon·T</h2>
+    <p id="yhat-h-meta" class="dashboard-meta quant-meta" aria-live="polite">正在读取五头状态…</p>
+    <p class="dashboard-section-desc quant-head-path">
+      <a class="quant-hero-link" href="#yhat-h-section-overview">概览</a>
+      →
+      <a class="quant-hero-link" href="#yhat-h-section-t30">ŷ_τ30</a>
+      →
+      <a class="quant-hero-link" href="#yhat-h-section-t45">ŷ_τ45</a>
+      →
+      <a class="quant-hero-link" href="#yhat-h-section-t60">ŷ_τ60</a>
+      →
+      <a class="quant-hero-link" href="#yhat-h-section-t75">ŷ_τ75</a>
+      →
+      <a class="quant-hero-link" href="#yhat-h-section-t90">ŷ_τ90</a>
+      →
+      <a class="quant-hero-link" href="/quant">研究枢纽</a>
+      · <a class="quant-hero-link" href="/yhat-hl">Horizon·L</a> · 验证轨 · 不写 live
+    </p>
+  </div>
+  <div class="dashboard-head-actions quant-head-actions">
+    <span class="quant-desk-guard" title="不写 live / active / 生产 score">生产禁用</span>
+    <a class="quant-desk-badge" href="/yhat-hl" title="前往 LightGBM 基线页">Horizon·L</a>
+    <span class="quant-desk-badge" title="仅 ⌘⇧K 可达；侧栏不展示">隐藏页</span>
+    <button type="button" id="yhat-h-refresh" class="dialog-btn secondary" title="刷新五头模型状态">
+      <span data-refresh-label>刷新</span>
+    </button>
+  </div>
+</div>
+
+<div class="quant-body quant-page yhat-tf-page yhat-h-page" data-factory="HT" aria-busy="true">
+  <div id="yhat-h-load-error" class="yhat-tf-load-error" role="alert" hidden>
+    <span data-load-error-text>状态加载失败，请重试。</span>
+    <button type="button" id="yhat-h-retry" class="dialog-btn secondary">重试</button>
+  </div>
+
+  <datalist id="quant-fit-tau-end-ticks-hz">
+    <option value="0" label="09:35"></option>
+    <option value="5" label="10:00"></option>
+    <option value="11" label="10:30"></option>
+    <option value="17" label="11:00"></option>
+  </datalist>
+
+  <section
+    class="dashboard-section quant-section quant-overview-section"
+    id="yhat-h-section-overview"
+    aria-labelledby="yhat-h-overview-title"
+  >
+    <header class="dashboard-section-head quant-section-head">
+      <h3 id="yhat-h-overview-title" class="dashboard-section-title">五头总览</h3>
+      <p class="dashboard-section-desc quant-section-desc">同一套结构 · 五个窗长 · 先比较状态再进单头</p>
+      <details class="quant-help-fold quant-pro-help-fold yhat-tf-overview-help">
+        <summary class="quant-pro-help-summary"><span class="quant-pro-help-icon" aria-hidden="true">?</span> 说明</summary>
+        <div class="quant-help-body quant-pro-help-body">
+          <p>
+            本页是 <strong>Horizon·T 验证</strong>：序列 Transformer + BCE → <code>P(窗收益&gt;0)</code>；五个同构头。与 <a href="/yhat-hl">Horizon·L</a> 同窗对照 AUC。一期<strong>不写 live / 不抢套槽</strong>；增益后再人审晋级。
+          </p>
+        </div>
+      </details>
+    </header>
+
+    <div class="dashboard-overview-band quant-pro-desk-top yhat-tf-overview">
+      <div class="yhat-tf-head-grid yhat-h-head-grid" aria-label="选择窗长详情">
+        <button type="button" class="yhat-tf-head-card is-active" data-head-select="t30" aria-pressed="true" aria-controls="yhat-h-section-t30">
+          <span class="yhat-tf-head-card-top"><strong>ŷ_τ30</strong><span class="quant-pro-status-chip" data-head-summary-status="t30" data-state="idle">加载中</span></span>
+          <span class="yhat-tf-head-card-target">τ⊕25/30/35</span>
+          <span class="yhat-tf-head-card-gate" data-head-summary-gate="t30">Gate · AUC</span>
+        </button>
+        <button type="button" class="yhat-tf-head-card" data-head-select="t45" aria-pressed="false" aria-controls="yhat-h-section-t45">
+          <span class="yhat-tf-head-card-top"><strong>ŷ_τ45</strong><span class="quant-pro-status-chip" data-head-summary-status="t45" data-state="idle">加载中</span></span>
+          <span class="yhat-tf-head-card-target">τ⊕40/45/50</span>
+          <span class="yhat-tf-head-card-gate" data-head-summary-gate="t45">Gate · AUC</span>
+        </button>
+        <button type="button" class="yhat-tf-head-card" data-head-select="t60" aria-pressed="false" aria-controls="yhat-h-section-t60">
+          <span class="yhat-tf-head-card-top"><strong>ŷ_τ60</strong><span class="quant-pro-status-chip" data-head-summary-status="t60" data-state="idle">加载中</span></span>
+          <span class="yhat-tf-head-card-target">τ⊕55/60/65</span>
+          <span class="yhat-tf-head-card-gate" data-head-summary-gate="t60">Gate · AUC</span>
+        </button>
+        <button type="button" class="yhat-tf-head-card" data-head-select="t75" aria-pressed="false" aria-controls="yhat-h-section-t75">
+          <span class="yhat-tf-head-card-top"><strong>ŷ_τ75</strong><span class="quant-pro-status-chip" data-head-summary-status="t75" data-state="idle">加载中</span></span>
+          <span class="yhat-tf-head-card-target">τ⊕70/75/80</span>
+          <span class="yhat-tf-head-card-gate" data-head-summary-gate="t75">Gate · AUC</span>
+        </button>
+        <button type="button" class="yhat-tf-head-card" data-head-select="t90" aria-pressed="false" aria-controls="yhat-h-section-t90">
+          <span class="yhat-tf-head-card-top"><strong>ŷ_τ90</strong><span class="quant-pro-status-chip" data-head-summary-status="t90" data-state="idle">加载中</span></span>
+          <span class="yhat-tf-head-card-target">τ⊕85/90/95</span>
+          <span class="yhat-tf-head-card-gate" data-head-summary-gate="t90">Gate · AUC</span>
+        </button>
+      </div>
+
+      <div class="yhat-tf-arms-block">
+        <div class="yhat-tf-arms-title">本厂结构</div>
+        <nav class="quant-path-rail quant-pro-path-rail yhat-tf-arms" aria-label="本厂结构">
+          <span class="quant-path-step quant-pro-path-step is-active" data-state="busy" title="Horizon·T：序列 Transformer · BCE · Holdout AUC">
+            <span class="quant-pro-path-num">ŷ_τ*</span> Ridge · LightGBM
+          </span>
+        </nav>
+      </div>
+    </div>
+  </section>
+
+  <!-- ŷ_τ30 -->
+  <section class="dashboard-section quant-section" id="yhat-h-section-t30" data-head-section="t30" aria-labelledby="yhat-h-t30-title">
+    <details class="quant-primary-fold" open data-head-panel="t30">
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
+        <h3 id="yhat-h-t30-title" class="dashboard-section-title">ŷ_τ30</h3>
+        <p class="dashboard-section-desc quant-section-desc">P(窗收益&gt;0) · τ⊕25/30/35 · Transformer · BCE</p>
+      </summary>
+      <div class="dashboard-card quant-pro-card">
+        <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools quant-card-head--fit yhat-tf-run">
+          <div class="yhat-tf-run-bar">
+            <div class="quant-desk-status-strip quant-card-head-status" data-status-for="t30" aria-live="polite">
+              <span class="quant-pro-status-chip" data-state="idle">待命</span>
+              <span class="yhat-tf-status-msg quant-desk-status-msg">状态加载中…</span>
+            </div>
+            <div class="dashboard-card-tools quant-pro-card-tools quant-fit-actions" role="group" aria-label="ŷ_τ30 操作">
+              <button type="button" class="dialog-btn primary dialog-raise yhat-tf-run-cta" data-act="fit" data-head="t30" title="观察池后台序列 Transformer · BCE · Holdout AUC；不写 live">拟合</button>
+            </div>
+          </div>
+          <div class="quant-fit-params yhat-tf-fit-params yhat-tf-run-config" role="group" aria-label="ŷ_τ30 拟合参数">
+            <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
+              <div class="yhat-tf-param-label">数据</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-tau-end-slider quant-tau-end-slider--field" title="ŷ_τ* 训练前缀终点 09:35…11:00（每 5m）。五头共用；与 ŷ_τc 独立。">
+                  <span class="quant-tau-end-slider-lab">前缀</span>
+                  <input id="quant-fit-tau-end-t30" class="quant-tau-end-range" type="range" min="0" max="17" step="1" value="17" list="quant-fit-tau-end-ticks-hz" aria-valuemin="0" aria-valuemax="17" aria-valuenow="17" aria-valuetext="11:00" aria-label="ŷ_τ30 训练前缀终点 09:35 至 11:00" />
+                  <output id="quant-fit-tau-end-t30-val" for="quant-fit-tau-end-t30">11:00</output>
+                </label>
+                <label class="quant-inline-num quant-fit-param--holdout" title="近 N 个交易日不进训练。默认 20。">
+                  <span>Holdout（日）</span>
+                  <input id="quant-holdout-days-t30" type="number" min="1" max="60" step="1" value="20" inputmode="numeric" aria-label="ŷ_τ30 Holdout 交易日数" />
+                </label>
+                <label class="quant-inline-num" title="拟合日线训练窗。默认 120。">
+                  <span>训练窗（日）</span>
+                  <input id="quant-fit-lookback-t30" type="number" min="100" max="1060" step="10" value="120" inputmode="numeric" aria-label="ŷ_τ30 训练样本天数" />
+                </label>
+              </div>
+            </div>
+
+            <div class="yhat-tf-param-group yhat-tf-param-group--model" role="group" aria-label="模型">
+              <div class="yhat-tf-param-label">Transformer</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-inline-num" title="序列长度（交易日，含决策日）"><span>seq</span><input data-ht-param="seq_len" type="number" min="5" max="60" step="1" value="20" /></label>
+                <label class="quant-inline-num"><span>d_model</span><input data-ht-param="d_model" type="number" min="16" step="8" value="64" /></label>
+                <label class="quant-inline-num"><span>layers</span><input data-ht-param="nlayers" type="number" min="1" max="4" step="1" value="2" /></label>
+                <label class="quant-inline-num"><span>epochs</span><input data-ht-param="epochs" type="number" min="1" max="40" step="1" value="10" /></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="quant-pro-card-body">
+          <div id="yhat-h-t30-result" class="quant-weight-table-wrap" aria-label="ŷ_τ30 Holdout 对照"></div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ŷ_τ45 -->
+  <section class="dashboard-section quant-section" id="yhat-h-section-t45" data-head-section="t45" aria-labelledby="yhat-h-t45-title">
+    <details class="quant-primary-fold" open data-head-panel="t45">
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
+        <h3 id="yhat-h-t45-title" class="dashboard-section-title">ŷ_τ45</h3>
+        <p class="dashboard-section-desc quant-section-desc">P(窗收益&gt;0) · τ⊕40/45/50 · Transformer · BCE</p>
+      </summary>
+      <div class="dashboard-card quant-pro-card">
+        <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools quant-card-head--fit yhat-tf-run">
+          <div class="yhat-tf-run-bar">
+            <div class="quant-desk-status-strip quant-card-head-status" data-status-for="t45" aria-live="polite">
+              <span class="quant-pro-status-chip" data-state="idle">待命</span>
+              <span class="yhat-tf-status-msg quant-desk-status-msg">状态加载中…</span>
+            </div>
+            <div class="dashboard-card-tools quant-pro-card-tools quant-fit-actions" role="group" aria-label="ŷ_τ45 操作">
+              <button type="button" class="dialog-btn primary dialog-raise yhat-tf-run-cta" data-act="fit" data-head="t45" title="观察池后台序列 Transformer · BCE · Holdout AUC；不写 live">拟合</button>
+            </div>
+          </div>
+          <div class="quant-fit-params yhat-tf-fit-params yhat-tf-run-config" role="group" aria-label="ŷ_τ45 拟合参数">
+            <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
+              <div class="yhat-tf-param-label">数据</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-tau-end-slider quant-tau-end-slider--field" title="ŷ_τ* 训练前缀终点 09:35…11:00（每 5m）。五头共用；与 ŷ_τc 独立。">
+                  <span class="quant-tau-end-slider-lab">前缀</span>
+                  <input id="quant-fit-tau-end-t45" class="quant-tau-end-range" type="range" min="0" max="17" step="1" value="17" list="quant-fit-tau-end-ticks-hz" aria-valuemin="0" aria-valuemax="17" aria-valuenow="17" aria-valuetext="11:00" aria-label="ŷ_τ45 训练前缀终点 09:35 至 11:00" />
+                  <output id="quant-fit-tau-end-t45-val" for="quant-fit-tau-end-t45">11:00</output>
+                </label>
+                <label class="quant-inline-num quant-fit-param--holdout" title="近 N 个交易日不进训练。默认 20。">
+                  <span>Holdout（日）</span>
+                  <input id="quant-holdout-days-t45" type="number" min="1" max="60" step="1" value="20" inputmode="numeric" aria-label="ŷ_τ45 Holdout 交易日数" />
+                </label>
+                <label class="quant-inline-num" title="拟合日线训练窗。默认 120。">
+                  <span>训练窗（日）</span>
+                  <input id="quant-fit-lookback-t45" type="number" min="100" max="1060" step="10" value="120" inputmode="numeric" aria-label="ŷ_τ45 训练样本天数" />
+                </label>
+              </div>
+            </div>
+
+            <div class="yhat-tf-param-group yhat-tf-param-group--model" role="group" aria-label="模型">
+              <div class="yhat-tf-param-label">Transformer</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-inline-num" title="序列长度（交易日，含决策日）"><span>seq</span><input data-ht-param="seq_len" type="number" min="5" max="60" step="1" value="20" /></label>
+                <label class="quant-inline-num"><span>d_model</span><input data-ht-param="d_model" type="number" min="16" step="8" value="64" /></label>
+                <label class="quant-inline-num"><span>layers</span><input data-ht-param="nlayers" type="number" min="1" max="4" step="1" value="2" /></label>
+                <label class="quant-inline-num"><span>epochs</span><input data-ht-param="epochs" type="number" min="1" max="40" step="1" value="10" /></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="quant-pro-card-body">
+          <div id="yhat-h-t45-result" class="quant-weight-table-wrap" aria-label="ŷ_τ45 Holdout 对照"></div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ŷ_τ60 -->
+  <section class="dashboard-section quant-section" id="yhat-h-section-t60" data-head-section="t60" aria-labelledby="yhat-h-t60-title">
+    <details class="quant-primary-fold" open data-head-panel="t60">
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
+        <h3 id="yhat-h-t60-title" class="dashboard-section-title">ŷ_τ60</h3>
+        <p class="dashboard-section-desc quant-section-desc">P(窗收益&gt;0) · τ⊕55/60/65 · Transformer · BCE</p>
+      </summary>
+      <div class="dashboard-card quant-pro-card">
+        <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools quant-card-head--fit yhat-tf-run">
+          <div class="yhat-tf-run-bar">
+            <div class="quant-desk-status-strip quant-card-head-status" data-status-for="t60" aria-live="polite">
+              <span class="quant-pro-status-chip" data-state="idle">待命</span>
+              <span class="yhat-tf-status-msg quant-desk-status-msg">状态加载中…</span>
+            </div>
+            <div class="dashboard-card-tools quant-pro-card-tools quant-fit-actions" role="group" aria-label="ŷ_τ60 操作">
+              <button type="button" class="dialog-btn primary dialog-raise yhat-tf-run-cta" data-act="fit" data-head="t60" title="观察池后台序列 Transformer · BCE · Holdout AUC；不写 live">拟合</button>
+            </div>
+          </div>
+          <div class="quant-fit-params yhat-tf-fit-params yhat-tf-run-config" role="group" aria-label="ŷ_τ60 拟合参数">
+            <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
+              <div class="yhat-tf-param-label">数据</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-tau-end-slider quant-tau-end-slider--field" title="ŷ_τ* 训练前缀终点 09:35…11:00（每 5m）。五头共用；与 ŷ_τc 独立。">
+                  <span class="quant-tau-end-slider-lab">前缀</span>
+                  <input id="quant-fit-tau-end-t60" class="quant-tau-end-range" type="range" min="0" max="17" step="1" value="17" list="quant-fit-tau-end-ticks-hz" aria-valuemin="0" aria-valuemax="17" aria-valuenow="17" aria-valuetext="11:00" aria-label="ŷ_τ60 训练前缀终点 09:35 至 11:00" />
+                  <output id="quant-fit-tau-end-t60-val" for="quant-fit-tau-end-t60">11:00</output>
+                </label>
+                <label class="quant-inline-num quant-fit-param--holdout" title="近 N 个交易日不进训练。默认 20。">
+                  <span>Holdout（日）</span>
+                  <input id="quant-holdout-days-t60" type="number" min="1" max="60" step="1" value="20" inputmode="numeric" aria-label="ŷ_τ60 Holdout 交易日数" />
+                </label>
+                <label class="quant-inline-num" title="拟合日线训练窗。默认 120。">
+                  <span>训练窗（日）</span>
+                  <input id="quant-fit-lookback-t60" type="number" min="100" max="1060" step="10" value="120" inputmode="numeric" aria-label="ŷ_τ60 训练样本天数" />
+                </label>
+              </div>
+            </div>
+
+            <div class="yhat-tf-param-group yhat-tf-param-group--model" role="group" aria-label="模型">
+              <div class="yhat-tf-param-label">Transformer</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-inline-num" title="序列长度（交易日，含决策日）"><span>seq</span><input data-ht-param="seq_len" type="number" min="5" max="60" step="1" value="20" /></label>
+                <label class="quant-inline-num"><span>d_model</span><input data-ht-param="d_model" type="number" min="16" step="8" value="64" /></label>
+                <label class="quant-inline-num"><span>layers</span><input data-ht-param="nlayers" type="number" min="1" max="4" step="1" value="2" /></label>
+                <label class="quant-inline-num"><span>epochs</span><input data-ht-param="epochs" type="number" min="1" max="40" step="1" value="10" /></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="quant-pro-card-body">
+          <div id="yhat-h-t60-result" class="quant-weight-table-wrap" aria-label="ŷ_τ60 Holdout 对照"></div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ŷ_τ75 -->
+  <section class="dashboard-section quant-section" id="yhat-h-section-t75" data-head-section="t75" aria-labelledby="yhat-h-t75-title">
+    <details class="quant-primary-fold" open data-head-panel="t75">
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
+        <h3 id="yhat-h-t75-title" class="dashboard-section-title">ŷ_τ75</h3>
+        <p class="dashboard-section-desc quant-section-desc">P(窗收益&gt;0) · τ⊕70/75/80 · Transformer · BCE</p>
+      </summary>
+      <div class="dashboard-card quant-pro-card">
+        <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools quant-card-head--fit yhat-tf-run">
+          <div class="yhat-tf-run-bar">
+            <div class="quant-desk-status-strip quant-card-head-status" data-status-for="t75" aria-live="polite">
+              <span class="quant-pro-status-chip" data-state="idle">待命</span>
+              <span class="yhat-tf-status-msg quant-desk-status-msg">状态加载中…</span>
+            </div>
+            <div class="dashboard-card-tools quant-pro-card-tools quant-fit-actions" role="group" aria-label="ŷ_τ75 操作">
+              <button type="button" class="dialog-btn primary dialog-raise yhat-tf-run-cta" data-act="fit" data-head="t75" title="观察池后台序列 Transformer · BCE · Holdout AUC；不写 live">拟合</button>
+            </div>
+          </div>
+          <div class="quant-fit-params yhat-tf-fit-params yhat-tf-run-config" role="group" aria-label="ŷ_τ75 拟合参数">
+            <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
+              <div class="yhat-tf-param-label">数据</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-tau-end-slider quant-tau-end-slider--field" title="ŷ_τ* 训练前缀终点 09:35…11:00（每 5m）。五头共用；与 ŷ_τc 独立。">
+                  <span class="quant-tau-end-slider-lab">前缀</span>
+                  <input id="quant-fit-tau-end-t75" class="quant-tau-end-range" type="range" min="0" max="17" step="1" value="17" list="quant-fit-tau-end-ticks-hz" aria-valuemin="0" aria-valuemax="17" aria-valuenow="17" aria-valuetext="11:00" aria-label="ŷ_τ75 训练前缀终点 09:35 至 11:00" />
+                  <output id="quant-fit-tau-end-t75-val" for="quant-fit-tau-end-t75">11:00</output>
+                </label>
+                <label class="quant-inline-num quant-fit-param--holdout" title="近 N 个交易日不进训练。默认 20。">
+                  <span>Holdout（日）</span>
+                  <input id="quant-holdout-days-t75" type="number" min="1" max="60" step="1" value="20" inputmode="numeric" aria-label="ŷ_τ75 Holdout 交易日数" />
+                </label>
+                <label class="quant-inline-num" title="拟合日线训练窗。默认 120。">
+                  <span>训练窗（日）</span>
+                  <input id="quant-fit-lookback-t75" type="number" min="100" max="1060" step="10" value="120" inputmode="numeric" aria-label="ŷ_τ75 训练样本天数" />
+                </label>
+              </div>
+            </div>
+
+            <div class="yhat-tf-param-group yhat-tf-param-group--model" role="group" aria-label="模型">
+              <div class="yhat-tf-param-label">Transformer</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-inline-num" title="序列长度（交易日，含决策日）"><span>seq</span><input data-ht-param="seq_len" type="number" min="5" max="60" step="1" value="20" /></label>
+                <label class="quant-inline-num"><span>d_model</span><input data-ht-param="d_model" type="number" min="16" step="8" value="64" /></label>
+                <label class="quant-inline-num"><span>layers</span><input data-ht-param="nlayers" type="number" min="1" max="4" step="1" value="2" /></label>
+                <label class="quant-inline-num"><span>epochs</span><input data-ht-param="epochs" type="number" min="1" max="40" step="1" value="10" /></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="quant-pro-card-body">
+          <div id="yhat-h-t75-result" class="quant-weight-table-wrap" aria-label="ŷ_τ75 Holdout 对照"></div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ŷ_τ90 -->
+  <section class="dashboard-section quant-section" id="yhat-h-section-t90" data-head-section="t90" aria-labelledby="yhat-h-t90-title">
+    <details class="quant-primary-fold" open data-head-panel="t90">
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
+        <h3 id="yhat-h-t90-title" class="dashboard-section-title">ŷ_τ90</h3>
+        <p class="dashboard-section-desc quant-section-desc">P(窗收益&gt;0) · τ⊕85/90/95 · Transformer · BCE</p>
+      </summary>
+      <div class="dashboard-card quant-pro-card">
+        <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools quant-card-head--fit yhat-tf-run">
+          <div class="yhat-tf-run-bar">
+            <div class="quant-desk-status-strip quant-card-head-status" data-status-for="t90" aria-live="polite">
+              <span class="quant-pro-status-chip" data-state="idle">待命</span>
+              <span class="yhat-tf-status-msg quant-desk-status-msg">状态加载中…</span>
+            </div>
+            <div class="dashboard-card-tools quant-pro-card-tools quant-fit-actions" role="group" aria-label="ŷ_τ90 操作">
+              <button type="button" class="dialog-btn primary dialog-raise yhat-tf-run-cta" data-act="fit" data-head="t90" title="观察池后台序列 Transformer · BCE · Holdout AUC；不写 live">拟合</button>
+            </div>
+          </div>
+          <div class="quant-fit-params yhat-tf-fit-params yhat-tf-run-config" role="group" aria-label="ŷ_τ90 拟合参数">
+            <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
+              <div class="yhat-tf-param-label">数据</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-tau-end-slider quant-tau-end-slider--field" title="ŷ_τ* 训练前缀终点 09:35…11:00（每 5m）。五头共用；与 ŷ_τc 独立。">
+                  <span class="quant-tau-end-slider-lab">前缀</span>
+                  <input id="quant-fit-tau-end-t90" class="quant-tau-end-range" type="range" min="0" max="17" step="1" value="17" list="quant-fit-tau-end-ticks-hz" aria-valuemin="0" aria-valuemax="17" aria-valuenow="17" aria-valuetext="11:00" aria-label="ŷ_τ90 训练前缀终点 09:35 至 11:00" />
+                  <output id="quant-fit-tau-end-t90-val" for="quant-fit-tau-end-t90">11:00</output>
+                </label>
+                <label class="quant-inline-num quant-fit-param--holdout" title="近 N 个交易日不进训练。默认 20。">
+                  <span>Holdout（日）</span>
+                  <input id="quant-holdout-days-t90" type="number" min="1" max="60" step="1" value="20" inputmode="numeric" aria-label="ŷ_τ90 Holdout 交易日数" />
+                </label>
+                <label class="quant-inline-num" title="拟合日线训练窗。默认 120。">
+                  <span>训练窗（日）</span>
+                  <input id="quant-fit-lookback-t90" type="number" min="100" max="1060" step="10" value="120" inputmode="numeric" aria-label="ŷ_τ90 训练样本天数" />
+                </label>
+              </div>
+            </div>
+
+            <div class="yhat-tf-param-group yhat-tf-param-group--model" role="group" aria-label="模型">
+              <div class="yhat-tf-param-label">Transformer</div>
+              <div class="yhat-tf-param-fields">
+                <label class="quant-inline-num" title="序列长度（交易日，含决策日）"><span>seq</span><input data-ht-param="seq_len" type="number" min="5" max="60" step="1" value="20" /></label>
+                <label class="quant-inline-num"><span>d_model</span><input data-ht-param="d_model" type="number" min="16" step="8" value="64" /></label>
+                <label class="quant-inline-num"><span>layers</span><input data-ht-param="nlayers" type="number" min="1" max="4" step="1" value="2" /></label>
+                <label class="quant-inline-num"><span>epochs</span><input data-ht-param="epochs" type="number" min="1" max="40" step="1" value="10" /></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="quant-pro-card-body">
+          <div id="yhat-h-t90-result" class="quant-weight-table-wrap" aria-label="ŷ_τ90 Holdout 对照"></div>
+        </div>
+      </div>
+    </details>
+  </section>
+</div>

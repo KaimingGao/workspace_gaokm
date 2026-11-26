@@ -111,9 +111,15 @@ ROLL_GATE_JOB_PATH = os.path.join(JOBS_DIR, "roll_gate.json")
 YHAT_L_DIR = os.path.join(LIVE_DIR, "yhat_l")
 YHAT_T_DIR = os.path.join(LIVE_DIR, "yhat_t")
 YHAT_R_DIR = os.path.join(LIVE_DIR, "yhat_r")
+YHAT_HT_DIR = os.path.join(LIVE_DIR, "yhat_ht")  # Horizon·T 验证轨
 YHAT_TF_DIR = YHAT_T_DIR  # 兼容旧导入名 → Arm·T
 YHAT_L_LAST_PATH = os.path.join(YHAT_L_DIR, "last_status.json")
 YHAT_T_LAST_PATH = os.path.join(YHAT_T_DIR, "last_status.json")
 YHAT_R_LAST_PATH = os.path.join(YHAT_R_DIR, "last_status.json")
 YHAT_TF_LAST_PATH = YHAT_T_LAST_PATH
+YHAT_HT_T30_JOB_PATH = os.path.join(JOBS_DIR, "yhat_ht_t30.json")
+YHAT_HT_T45_JOB_PATH = os.path.join(JOBS_DIR, "yhat_ht_t45.json")
+YHAT_HT_T60_JOB_PATH = os.path.join(JOBS_DIR, "yhat_ht_t60.json")
+YHAT_HT_T75_JOB_PATH = os.path.join(JOBS_DIR, "yhat_ht_t75.json")
+YHAT_HT_T90_JOB_PATH = os.path.join(JOBS_DIR, "yhat_ht_t90.json")
 

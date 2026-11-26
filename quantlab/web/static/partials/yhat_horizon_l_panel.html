@@ -1,7 +1,7 @@
-<div class="dashboard-head quant-head yhat-tf-head" data-factory="H">
+<div class="dashboard-head quant-head yhat-tf-head" data-factory="HL">
   <div class="dashboard-head-text quant-head-text">
-    <p class="dashboard-eyebrow">Horizon Factory</p>
-    <h2>模型中心 · Horizon</h2>
+    <p class="dashboard-eyebrow">Horizon · L</p>
+    <h2>模型中心 · Horizon·L</h2>
     <p id="yhat-h-meta" class="dashboard-meta quant-meta" aria-live="polite">正在读取五头状态…</p>
     <p class="dashboard-section-desc quant-head-path">
       <a class="quant-hero-link" href="#yhat-h-section-overview">概览</a>
@@ -17,7 +17,7 @@
       <a class="quant-hero-link" href="#yhat-h-section-t90">ŷ_τ90</a>
       →
       <a class="quant-hero-link" href="/quant">研究枢纽</a>
-      · 研究轨 · 不写 live
+      · <a class="quant-hero-link" href="/yhat-ht">Horizon·T</a> · 基线 · 启用在研究枢纽
     </p>
   </div>
   <div class="dashboard-head-actions quant-head-actions">
@@ -54,7 +54,7 @@
         <summary class="quant-pro-help-summary"><span class="quant-pro-help-icon" aria-hidden="true">?</span> 说明</summary>
         <div class="quant-help-body quant-pro-help-body">
           <p>
-            本页验证 <strong>ŷ_τ30…90</strong> 配方：一种结构（同窗双训 logistic Ridge + LightGBM，Holdout AUC 择优），五个同构头。
+            本页是 <strong>Horizon·L 基线</strong>：同窗双训 logistic Ridge + LightGBM，Holdout AUC 择优；五个同构头 ŷ_τ30…90。
             标签为 <code>P(窗收益&gt;0)</code>；进 ŷ_τw，不进 fuse。启用研究 / 执行仍在
             <a href="/quant">研究枢纽</a>。不写 live。
           </p>
@@ -94,7 +94,7 @@
       <div class="yhat-tf-arms-block">
         <div class="yhat-tf-arms-title">本厂结构</div>
         <nav class="quant-path-rail quant-pro-path-rail yhat-tf-arms" aria-label="本厂结构">
-          <span class="quant-path-step quant-pro-path-step is-active" data-state="busy" title="同窗双训 logistic Ridge + LightGBM；Holdout AUC 择优">
+          <span class="quant-path-step quant-pro-path-step is-active" data-state="busy" title="Horizon·L 基线：同窗双训 logistic Ridge + LightGBM；Holdout AUC 择优">
             <span class="quant-pro-path-num">ŷ_τ*</span> Ridge · LightGBM
           </span>
         </nav>

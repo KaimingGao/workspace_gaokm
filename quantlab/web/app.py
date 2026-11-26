@@ -257,13 +257,28 @@ def yhat_r_page() -> HTMLResponse:
     )
 
 
-@app.get("/yhat-h")
-def yhat_h_page() -> HTMLResponse:
-    """模型中心 · Horizon：ŷ_τ30…90 五头 Holdout；仅 ⌘⇧K 入口；不写生产 score。"""
+@app.get("/yhat-hl")
+def yhat_hl_page() -> HTMLResponse:
+    """模型中心 · Horizon·L：ŷ_τ30…90 Ridge+LightGBM 基线；仅 ⌘⇧K；启用在研究枢纽。"""
     return HTMLResponse(
-        render_tool_html("yhat_h"),
+        render_tool_html("yhat_hl"),
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/yhat-ht")
+def yhat_ht_page() -> HTMLResponse:
+    """模型中心 · Horizon·T：ŷ_τ30…90 Transformer 验证；仅 ⌘⇧K；一期不写 live。"""
+    return HTMLResponse(
+        render_tool_html("yhat_ht"),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/yhat-h")
+def yhat_h_page() -> RedirectResponse:
+    """旧 Horizon 入口 → Horizon·L 基线。"""
+    return RedirectResponse(url="/yhat-hl", status_code=302)
 
 
 @app.get("/yhat-bt")

@@ -2050,10 +2050,17 @@ class QuantFactorMixin:
         persist_role: str = "live",
         holdout_trading_days: int = 20,
         cross_section_zscore: bool = True,
+        structure: str = "L",
+        seq_len: int = 20,
+        d_model: int = 64,
+        nlayers: int = 2,
+        epochs: int = 10,
         progress_cb: Optional[Any] = None,
         job_alive_cb: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """泛化 ŷ_τ horizon：同窗双训 LightGBM + Ridge，AUC 择优。horizon ∈ {t30…t90}。
+
+        ``structure="T"``：Horizon·T（序列 Transformer · BCE）；不写套槽。
 
         建面板 L1-first：``hz_*`` → stitch ``tc_HHMM``（日线指纹）→ 未命中再读本地 5m。
         进度：``L1命中… · 5m回退…``；报告 ``timing.panel_s`` / ``l1_hit_rate``。
@@ -2095,7 +2102,9 @@ class QuantFactorMixin:
         )
 
         hn = horizon[1:]
-        task = f"{horizon}_ridge"
+        structure_u = str(structure or "L").strip().upper() or "L"
+        ht_mode = structure_u == "T"
+        task = f"yhat-ht-{horizon}" if ht_mode else f"{horizon}_ridge"
 
         def _progress(cur: int, tot: int, msg: str) -> None:
             if not callable(progress_cb):
@@ -2113,6 +2122,15 @@ class QuantFactorMixin:
             except Exception:  # noqa: BLE001
                 logger.debug("%s job_alive_cb failed", task, exc_info=True)
                 return False
+
+        if persist and ht_mode:
+            return {
+                "success": False,
+                "error": "Horizon·T 一期不写套槽 / 不 persist live",
+                "task": task,
+                "structure": "T",
+                "persisted": {"success": False, "skipped": True, "reason": "horizon_t_phase1"},
+            }
 
         if persist:
             last = load_ridge_last_report(horizon)
@@ -2635,21 +2653,45 @@ class QuantFactorMixin:
             int(lookback or 120),
         )
 
-        _progress(n_codes, n_codes, f"ŷ_τ{hn} LightGBM + Ridge 双训…")
-        report = fit_horizon_dual_report(
-            horizon,
-            stock_bars,
-            ridge_lambda=ridge_lambda,
-            min_history=min_hist,
-            gap_trigger_pct=gap_trigger_pct,
-            holdout_trading_days=holdout_trading_days,
-            cross_section_zscore=bool(cross_section_zscore),
-            tau_hm=tau_key,
-            tau_grid=tau_grid,
-            compact_panel=compact,
-            calendar_dates=calendar,
-        )
-        # 双训结束即可卸面板和日立方。任务标完成之前做，下一头不会撞上 5GB 水位。
+        if ht_mode:
+            from core.research.horizon_ht_desk import (
+                fit_horizon_ht_report,
+                save_ht_last,
+            )
+
+            _progress(n_codes, n_codes, f"ŷ_τ{hn} Transformer · BCE…")
+            report = fit_horizon_ht_report(
+                horizon,
+                stock_bars,
+                holdout_trading_days=holdout_trading_days,
+                seq_len=int(seq_len or 20),
+                d_model=int(d_model or 64),
+                nlayers=int(nlayers or 2),
+                epochs=int(epochs or 10),
+                gap_trigger_pct=gap_trigger_pct,
+                min_history=min_hist,
+                cross_section_zscore=bool(cross_section_zscore),
+                tau_hm=tau_key,
+                tau_grid=tau_grid,
+                compact_panel=compact,
+                calendar_dates=calendar,
+            )
+        else:
+            _progress(n_codes, n_codes, f"ŷ_τ{hn} LightGBM + Ridge 双训…")
+            report = fit_horizon_dual_report(
+                horizon,
+                stock_bars,
+                ridge_lambda=ridge_lambda,
+                min_history=min_hist,
+                gap_trigger_pct=gap_trigger_pct,
+                holdout_trading_days=holdout_trading_days,
+                cross_section_zscore=bool(cross_section_zscore),
+                tau_hm=tau_key,
+                tau_grid=tau_grid,
+                compact_panel=compact,
+                calendar_dates=calendar,
+            )
+        # 双训/HT 结束即可卸面板和日立方。任务标完成之前做，下一头不会撞上 5GB 水位。
         del prepared, compact, enriched
         _release_fit_panels()
         report["watching_limit"] = limit
@@ -2701,7 +2743,22 @@ class QuantFactorMixin:
             report["error"] = "任务已中断或被接替"
             report["orphaned"] = True
             report["persisted"] = {"success": False, "skipped": True, "orphaned": True}
+            if ht_mode:
+                report["structure"] = "T"
+                return report
             return _attach_ridge_role_flags(report, ridge_model_path(horizon))
+        if ht_mode:
+            report["structure"] = "T"
+            report["persisted"] = {
+                "success": False,
+                "skipped": True,
+                "reason": "horizon_t_phase1_no_live",
+            }
+            if report.get("success"):
+                save_ht_last(horizon, report)
+            if report.get("success") and not report.get("promote_gate"):
+                report["promote_gate"] = horizon_promote_gate(report)
+            return report
         if report.get("success"):
             save_ridge_last_report(horizon, report)
         if persist and report.get("success"):
@@ -3019,6 +3076,101 @@ class QuantFactorMixin:
 
     def start_t90_ridge_job(self, **kwargs):
         return self._start_horizon_ridge_job("t90", **kwargs)
+
+    def _get_horizon_ht_model(self, horizon: str) -> Dict[str, Any]:
+        from core.research.horizon_ht_desk import load_ht_last
+        from core.research.horizon_prob import horizon_promote_gate
+
+        last = load_ht_last(horizon)
+        if not last:
+            return {
+                "success": False,
+                "error": "尚未拟合",
+                "task": f"yhat-ht-{horizon}",
+                "structure": "T",
+                "backend": "transformer",
+            }
+        out = dict(last)
+        out.setdefault("structure", "T")
+        out.setdefault("backend", "transformer")
+        out.setdefault("recommended_backend", "transformer")
+        if out.get("success") and not out.get("promote_gate"):
+            out["promote_gate"] = horizon_promote_gate(out)
+        return out
+
+    def _start_horizon_ht_job(
+        self,
+        horizon: str,
+        *,
+        lookback: int = 120,
+        watching_limit: int = MODEL_FIT_MAX_SIZE,
+        gap_trigger_pct: float = 2.0,
+        minute_period: str = "5",
+        tau_hm: Optional[str] = None,
+        tau_end_hm: Optional[str] = None,
+        note: str = "",
+        holdout_trading_days: int = 20,
+        cross_section_zscore: bool = True,
+        seq_len: int = 20,
+        d_model: int = 64,
+        nlayers: int = 2,
+        epochs: int = 10,
+        **_ignored: Any,
+    ) -> Dict[str, Any]:
+        """后台 Horizon·T 拟合；不写 live / 不抢套槽。"""
+        from core import job_progress
+
+        hn = horizon[1:]
+        slot_name = f"yhat-ht-{horizon}"
+        slot = getattr(job_progress, f"yhat_ht_{horizon}_job", None)
+        if slot is None:
+            slot = job_progress.job_registry.slot(slot_name)
+
+        kwargs = dict(
+            lookback=lookback,
+            watching_limit=watching_limit,
+            gap_trigger_pct=gap_trigger_pct,
+            minute_period=minute_period,
+            tau_hm=tau_hm,
+            tau_end_hm=tau_end_hm,
+            persist=False,
+            note=note or "",
+            holdout_trading_days=holdout_trading_days,
+            cross_section_zscore=bool(cross_section_zscore),
+            structure="T",
+            seq_len=int(seq_len or 20),
+            d_model=int(d_model or 64),
+            nlayers=int(nlayers or 2),
+            epochs=int(epochs or 10),
+        )
+        return _start_ridge_fit_job(
+            slot=slot,
+            kind=slot_name,
+            message=f"ŷ_τ{hn} Transformer · BCE…",
+            watching_limit=int(watching_limit or WATCHING_MAX_SIZE),
+            worker_fn=lambda progress_cb=None, job_alive_cb=None: self._run_horizon_ridge_experiment(
+                horizon,
+                **kwargs,
+                progress_cb=progress_cb,
+                job_alive_cb=job_alive_cb,
+            ),
+        )
+
+    def run_yhat_ht_experiment(self, head: str, **kwargs):
+        return self._run_horizon_ridge_experiment(
+            str(head or "t30").strip().lower(),
+            structure="T",
+            persist=False,
+            **kwargs,
+        )
+
+    def get_yhat_ht_model(self, head: str):
+        return self._get_horizon_ht_model(str(head or "t30").strip().lower())
+
+    def start_yhat_ht_job(self, head: str, **kwargs):
+        return self._start_horizon_ht_job(
+            str(head or "t30").strip().lower(), **kwargs
+        )
 
 
     @records_experiment("factor_ols_pool")

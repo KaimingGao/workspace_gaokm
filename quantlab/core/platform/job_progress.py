@@ -912,6 +912,11 @@ class JobRegistry:
             "t60-ridge",
             "t75-ridge",
             "t90-ridge",
+            "yhat-ht-t30",
+            "yhat-ht-t45",
+            "yhat-ht-t60",
+            "yhat-ht-t75",
+            "yhat-ht-t90",
             "tau-lgb",
             "oo-lgb",
             "oo-rank",
@@ -940,6 +945,11 @@ try:
         T60_RIDGE_JOB_PATH,
         T75_RIDGE_JOB_PATH,
         T90_RIDGE_JOB_PATH,
+        YHAT_HT_T30_JOB_PATH,
+        YHAT_HT_T45_JOB_PATH,
+        YHAT_HT_T60_JOB_PATH,
+        YHAT_HT_T75_JOB_PATH,
+        YHAT_HT_T90_JOB_PATH,
         TAU_LGB_JOB_PATH,
         OO_LGB_JOB_PATH,
         OO_RANK_JOB_PATH,
@@ -965,6 +975,21 @@ try:
     t60_ridge_job = job_registry.slot("t60-ridge", persist_path=T60_RIDGE_JOB_PATH)
     t75_ridge_job = job_registry.slot("t75-ridge", persist_path=T75_RIDGE_JOB_PATH)
     t90_ridge_job = job_registry.slot("t90-ridge", persist_path=T90_RIDGE_JOB_PATH)
+    yhat_ht_t30_job = job_registry.slot(
+        "yhat-ht-t30", persist_path=YHAT_HT_T30_JOB_PATH
+    )
+    yhat_ht_t45_job = job_registry.slot(
+        "yhat-ht-t45", persist_path=YHAT_HT_T45_JOB_PATH
+    )
+    yhat_ht_t60_job = job_registry.slot(
+        "yhat-ht-t60", persist_path=YHAT_HT_T60_JOB_PATH
+    )
+    yhat_ht_t75_job = job_registry.slot(
+        "yhat-ht-t75", persist_path=YHAT_HT_T75_JOB_PATH
+    )
+    yhat_ht_t90_job = job_registry.slot(
+        "yhat-ht-t90", persist_path=YHAT_HT_T90_JOB_PATH
+    )
     tau_lgb_job = job_registry.slot("tau-lgb", persist_path=TAU_LGB_JOB_PATH)
     oo_lgb_job = job_registry.slot("oo-lgb", persist_path=OO_LGB_JOB_PATH)
     oo_rank_job = job_registry.slot("oo-rank", persist_path=OO_RANK_JOB_PATH)
@@ -985,6 +1010,11 @@ except Exception:  # noqa: BLE001 — best-effort 降级分支；不阻塞主流
     t60_ridge_job = job_registry.slot("t60-ridge")
     t75_ridge_job = job_registry.slot("t75-ridge")
     t90_ridge_job = job_registry.slot("t90-ridge")
+    yhat_ht_t30_job = job_registry.slot("yhat-ht-t30")
+    yhat_ht_t45_job = job_registry.slot("yhat-ht-t45")
+    yhat_ht_t60_job = job_registry.slot("yhat-ht-t60")
+    yhat_ht_t75_job = job_registry.slot("yhat-ht-t75")
+    yhat_ht_t90_job = job_registry.slot("yhat-ht-t90")
     tau_lgb_job = job_registry.slot("tau-lgb")
     oo_lgb_job = job_registry.slot("oo-lgb")
     oo_rank_job = job_registry.slot("oo-rank")

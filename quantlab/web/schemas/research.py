@@ -571,6 +571,36 @@ class T90RidgeRequest(_CrossSectionZscore):
     )
 
 
+class YhatHtFitRequest(_CrossSectionZscore):
+    """Horizon·T：日序列 Transformer · BCE → P(窗收益>0)；研究轨，不写 live。"""
+
+    lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
+    watching_limit: int = Field(
+        default=MODEL_FIT_MAX_SIZE,
+        ge=2,
+        le=MODEL_FIT_MAX_SIZE,
+        description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）",
+    )
+    gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
+    minute_period: str = Field(default="5", max_length=4)
+    holdout_trading_days: int = Field(default=20, ge=0, le=60)
+    note: str = Field(default="", max_length=200)
+    tau_hm: Optional[str] = Field(default=None, max_length=8)
+    tau_end_hm: Optional[str] = Field(
+        default=None,
+        description="训练前缀终点 09:35…11:00；缺省满格至 11:00",
+        max_length=8,
+    )
+    seq_len: int = Field(default=20, ge=5, le=60, description="序列长度（交易日，含决策日）")
+    d_model: int = Field(default=64, ge=16, le=256)
+    nlayers: int = Field(default=2, ge=1, le=4)
+    epochs: int = Field(default=10, ge=1, le=40)
+    sync: bool = Field(
+        default=False,
+        description="true=同步跑（单测）；默认入队 GET /api/jobs/yhat-ht-{head}",
+    )
+
+
 class FactorCsIcRequest(BaseModel):
     """S1 · 研究池逐因子日频截面 IC。"""
 

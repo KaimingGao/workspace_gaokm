@@ -141,9 +141,13 @@ async function bootWorkspace() {
       if (yhatTfMod) safeInit(page, () => yhatTfMod.initYhatTf(ctx, factory));
     }
   }
-  if (page === "yhat_h") {
-    const yhatHMod = await loadModule("yhat_horizon", `./js/yhat_horizon.js?v=${V}`);
-    if (yhatHMod) safeInit(page, () => yhatHMod.initYhatHorizon());
+  if (page === "yhat_hl" || page === "yhat_h") {
+    const yhatHLMod = await loadModule("yhat_horizon_l", `./js/yhat_horizon_l.js?v=${V}`);
+    if (yhatHLMod) safeInit(page, () => yhatHLMod.initYhatHorizonL());
+  }
+  if (page === "yhat_ht") {
+    const yhatHTMod = await loadModule("yhat_horizon_t", `./js/yhat_horizon_t.js?v=${V}`);
+    if (yhatHTMod) safeInit(page, () => yhatHTMod.initYhatHorizonT());
   }
 
   if (

@@ -35,7 +35,9 @@ _PAGE_TITLES = {
     "yhat_l": "模型中心 · Arm·L",
     "yhat_t": "模型中心 · Arm·T",
     "yhat_r": "模型中心 · Arm·R",
-    "yhat_h": "模型中心 · Horizon",
+    "yhat_h": "模型中心 · Horizon·L",
+    "yhat_hl": "模型中心 · Horizon·L",
+    "yhat_ht": "模型中心 · Horizon·T",
     "yhat_bt": "回测中心",
 }
 
@@ -52,6 +54,8 @@ _PANEL_CLASS = {
     "yhat_t": "quant-panel",
     "yhat_r": "quant-panel",
     "yhat_h": "quant-panel",
+    "yhat_hl": "quant-panel",
+    "yhat_ht": "quant-panel",
     "yhat_bt": "quant-panel",
 }
 
@@ -337,8 +341,10 @@ def _panel(name: str) -> str:
         return _yhat_factory_panel("T")
     if name == "yhat_r":
         return _yhat_factory_panel("R")
-    if name == "yhat_h":
-        return _partial("yhat_horizon_panel.html")
+    if name == "yhat_h" or name == "yhat_hl":
+        return _partial("yhat_horizon_l_panel.html")
+    if name == "yhat_ht":
+        return _partial("yhat_horizon_t_panel.html")
     if name == "yhat_bt":
         return _partial("yhat_bt_panel.html")
     if name == "quant":

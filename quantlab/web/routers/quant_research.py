@@ -18,6 +18,7 @@ from web.schemas import (
     T60RidgeRequest,
     T75RidgeRequest,
     T90RidgeRequest,
+    YhatHtFitRequest,
     TcLgbRequest,
     ThresholdSuggestRequest,
     WeightSuggestRequest,
@@ -695,6 +696,50 @@ def quant_t90_ridge_model() -> Dict[str, Any]:
     """读取已 promote 的 ŷ_τ90 模型（若有）。"""
     try:
         return deps.quant.get_t90_ridge_model()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+_YHATH_HT_HEADS = frozenset({"t30", "t45", "t60", "t75", "t90"})
+
+
+@router.post("/api/quant/yhat-ht/{head}/fit")
+def quant_yhat_ht_fit(head: str, body: YhatHtFitRequest) -> Dict[str, Any]:
+    """Horizon·T：序列 Transformer · BCE；入队 ``GET /api/jobs/yhat-ht-{head}``。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    kwargs = dict(
+        lookback=body.lookback,
+        watching_limit=body.watching_limit,
+        gap_trigger_pct=body.gap_trigger_pct,
+        minute_period=body.minute_period,
+        tau_hm=body.tau_hm,
+        tau_end_hm=body.tau_end_hm,
+        note=body.note,
+        holdout_trading_days=body.holdout_trading_days,
+        cross_section_zscore=bool(body.cross_section_zscore),
+        seq_len=body.seq_len,
+        d_model=body.d_model,
+        nlayers=body.nlayers,
+        epochs=body.epochs,
+    )
+    try:
+        if body.sync:
+            return deps.quant.run_yhat_ht_experiment(h, **kwargs)
+        return deps.quant.start_yhat_ht_job(h, **kwargs)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.get("/api/quant/yhat-ht/{head}/model")
+def quant_yhat_ht_model(head: str) -> Dict[str, Any]:
+    """读取 Horizon·T 最近一次研究草稿（``live/yhat_ht/{head}/last.json``）。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    try:
+        return deps.quant.get_yhat_ht_model(h)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
