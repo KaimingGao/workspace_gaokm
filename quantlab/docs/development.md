@@ -71,7 +71,7 @@ python3 run_web.py
 | 入口 | `run_web.py` → FastAPI `web/app.py` |
 | 页面 | `web/static/`（对话 UI） |
 | API | `POST /api/chat`、`GET /api/paper*`、`GET/POST /api/evals/*`、`GET /api/usage`、`GET /api/health` |
-| 侧栏 | **仪表盘 · 市场先验 · 观察台 · 数据中心 · 交易执行 · 历史回测 · 研究枢纽**；顶栏是 AI 抽屉（⌘K）。`/paper` 重定向到交易执行；`/strategy` 重定向到 `/market-prior`；`/platform` 重定向到 `/follow` |
+| 侧栏 | **仪表盘 · 观察台 · 市场先验 · 数据中心 · 交易执行 · 历史回测 · 研究枢纽**；顶栏是 AI 抽屉（⌘K）。`/paper` 重定向到交易执行；`/strategy` 重定向到 `/market-prior`；`/platform` 重定向到 `/follow` |
 | 会话 | 请求头 `X-Session-Id`（前端存 localStorage） |
 | 端口 | 环境变量 `WEB_HOST`（默认 127.0.0.1）、`WEB_PORT`（默认 8000） |
 | 热重载 | 默认 **关**（`WEB_RELOAD=0`）。开发改 py 时设 `WEB_RELOAD=1`；热重载会中断纸面后台任务，确认调仓时勿触发。纸面/网格/对话 job 落盘 `data/jobs/*.json` |

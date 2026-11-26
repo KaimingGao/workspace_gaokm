@@ -144,7 +144,7 @@ class TestP95P96WebPages(unittest.TestCase):
                 "quant-page",
                 "quant-section-factors",
                 "quant-factor-run",
-                "因子系数",
+                "ŷ_oo",
                 "return_model",
                 "ŷ",
                 "quant-return-model-fit",
@@ -186,8 +186,8 @@ class TestP95P96WebPages(unittest.TestCase):
                 self.assertIn(">历史回测<", res.text)
                 self.assertIn(">市场先验<", res.text)
                 self.assertIn(">数据中心<", res.text)
-                self.assertLess(res.text.find(">市场先验<"), res.text.find(">观察台<"))
-                self.assertLess(res.text.find(">观察台<"), res.text.find(">数据中心<"))
+                self.assertLess(res.text.find(">观察台<"), res.text.find(">市场先验<"))
+                self.assertLess(res.text.find(">市场先验<"), res.text.find(">数据中心<"))
                 self.assertLess(res.text.find(">数据中心<"), res.text.find(">交易执行<"))
                 self.assertLess(res.text.find(">数据中心<"), res.text.find(">研究枢纽<"))
                 self.assertIn("ai-drawer", res.text)
