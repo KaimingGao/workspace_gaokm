@@ -1647,6 +1647,10 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
             device=args.device,
             max_train_rows=max_tr,
             loss=getattr(args, "loss", "mse"),
+            task_type=(
+                str(getattr(args, "task_type", "") or "").strip()
+                or ("rank" if head_id in ("oo_rank", "tc_rank") else "regression")
+            ),
             holdout_idx=list(test_idx),
             val_frac=float(getattr(args, "val_frac", ARM_T_VAL_FRAC) or ARM_T_VAL_FRAC),
             patience=int(
@@ -1727,10 +1731,11 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         "best_val_rank_ic": report.get("best_val_rank_ic"),
         "patience": report.get("patience"),
         "val_frac": report.get("val_frac"),
+        "listnet_weight": report.get("listnet_weight"),
         **span,
     }
-    if report.get("lambdarank_truncation") is not None:
-        weight_meta["lambdarank_truncation"] = int(report["lambdarank_truncation"])
+    if report.get("ndcg_k") is not None:
+        weight_meta["ndcg_k"] = int(report["ndcg_k"])
     _try_save_transformer(state, weight_meta)
     return {
         "arm": "T_transformer",
@@ -2231,7 +2236,7 @@ def _run_holdout(args: argparse.Namespace) -> int:
     args.factory = factory
     from core.research.yhat_tf_desk import loss_for_factory
 
-    # 日志和 Arm·T 训练都读这一份。L=l2/lambdarank，R=ridge；T 锁名 mse/lambdarank，训练内再融 ListNet。
+    # 日志和 Arm·T 训练都读这一份。L=l2/lambdarank，R=ridge；T 锁名 mse（排序 MSE 标签=稠密名次，再融 ListNet）。
     args.loss = loss_for_factory(head_spec, "T" if factory == "LT" else factory)
     if "T" in arms:
         from core.research.yhat_tf_desk import resolve_arm_t_lr

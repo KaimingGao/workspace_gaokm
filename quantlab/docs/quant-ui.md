@@ -563,7 +563,7 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 | **唯一任务** | 四头 Transformer Holdout | 四头 LightGBM / LambdaRank Holdout | 四头 Ridge Holdout |
 | **Holdout** | `--factory T` | `--factory L` | `--factory R` |
 | **落盘** | `live/yhat_t/` | `live/yhat_l/` | `live/yhat_r/` |
-| **主区** | KPI · 头卡 · 单头/全开；仅「拟合」→ 运行台本臂 | 同左；隐藏序列/TF 超参 | 同 Arm·L；回归头拟合收益，排序头拟合日内稠密名次；λ 可调 |
+| **主区** | KPI · 头卡 · 单头/全开；仅「拟合」→ 运行台本臂。四头 loss 统一 mse（排序头 MSE 标签=日内稠密名次 + λ·ListNet） | 同左；隐藏序列/TF 超参 | 同 Arm·L；回归头拟合收益，排序头拟合日内稠密名次；λ 可调 |
 | **Gate** | 绝对指标（无页内 vs L） | 绝对指标（无页内 vs T） | 绝对指标（无页内硬闸） |
 | **权重** | `state.pt` | `model.txt` | `ridge.json`（截距 + 系数） |
 | **信息窗** | 默认本次拟合；选中历史版本时回放该版参数、指标、切分、评测口径、曲线和日志。`holdout_failed` 仍展示该版日志。曲线在运行台卡片下面，损失和 Holdout 各自带坐标轴。卡底「技术详情 · CLI / 原始 JSON」的长行在框内滚动，不把页面撑宽 | 同左，无训练曲线 | 同左，无训练曲线 |

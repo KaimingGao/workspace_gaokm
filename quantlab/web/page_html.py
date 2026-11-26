@@ -35,6 +35,7 @@ _PAGE_TITLES = {
     "yhat_l": "模型中心 · Arm·L",
     "yhat_t": "模型中心 · Arm·T",
     "yhat_r": "模型中心 · Arm·R",
+    "yhat_h": "模型中心 · Horizon",
     "yhat_bt": "回测中心",
 }
 
@@ -133,7 +134,7 @@ def _yhat_factory_panel(factory: str) -> str:
             "{{ARMS_RAIL}}": arms_rail,
             "open[T]→open[T+1] · mse": "open[T]→open[T+1] · LightGBM",
             "price[τ]→close[T] · mse": "price[τ]→close[T] · LightGBM",
-            "CS rank · LambdaRank · Gate=Δcs_rank_ic vs Arm·L": "CS rank · LambdaRank",
+            "CS rank · MSE(稠密名次)+ListNet · Gate=Δcs_rank_ic vs Arm·L": "CS rank · LambdaRank",
             "Gate · Arm·L": "绝对指标",
             "Gate · Δcs_rank_ic": "绝对指标",
         }
@@ -156,7 +157,7 @@ def _yhat_factory_panel(factory: str) -> str:
             "{{ARMS_RAIL}}": arms_rail,
             "open[T]→open[T+1] · mse": "open[T]→open[T+1] · Ridge",
             "price[τ]→close[T] · mse": "price[τ]→close[T] · Ridge",
-            "CS rank · LambdaRank · Gate=Δcs_rank_ic vs Arm·L": "CS rank · Ridge",
+            "CS rank · MSE(稠密名次)+ListNet · Gate=Δcs_rank_ic vs Arm·L": "CS rank · Ridge",
             "Gate · Arm·L": "绝对指标",
             "Gate · Δcs_rank_ic": "绝对指标",
         }

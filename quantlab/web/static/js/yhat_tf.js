@@ -197,7 +197,12 @@ function normalizeLoss(raw) {
   const key = String(raw || "")
     .trim()
     .toLowerCase();
-  if (key === "lambdarank") return "lambdarank";
+  // Arm·T 四头统一 mse（旧稿 lambdarank 收回）；L/R 由 scrub / desk 另锁。
+  if (pageFactory === "L") {
+    if (key === "lambdarank") return "lambdarank";
+    if (key === "l2") return "l2";
+  }
+  if (pageFactory === "R") return "ridge";
   return "mse";
 }
 

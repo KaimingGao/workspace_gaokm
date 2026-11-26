@@ -190,8 +190,8 @@ def _iter_group_batches(
         yield bucket
 
 
-# 当前分数前 30 名，与 Arm·L truncation 相同。沪深300 上即 Top10%。
-_LAMBDARANK_TRUNCATION = 30
+# Holdout / val 的 NDCG@K；与卡片第三格同口径（训练损失已不用 ΛRank）。
+_NDCG_AT_K = 30
 
 
 def _uniq_days(dates_batch: Sequence[str]) -> List[str]:
@@ -212,61 +212,25 @@ def _day_row_index(dates_batch: Sequence[str], day: str):
     return torch.as_tensor(mask, dtype=torch.long)
 
 
-def _lambdarank_group_loss(pred, yb, *, truncation: int = _LAMBDARANK_TRUNCATION):
-    """一天一组的 LambdaRank 成对损失（返回整天归一化后的和）。
-
-    标签是稠密名次 ``0..n-1``（收益高 = 名次高）。``w_ij`` 用当前分数的名次断开梯度，
-    只沿 ``ŷ_i - ŷ_j`` 反传。一对里至少有一个落在当前前 ``truncation`` 名才计入；
-    外层从高到低扫这些位置，只和更靠后的位置配对，每对只算一次。
-
-    鲁棒性对齐 LightGBM ``lambdarank_norm``（默认开）：整天 λ 质量乘
-    ``log2(1+S)/S``。IDCG 只用前 ``truncation`` 名，尾部不稀释头部。
-    反方向且分差已经很大时，softplus 的梯度停在满强度附近，不再用
-    ``|分数差|`` 把大错压没。
-
-    不再除以 pair 数。``S`` 已经随截面宽度涨，``log2(1+S)/S`` 把整天梯度压到
-    ``O(log S)``。A 股一日约 1500 只、截断 30 时 pair 约 4.5e4，再取平均会把
-    loss 和参数梯度压没。
-    """
+def _average_ranks_torch(yb):
+    """日内稠密名次：升序并列取平均，从 1 起；收益越高名次越大（对齐 Arm·R）。"""
     torch = _require_torch()
-    finite = torch.isfinite(pred) & torch.isfinite(yb)
-    if int(finite.sum().item()) < 2:
-        return pred.sum() * 0.0
-    if not bool(finite.all().item()):
-        pred = pred[finite]
-        yb = yb[finite]
-    n = int(pred.shape[0])
-    k = max(1, min(int(truncation), n))
-    # 稠密名次：argsort 升序，收益最高的名次是 n-1。平局按原序相邻排开，与 Arm·L 一致。
-    order_y = torch.argsort(yb.detach(), stable=True)
-    ranks = torch.empty(n, dtype=pred.dtype, device=pred.device)
-    ranks[order_y] = torch.arange(n, dtype=pred.dtype, device=pred.device)
-    order = torch.argsort(pred.detach(), descending=True, stable=True)
-    pos = torch.arange(n, dtype=pred.dtype, device=pred.device)
-    discount = 1.0 / torch.log2(pos + 2.0)
-    # LightGBM CalMaxDCGAtK(truncation)：理想名次只累加前 k 个位置。
-    ideal_gain = torch.arange(n - 1, n - 1 - k, -1, dtype=pred.dtype, device=pred.device)
-    idcg = (ideal_gain * discount[:k]).sum().clamp_min(1e-6)
-    s_i = pred[order[:k]].unsqueeze(1)
-    s_j = pred[order].unsqueeze(0)
-    r_i = ranks[order[:k]].unsqueeze(1)
-    r_j = ranks[order].unsqueeze(0)
-    d_i = discount[:k].unsqueeze(1)
-    d_j = discount.unsqueeze(0)
-    sign = torch.sign(r_i - r_j)
-    oriented = sign * (s_i - s_j)
-    weight = ((r_i - r_j).abs() * (d_i - d_j).abs() / idcg).detach()
-    pair = torch.nn.functional.softplus(-oriented) * weight
-    j_pos = pos.unsqueeze(0)
-    i_pos = pos[:k].unsqueeze(1)
-    keep = j_pos > i_pos
-    pair = pair.masked_fill(~keep, 0.0)
-    # sum |λ| 的对数压缩。分母断开，不把归一化本身再求导。
-    sig = torch.sigmoid(-oriented.detach())
-    mass = (weight * sig).masked_fill(~keep, 0.0).sum() * 2.0
-    if float(mass.detach()) > 0.0:
-        pair = pair * (torch.log2(1.0 + mass) / mass).detach()
-    return pair.sum()
+    n = int(yb.shape[0])
+    if n <= 0:
+        return yb
+    y_det = yb.detach()
+    order = torch.argsort(y_det, stable=True)
+    sorted_v = y_det.index_select(0, order)
+    ranks = torch.empty(n, dtype=yb.dtype, device=yb.device)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and bool((sorted_v[j] == sorted_v[i]).item()):
+            j += 1
+        mid = 0.5 * ((i + 1) + j)
+        ranks[order[i:j]] = mid
+        i = j
+    return ranks
 
 
 def _regression_batch_loss(pred, yb):
@@ -275,6 +239,19 @@ def _regression_batch_loss(pred, yb):
     if pred.numel() <= 0:
         return pred.sum() * 0.0
     return torch.nn.functional.mse_loss(pred, yb, reduction="mean")
+
+
+def _rank_mse_group_loss(pred, yb):
+    """一天一组：MSE(ŷ, 稠密名次)。标签由收益换算，名次从 1 起。"""
+    torch = _require_torch()
+    finite = torch.isfinite(pred) & torch.isfinite(yb)
+    if int(finite.sum().item()) < 2:
+        return pred.sum() * 0.0
+    if not bool(finite.all().item()):
+        pred = pred[finite]
+        yb = yb[finite]
+    ranks = _average_ranks_torch(yb)
+    return torch.nn.functional.mse_loss(pred, ranks, reduction="mean")
 
 
 def _listnet_group_loss(
@@ -359,20 +336,20 @@ def _regression_fused_batch_loss(
 
 
 def _rank_batch_loss(pred, yb, dates_batch: Sequence[str]):
-    """排序头损失：LambdaRank。只比较名次，不拟合分数数值，也不减日内均值。"""
+    """排序头主路：按日 MSE(ŷ, 稠密名次)，再对日取均值。"""
     torch = _require_torch()
     if pred.numel() <= 1:
         return pred.sum() * 0.0
     uniq = _uniq_days(dates_batch)
     if len(uniq) <= 1:
-        return _lambdarank_group_loss(pred, yb)
+        return _rank_mse_group_loss(pred, yb)
     losses = []
     for d in uniq:
         idx = _day_row_index(dates_batch, d).to(device=pred.device)
         if int(idx.numel()) < 2:
             continue
         losses.append(
-            _lambdarank_group_loss(
+            _rank_mse_group_loss(
                 pred.index_select(0, idx), yb.index_select(0, idx)
             )
         )
@@ -386,37 +363,36 @@ def _rank_fused_batch_loss(
     yb,
     dates_batch: Sequence[str],
     *,
-    listnet_alpha: float,
+    listnet_weight: float,
     tau_y: float = 1.0,
     tau_s: float = 1.0,
 ):
-    """排序融合：``(1-α)·ΛRank + α·ListNet``（按日）。
-
-    ``α=0`` 纯 LambdaRank；``α=1`` 纯 ListNet。
-    """
-    a = float(listnet_alpha)
-    if a != a:
-        a = 0.0
-    a = min(1.0, max(0.0, a))
-    if a <= 0.0:
-        return _rank_batch_loss(pred, yb, dates_batch)
-    if a >= 1.0:
-        return _listnet_batch_loss(
-            pred, yb, dates_batch, tau_y=tau_y, tau_s=tau_s
-        )
-    lr = _rank_batch_loss(pred, yb, dates_batch)
+    """排序融合：稠密名次 MSE + λ·ListNet（ListNet 标签仍用收益日内 z）。"""
+    mse = _rank_batch_loss(pred, yb, dates_batch)
+    w = float(listnet_weight)
+    if w <= 0.0:
+        return mse
     ln = _listnet_batch_loss(
         pred, yb, dates_batch, tau_y=tau_y, tau_s=tau_s
     )
-    return (1.0 - a) * lr + a * ln
+    return mse + w * ln
 
 
 def _resolve_loss(loss: Optional[str]) -> str:
-    """工厂锁名：排序 ``lambdarank``，回归 ``mse``。融合权重另见 ListNet 解析。"""
+    """Arm·T 工厂锁名统一 ``mse``（旧 ``lambdarank`` 别名一并收回）。"""
     name = str(loss or "mse").strip().lower()
-    if name == "lambdarank":
-        return "lambdarank"
+    if name in ("lambdarank", "rank_mse", "l2", "huber", "smooth_l1", "mae"):
+        return "mse"
     return "mse"
+
+
+def _is_rank_task(
+    *, task_type: Optional[str] = None, loss: Optional[str] = None
+) -> bool:
+    """排序语义：优先 ``task_type=rank``；兼容旧调用只传 ``loss=lambdarank``。"""
+    if str(task_type or "").strip().lower() == "rank":
+        return True
+    return str(loss or "").strip().lower() in ("lambdarank", "rank_mse")
 
 
 def _parse_nonneg_float(raw: Any, default: float = 0.0) -> float:
@@ -429,47 +405,24 @@ def _parse_nonneg_float(raw: Any, default: float = 0.0) -> float:
     return max(0.0, w)
 
 
-# 回归头融合默认：MSE + 0.1·ListNet。排序头融合默认：10% ListNet + 90% ΛRank。
+# 回归 / 排序统一：MSE + 0.1·ListNet（排序 MSE 标签是稠密名次）。
 _DEFAULT_LISTNET_WEIGHT = 0.1
-_DEFAULT_RANK_LISTNET_ALPHA = 0.1
 
 
 def _resolve_listnet_weight(
-    loss_name: str, listnet_weight: Optional[float] = None
+    _loss_name: str = "mse", listnet_weight: Optional[float] = None
 ) -> float:
-    """回归头 ListNet 辅助权重 λ≥0。排序头强制 0。
+    """ListNet 辅助权重 λ≥0（回归与排序共用）。
 
     优先函数入参；否则 ``TRANSFORMER_LISTNET_WEIGHT``；
-    再否则默认 ``0.1``（落地：``MSE + λ·ListNet``）。显式 ``0`` 可退回纯 MSE。
+    再否则默认 ``0.1``。显式 ``0`` 可退回纯 MSE。
     """
-    if str(loss_name) == "lambdarank":
-        return 0.0
     if listnet_weight is not None:
         return _parse_nonneg_float(listnet_weight, _DEFAULT_LISTNET_WEIGHT)
     raw = os.environ.get("TRANSFORMER_LISTNET_WEIGHT")
     if raw is None or str(raw).strip() == "":
         return float(_DEFAULT_LISTNET_WEIGHT)
     return _parse_nonneg_float(raw, _DEFAULT_LISTNET_WEIGHT)
-
-
-def _resolve_rank_listnet_alpha(
-    loss_name: str, rank_listnet_alpha: Optional[float] = None
-) -> float:
-    """排序头 ListNet 混合系数 α∈[0,1]。回归头强制 0。
-
-    优先函数入参；否则 ``TRANSFORMER_RANK_LISTNET_ALPHA``；
-    再否则默认 ``0.1``（落地融合）。显式 ``0`` 可退回纯 ΛRank。
-    """
-    if str(loss_name) != "lambdarank":
-        return 0.0
-    if rank_listnet_alpha is not None:
-        a = _parse_nonneg_float(rank_listnet_alpha, _DEFAULT_RANK_LISTNET_ALPHA)
-        return min(1.0, a)
-    raw = os.environ.get("TRANSFORMER_RANK_LISTNET_ALPHA")
-    if raw is None or str(raw).strip() == "":
-        return float(_DEFAULT_RANK_LISTNET_ALPHA)
-    a = _parse_nonneg_float(raw, _DEFAULT_RANK_LISTNET_ALPHA)
-    return min(1.0, a)
 
 
 _WEIGHT_DECAY = 1e-3
@@ -643,7 +596,7 @@ def train_arm_t(
     max_train_rows: Optional[int] = None,
     loss: str = "mse",
     listnet_weight: Optional[float] = None,
-    rank_listnet_alpha: Optional[float] = None,
+    task_type: Optional[str] = None,
     holdout_idx: Optional[Sequence[int]] = None,
     val_idx: Optional[Sequence[int]] = None,
     val_frac: float = ARM_T_VAL_FRAC,
@@ -656,11 +609,10 @@ def train_arm_t(
     ``mse``（越小越好），排序头看 val ``NDCG@30``（越大越好）；``patience>0``
     时早停。``holdout_idx`` 每个 epoch ``no_grad`` 打指标，不反传、不选权重。
     无 val 时退回 ``save=last``。
-    ``loss=lambdarank``：默认 ``(1-α)·ΛRank + α·ListNet``（α=0.1；
-    ``rank_listnet_alpha`` / ``TRANSFORMER_RANK_LISTNET_ALPHA`` 可改，``0`` 纯 ΛRank）。
-    回归头默认 ``MSE + λ·ListNet``（λ=0.1；``listnet_weight`` /
-    ``TRANSFORMER_LISTNET_WEIGHT`` 可改，``0`` 纯 MSE），并按整日组 batch。
-    ``bias`` 与 LayerNorm 的 weight 不进权重衰减。
+    回归 / 排序统一 ``MSE + λ·ListNet``（λ=0.1；``listnet_weight`` /
+    ``TRANSFORMER_LISTNET_WEIGHT`` 可改，``0`` 纯 MSE）。排序头 MSE 标签是
+    日内稠密名次（对齐 Arm·R）；ListNet 仍用收益日内 z。带 ListNet 或排序
+    都按整日组 batch。``bias`` 与 LayerNorm 的 weight 不进权重衰减。
     """
     torch = _require_torch()
     from core.research.yhat_transformer.model import (
@@ -675,9 +627,8 @@ def train_arm_t(
     n_threads = _configure_torch_threads()
     dev = pick_device(device)
     loss_name = _resolve_loss(loss)
-    rank_task = loss_name == "lambdarank"
+    rank_task = _is_rank_task(task_type=task_type, loss=loss)
     listnet_w = _resolve_listnet_weight(loss_name, listnet_weight)
-    rank_alpha = _resolve_rank_listnet_alpha(loss_name, rank_listnet_alpha)
     # 排序，或回归融合 ListNet：都按整日组取 batch。
     day_batched = rank_task or listnet_w > 0.0
     # Holdout 卡片：排序头打 NDCG；回归（含融合）仍打 MSE。
@@ -838,16 +789,11 @@ def train_arm_t(
         log_every = 0
     if log_every <= 0:
         log_every = 10
-    if rank_task and rank_alpha > 0.0:
-        loss_note = (
-            f"lambdarank+listnetα={rank_alpha:g}"
-            if rank_alpha < 1.0
-            else "listnet"
-        )
-    elif listnet_w > 0.0:
-        loss_note = f"{loss_name}+listnetλ={listnet_w:g}"
+    mse_tag = "rank_mse" if rank_task else "mse"
+    if listnet_w > 0.0:
+        loss_note = f"{mse_tag}+listnetλ={listnet_w:g}"
     else:
-        loss_note = loss_name
+        loss_note = mse_tag
     print(
         f"    transformer fit start loss={loss_note} lr={base_lr:.2e} "
         f"wd={_WEIGHT_DECAY:g} sched=cosine warmup={warmup_steps} "
@@ -921,7 +867,7 @@ def train_arm_t(
                         pred,
                         yb,
                         day_batch,
-                        listnet_alpha=rank_alpha,
+                        listnet_weight=listnet_w,
                     )
                 elif listnet_w > 0.0:
                     loss = _regression_fused_batch_loss(
@@ -1023,7 +969,7 @@ def train_arm_t(
             from core.research.yhat_transformer.metrics import mean_daily_ndcg
 
             pack["cs_ndcg_30"] = mean_daily_ndcg(
-                preds.tolist(), ys.tolist(), metas, k=_LAMBDARANK_TRUNCATION
+                preds.tolist(), ys.tolist(), metas, k=_NDCG_AT_K
             )
         return pack
 
@@ -1064,7 +1010,7 @@ def train_arm_t(
                             pred,
                             yb,
                             day_batch,
-                            listnet_alpha=rank_alpha,
+                            listnet_weight=listnet_w,
                         )
                     elif listnet_w > 0.0:
                         loss = _regression_fused_batch_loss(
@@ -1320,9 +1266,8 @@ def train_arm_t(
         "warmup_steps": int(warmup_steps),
         "weight_decay": float(_WEIGHT_DECAY),
         "loss": loss_note,
-        "listnet_weight": None if rank_task else float(listnet_w),
-        "rank_listnet_alpha": float(rank_alpha) if rank_task else None,
-        "lambdarank_truncation": int(_LAMBDARANK_TRUNCATION) if rank_task else None,
+        "listnet_weight": float(listnet_w),
+        "ndcg_k": int(_NDCG_AT_K) if rank_task else None,
         "global_step": int(global_step),
         "save": save_mode,
         "monitor": monitor_name if select_on_val else None,

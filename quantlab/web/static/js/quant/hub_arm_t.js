@@ -79,7 +79,7 @@ const HEADS = [
     holdoutId: "quant-holdout-days-oo_rank",
     lookbackId: "quant-fit-lookback-oo_rank",
     lookback: 1000,
-    loss: "lambdarank",
+    loss: "mse",
     fullAoo: true,
   },
   {
@@ -91,7 +91,7 @@ const HEADS = [
     holdoutId: "quant-holdout-days-tc_rank",
     lookbackId: "quant-fit-lookback-tc_rank",
     lookback: 1000,
-    loss: "lambdarank",
+    loss: "mse",
     fullAtc: true,
   },
 ];

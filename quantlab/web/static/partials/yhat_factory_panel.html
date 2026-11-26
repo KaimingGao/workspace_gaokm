@@ -385,7 +385,7 @@
   <!-- ŷ_oo_rank -->
   <section class="dashboard-section quant-section" id="yhat-tf-section-oo-rank" data-head-section="oo_rank" aria-labelledby="yhat-tf-oo-rank-title" hidden>
     <details class="quant-primary-fold" open data-head-panel="oo_rank">
-      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head"><h3 id="yhat-tf-oo-rank-title" class="dashboard-section-title">ŷ_oo_rank</h3><p class="dashboard-section-desc quant-section-desc">CS rank · LambdaRank · Gate=Δcs_rank_ic vs Arm·L</p></summary>
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head"><h3 id="yhat-tf-oo-rank-title" class="dashboard-section-title">ŷ_oo_rank</h3><p class="dashboard-section-desc quant-section-desc">CS rank · MSE(稠密名次)+ListNet · Gate=Δcs_rank_ic vs Arm·L</p></summary>
       <div class="dashboard-card quant-pro-card">
         <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools quant-card-head--fit yhat-tf-run">
           <div class="yhat-tf-run-bar">
@@ -438,7 +438,7 @@
                 <div class="yhat-tf-param-fields">
                   <label class="quant-inline-num"><span>d_model</span><input data-param="d_model" type="number" min="16" step="8" value="128" /></label>
                   <label class="quant-inline-num"><span>layers</span><input data-param="nlayers" type="number" min="1" max="6" step="1" value="2" /></label>
-                  <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="loss" disabled><option value="lambdarank" selected>lambdarank</option></select></label>
+                  <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="loss" disabled><option value="mse" selected>mse</option></select></label>
                 </div>
               </div>
               <!--/yhat-only:T-->
@@ -530,7 +530,7 @@
   <!-- ŷ_τc_rank -->
   <section class="dashboard-section quant-section" id="yhat-tf-section-tc-rank" data-head-section="tc_rank" aria-labelledby="yhat-tf-tc-rank-title" hidden>
     <details class="quant-primary-fold" open data-head-panel="tc_rank">
-      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head"><h3 id="yhat-tf-tc-rank-title" class="dashboard-section-title">ŷ_τc_rank</h3><p class="dashboard-section-desc quant-section-desc">CS rank · LambdaRank · Gate=Δcs_rank_ic vs Arm·L</p></summary>
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head"><h3 id="yhat-tf-tc-rank-title" class="dashboard-section-title">ŷ_τc_rank</h3><p class="dashboard-section-desc quant-section-desc">CS rank · MSE(稠密名次)+ListNet · Gate=Δcs_rank_ic vs Arm·L</p></summary>
       <div class="dashboard-card quant-pro-card">
         <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools quant-card-head--fit yhat-tf-run">
           <div class="yhat-tf-run-bar">
@@ -584,7 +584,7 @@
                 <div class="yhat-tf-param-fields">
                   <label class="quant-inline-num"><span>d_model</span><input data-param="d_model" type="number" min="16" step="8" value="128" /></label>
                   <label class="quant-inline-num"><span>layers</span><input data-param="nlayers" type="number" min="1" max="6" step="1" value="2" /></label>
-                  <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="loss" disabled><option value="lambdarank" selected>lambdarank</option></select></label>
+                  <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="loss" disabled><option value="mse" selected>mse</option></select></label>
                 </div>
               </div>
               <!--/yhat-only:T-->

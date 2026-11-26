@@ -23,8 +23,9 @@ class TestHeadSpec(unittest.TestCase):
         oo_r = get_head("oo_rank")
         self.assertEqual(oo_r.task_type, "rank")
         self.assertEqual(oo_r.status, "holdout_ready")
-        self.assertEqual(oo_r.loss, "lambdarank")
+        self.assertEqual(oo_r.loss, "mse")
         tc_r = get_head("tc_rank")
+        self.assertEqual(tc_r.loss, "mse")
         self.assertEqual(tc_r.status, "holdout_ready")
         from core.research.yhat_transformer.heads import assert_trainable
         from core.research.yhat_tf_desk import build_holdout_cli
@@ -604,72 +605,42 @@ class TestYhatModelSmoke(unittest.TestCase):
         finally:
             torch.set_num_threads(max(1, int(prev)))
 
-    def test_lambdarank_pairwise_pushes_inverted_head(self):
-        import torch
+    def test_resolve_loss_unifies_to_mse(self):
+        from core.research.yhat_transformer.train import _is_rank_task, _resolve_loss
 
-        from core.research.yhat_transformer.train import (
-            _lambdarank_group_loss,
-            _resolve_loss,
-        )
-
-        self.assertEqual(_resolve_loss("lambdarank"), "lambdarank")
+        self.assertEqual(_resolve_loss("lambdarank"), "mse")
         self.assertEqual(_resolve_loss("mse"), "mse")
         self.assertEqual(_resolve_loss("l2"), "mse")
         self.assertEqual(_resolve_loss("huber"), "mse")
         self.assertEqual(_resolve_loss("smooth_l1"), "mse")
+        self.assertTrue(_is_rank_task(task_type="rank", loss="mse"))
+        self.assertTrue(_is_rank_task(task_type=None, loss="lambdarank"))
+        self.assertFalse(_is_rank_task(task_type="regression", loss="mse"))
+
+    def test_rank_mse_pushes_toward_dense_ranks(self):
+        """排序 MSE：分数贴近日内稠密名次时更小；逆序有梯度把高收益抬高。"""
+        import torch
+
+        from core.research.yhat_transformer.train import (
+            _average_ranks_torch,
+            _rank_mse_group_loss,
+        )
+
         y = torch.tensor([0.0, 1.0, 3.0, 8.0])
-        aligned = torch.tensor([0.0, 1.0, 2.0, 3.0], requires_grad=True)
-        flipped = torch.tensor([3.0, 2.0, 1.0, 0.0], requires_grad=True)
-        loss_ok = _lambdarank_group_loss(aligned, y)
-        loss_bad = _lambdarank_group_loss(flipped, y)
+        ranks = _average_ranks_torch(y)
+        self.assertTrue(
+            torch.allclose(ranks, torch.tensor([1.0, 2.0, 3.0, 4.0]))
+        )
+        aligned = ranks.clone().requires_grad_(True)
+        flipped = torch.tensor([4.0, 3.0, 2.0, 1.0], requires_grad=True)
+        loss_ok = _rank_mse_group_loss(aligned, y)
+        loss_bad = _rank_mse_group_loss(flipped, y)
         self.assertLess(float(loss_ok.detach()), float(loss_bad.detach()))
-        shifted = _lambdarank_group_loss(flipped.detach() + 5.0, y)
-        self.assertTrue(torch.allclose(shifted, loss_bad.detach(), atol=1e-5))
         loss_bad.backward()
         self.assertIsNotNone(flipped.grad)
         # y 最高的名字当前分数最低，梯度应为负，下降才会把它抬上去。
         self.assertLess(float(flipped.grad[-1]), 0.0)
         self.assertGreater(float(flipped.grad[0]), 0.0)
-
-        # 截断只留下当前第 1 名和其余名字的对。把第 1 名换成别的人，损失必须变。
-        wide_y = torch.arange(6, dtype=torch.float32)
-        top = torch.tensor([0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
-        swapped = top.clone()
-        swapped[0], swapped[5] = top[5], top[0]
-        full = _lambdarank_group_loss(swapped, wide_y, truncation=100)
-        head = _lambdarank_group_loss(swapped, wide_y, truncation=1)
-        self.assertGreater(float(full), 0.0)
-        self.assertGreater(float(head), 0.0)
-        self.assertFalse(torch.allclose(full, head, atol=1e-5))
-
-        # 反方向的大间隔保持梯度，不小于贴在一起的逆序。
-        y3 = torch.tensor([0.0, 1.0, 2.0])
-        close = torch.tensor([1.0, 0.0, 2.0], requires_grad=True)
-        far = torch.tensor([50.0, -50.0, 2.0], requires_grad=True)
-        _lambdarank_group_loss(close, y3).backward()
-        _lambdarank_group_loss(far, y3).backward()
-        self.assertGreaterEqual(
-            float(far.grad[0].abs()), float(close.grad[0].abs()) * 0.5
-        )
-
-    def test_lambdarank_large_cross_section_keeps_gradient(self):
-        """A 股一日 ~1500 只时，loss 和分数梯度不能被 pair 平均打成 0。"""
-        import torch
-
-        from core.research.yhat_transformer.train import _lambdarank_group_loss
-
-        n = 1500
-        y = torch.arange(n, dtype=torch.float32)
-        g = torch.Generator().manual_seed(0)
-        pred = (torch.randn(n, generator=g) * 0.1).requires_grad_(True)
-        loss = _lambdarank_group_loss(pred, y)
-        self.assertGreater(float(loss.detach()), 1e-2)
-        loss.backward()
-        self.assertGreater(float(pred.grad.abs().mean()), 1e-4)
-        # 高名次目前分数偏低时，梯度应把它往上推。
-        worst = int(torch.argmin(pred.detach()).item())
-        if float(y[worst]) > float(y.median()):
-            self.assertLess(float(pred.grad[worst]), 0.0)
 
     def test_regression_loss_is_mse(self):
         """回归头是逐点 MSE。"""
@@ -709,7 +680,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
-        self.assertEqual(_resolve_listnet_weight("lambdarank"), 0.0)
+        self.assertAlmostEqual(_resolve_listnet_weight("lambdarank", None), 0.1)
         self.assertAlmostEqual(_resolve_listnet_weight("mse", None), 0.1)
         self.assertEqual(_resolve_listnet_weight("mse", 0.0), 0.0)
 
@@ -745,63 +716,35 @@ class TestYhatModelSmoke(unittest.TestCase):
             self.assertEqual(id(param) in free, skip, msg=name)
             self.assertEqual(id(param) in decay, not skip, msg=name)
 
-    def test_rank_loss_is_order_only(self):
-        """排序损失只看序。整段平移不改变损失。"""
-        import torch
-
-        from core.research.yhat_transformer.train import _rank_batch_loss
-
-        dates = ["2024-01-02"] * 4
-        y = torch.tensor([0.0, 1.0, 2.0, 3.0])
-        sunk = torch.tensor([-5.0, -4.0, -3.0, -2.0])
-        order_only = _rank_batch_loss(sunk, y, dates)
-        shifted = _rank_batch_loss(sunk + 7.0, y, dates)
-        self.assertTrue(torch.allclose(order_only, shifted, atol=1e-5))
-
     def test_rank_fused_listnet_mix(self):
-        """排序融合：(1-α)·ΛRank + α·ListNet；α=0/1 退化为单路。"""
+        """排序融合：稠密名次 MSE + λ·ListNet；λ=0 退化为纯名次 MSE。"""
         import torch
 
         from core.research.yhat_transformer.train import (
             _listnet_batch_loss,
             _rank_batch_loss,
             _rank_fused_batch_loss,
-            _resolve_rank_listnet_alpha,
         )
 
         dates = ["2024-01-02"] * 5
         y = torch.tensor([-1.0, 0.0, 0.5, 1.5, 2.0])
         pred = torch.tensor([0.2, -0.3, 0.1, 0.8, -0.5], requires_grad=True)
-        lr = _rank_batch_loss(pred, y, dates)
+        mse = _rank_batch_loss(pred, y, dates)
         ln = _listnet_batch_loss(pred, y, dates)
         self.assertTrue(
             torch.allclose(
-                _rank_fused_batch_loss(pred, y, dates, listnet_alpha=0.0),
-                lr,
-                atol=1e-5,
-            )
-        )
-        self.assertTrue(
-            torch.allclose(
-                _rank_fused_batch_loss(pred, y, dates, listnet_alpha=1.0),
-                ln,
+                _rank_fused_batch_loss(pred, y, dates, listnet_weight=0.0),
+                mse,
                 atol=1e-5,
             )
         )
         fused = _rank_fused_batch_loss(
-            pred, y, dates, listnet_alpha=0.1
+            pred, y, dates, listnet_weight=0.1
         )
-        expect = 0.9 * lr + 0.1 * ln
+        expect = mse + 0.1 * ln
         self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
-        self.assertEqual(_resolve_rank_listnet_alpha("mse"), 0.0)
-        self.assertAlmostEqual(
-            _resolve_rank_listnet_alpha("lambdarank", None), 0.1
-        )
-        self.assertEqual(
-            _resolve_rank_listnet_alpha("lambdarank", 0.0), 0.0
-        )
 
     def test_mean_daily_ndcg_perfect_order(self):
         from core.research.yhat_transformer.metrics import mean_daily_ndcg
