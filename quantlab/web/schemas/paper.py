@@ -122,10 +122,6 @@ class T0BacktestRequest(BaseModel):
         le=99.0,
         description="ŷ_τ30/45/60/75/90 共用中位点%；ŷ_τw=相对中位点符号和。默认 50",
     )
-    horizon_prob_backend: Optional[str] = Field(
-        default=None,
-        description="ŷ_τ*：ridge=跟启用套 backend（默认）；tree=遗留强制 backends.tree",
-    )
     t0_last_leg1_hm: Optional[str] = Field(
         default=None,
         max_length=8,
@@ -325,7 +321,6 @@ class PaperExecutionPatchRequest(BaseModel):
     y_tw_strong_amount: Optional[float] = None
     y_tw_vote_margin: Optional[float] = None
     y_tw_midpoint: Optional[float] = None
-    horizon_prob_backend: Optional[str] = None
     t0_price_space_gate: Optional[bool] = None
     t0_price_space_max_dev_pct: Optional[float] = None
     t0_price_space_prev_dev_pct: Optional[float] = None

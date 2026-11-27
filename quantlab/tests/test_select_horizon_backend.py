@@ -1,11 +1,10 @@
-"""ŷ_τ30…90 双 backend：Holdout AUC 择优。"""
+"""ŷ_τ30…90 backend 择优与面板折矩阵。"""
 
 from __future__ import annotations
 
 import os
 import unittest
 
-from tests.conftest import _has_lightgbm
 from tests.conftest import _minute_bar as _bar
 from tests.conftest import _session_times_5m as _times_am_pm
 
@@ -224,83 +223,10 @@ def _stock(code: str, start: float, n_days: int = 40):
         day = day + timedelta(days=1)
     return {"code": code, "bars": daily, "minute_bars": minutes}
 
-class HorizonDualFitTests(unittest.TestCase):
-    def test_dual_falls_back_ridge_when_tree_fails(self):
-        from unittest.mock import patch
-
-        from core.research.horizon_ridge import fit_horizon_dual_report
-
-        stock_bars = [
-            _stock("A", 10.0),
-            _stock("B", 12.0),
-            _stock("C", 8.0),
-            _stock("D", 15.0),
-        ]
-        with patch(
-            "core.research.horizon_tree.fit_horizon_tree_report",
-            return_value={"success": False, "error": "mock tree down"},
-        ):
-            report = fit_horizon_dual_report(
-                "t30",
-                stock_bars,
-                ridge_lambda=1.0,
-                holdout_trading_days=8,
-                tau_grid=["09:35", "09:50", "10:30", "11:00"],
-            )
-        self.assertTrue(report.get("success"), report.get("error"))
-        self.assertEqual(report.get("recommended_backend"), "ridge")
-        self.assertFalse(report.get("tree_success"))
-        self.assertIn("ridge", report.get("backends") or {})
-        self.assertNotIn("tree", report.get("backends") or {})
-
-    def test_dual_fails_whole_job_on_tree_materialize_required(self):
-        from unittest.mock import patch
-
-        from core.research.horizon_ridge import fit_horizon_dual_report
-        from core.research.materialize.consumer import MaterializeRequired
-
-        stock_bars = [
-            _stock("A", 10.0),
-            _stock("B", 12.0),
-            _stock("C", 8.0),
-            _stock("D", 15.0),
-        ]
-
-        def _boom(*_a, **_k):
-            raise MaterializeRequired(
-                {
-                    "error": "请先物化 L2：cube miss 2026-03-26|09:35",
-                    "hint": "分钟线物化",
-                    "layer": "l2",
-                    "clocks": ["09:35"],
-                }
-            )
-
-        with patch(
-            "core.research.horizon_tree.fit_horizon_tree_report",
-            side_effect=_boom,
-        ):
-            report = fit_horizon_dual_report(
-                "t30",
-                stock_bars,
-                ridge_lambda=1.0,
-                holdout_trading_days=8,
-                tau_grid=["09:35", "09:50", "10:30", "11:00"],
-            )
-        self.assertFalse(report.get("success"), report)
-        self.assertEqual(report.get("error_code"), "materialize_required")
-        self.assertIn("分钟线物化", str(report.get("hint") or ""))
-        self.assertFalse(report.get("tree_success"))
-        self.assertIn("请先物化", str(report.get("error") or report.get("tree_error") or ""))
-
-    def test_dual_does_not_treat_bare_cube_miss_string_as_materialize(self):
-        """裸 'cube miss' 文案不得误伤整单（须 error_code / 请先物化）。"""
-        from unittest.mock import patch
-
-        from core.research.horizon_ridge import (
-            _is_materialize_tree_fail,
-            fit_horizon_dual_report,
-        )
+class HorizonPanelBuildTests(unittest.TestCase):
+    def test_materialize_tree_fail_needs_explicit_contract(self):
+        """裸 cube miss 文案不得抬成整单失败。"""
+        from core.research.horizon_ridge import _is_materialize_tree_fail
 
         self.assertFalse(
             _is_materialize_tree_fail(
@@ -314,72 +240,6 @@ class HorizonDualFitTests(unittest.TestCase):
                     "error": "请先物化 L2：cube miss 2026-03-26|09:35",
                 }
             )
-        )
-
-        stock_bars = [
-            _stock("A", 10.0),
-            _stock("B", 12.0),
-            _stock("C", 8.0),
-            _stock("D", 15.0),
-        ]
-        with patch(
-            "core.research.horizon_tree.fit_horizon_tree_report",
-            return_value={
-                "success": False,
-                "error": "worker cube miss while packing batches",
-            },
-        ):
-            report = fit_horizon_dual_report(
-                "t30",
-                stock_bars,
-                ridge_lambda=1.0,
-                holdout_trading_days=8,
-                tau_grid=["09:35", "09:50", "10:30", "11:00"],
-            )
-        self.assertTrue(report.get("success"), report.get("error"))
-        self.assertNotEqual(report.get("error_code"), "materialize_required")
-        self.assertEqual(report.get("recommended_backend"), "ridge")
-
-    def test_dual_keeps_tree_gain_when_ridge_wins(self):
-        from unittest.mock import patch
-
-        from core.research.horizon_ridge import fit_horizon_dual_report
-
-        stock_bars = [
-            _stock("A", 10.0),
-            _stock("B", 12.0),
-            _stock("C", 8.0),
-            _stock("D", 15.0),
-        ]
-        tree_fi = [{"key": "gap_pct", "gain": 1.0, "share": 1.0}]
-        tree_rm = {"feature_names": ["gap_pct"], "booster": {}, "backend": "lightgbm"}
-        with patch(
-            "core.research.horizon_tree.fit_horizon_tree_report",
-            return_value={
-                "success": True,
-                "oos": {"auc": 0.51, "brier": 0.30, "n_test": 40, "success": True},
-                "tree_return_model": tree_rm,
-                "feature_importance": tree_fi,
-                "timing": {"tree_s": 0.1},
-            },
-        ), patch(
-            "core.research.horizon_ridge.select_horizon_backend",
-            return_value="ridge",
-        ):
-            report = fit_horizon_dual_report(
-                "t30",
-                stock_bars,
-                ridge_lambda=1.0,
-                holdout_trading_days=8,
-                tau_grid=["09:35", "09:50", "10:30", "11:00"],
-            )
-        self.assertTrue(report.get("success"), report.get("error"))
-        self.assertEqual(report.get("recommended_backend"), "ridge")
-        self.assertEqual(report.get("feature_importance"), tree_fi)
-        tree_pack = (report.get("backends") or {}).get("tree") or {}
-        self.assertEqual(
-            (tree_pack.get("return_model") or {}).get("feature_importance"),
-            tree_fi,
         )
 
     def test_stream_panel_attach_breadth_false(self):
@@ -493,132 +353,6 @@ class HorizonDualFitTests(unittest.TestCase):
             [p.get("code") for p in serial],
             [p.get("code") for p in parallel],
         )
-
-    def test_dual_shares_compact_panel_and_drops_bars(self):
-        """双训折一次矩阵共用；stock_bars 上不再挂分钟线/日线 bars。"""
-        from unittest.mock import patch
-
-        from core.research.horizon_ridge import fit_horizon_dual_report
-
-        stock_bars = [
-            _stock("A", 10.0),
-            _stock("B", 12.0),
-            _stock("C", 8.0),
-            _stock("D", 15.0),
-        ]
-        seen = {
-            "ridge_compact": False,
-            "tree_compact": False,
-            "ridge_n_minute": -1,
-            "tree_n_minute": -1,
-            "ridge_n_bars": -1,
-            "tree_n_bars": -1,
-            "skip_ridge_baseline": None,
-        }
-
-        def _fake_ridge(head, bars, **kwargs):
-            cp = kwargs.get("compact_panel")
-            seen["ridge_compact"] = isinstance(cp, dict) and cp.get("X") is not None
-            seen["ridge_n_minute"] = sum(
-                1 for it in bars if isinstance(it, dict) and it.get("minute_bars")
-            )
-            seen["ridge_n_bars"] = sum(
-                1 for it in bars if isinstance(it, dict) and it.get("bars")
-            )
-            return {
-                "success": True,
-                "schema": "t30_ridge_v4",
-                "oos": {"auc": 0.54, "brier": 0.25, "n_test": 40, "success": True},
-                "return_model": {"coefficients": {"gap_pct": 0.1}, "backend": "ridge"},
-                "return_model_research": {
-                    "coefficients": {"gap_pct": 0.1},
-                    "backend": "ridge",
-                },
-                "feature_pack": "alpha_τh",
-                "n_alpha_th_features": 43,
-            }
-
-        def _fake_tree(head, bars, **kwargs):
-            cp = kwargs.get("compact_panel")
-            seen["tree_compact"] = isinstance(cp, dict) and cp.get("X") is not None
-            seen["tree_n_minute"] = sum(
-                1 for it in bars if isinstance(it, dict) and it.get("minute_bars")
-            )
-            seen["tree_n_bars"] = sum(
-                1 for it in bars if isinstance(it, dict) and it.get("bars")
-            )
-            seen["skip_ridge_baseline"] = bool(kwargs.get("skip_ridge_baseline"))
-            return {
-                "success": True,
-                "oos": {"auc": 0.55, "brier": 0.24, "n_test": 40, "success": True},
-                "tree_return_model": {
-                    "feature_names": ["gap_pct"],
-                    "booster": {},
-                    "backend": "lightgbm",
-                },
-                "feature_importance": [
-                    {"key": "gap_pct", "gain": 1.0, "share": 1.0}
-                ],
-            }
-
-        with patch(
-            "core.research.horizon_ridge.fit_horizon_ridge_report",
-            side_effect=_fake_ridge,
-        ), patch(
-            "core.research.horizon_tree.fit_horizon_tree_report",
-            side_effect=_fake_tree,
-        ):
-            report = fit_horizon_dual_report(
-                "t30",
-                stock_bars,
-                ridge_lambda=1.0,
-                holdout_trading_days=8,
-                tau_grid=["09:35", "09:50", "10:30", "11:00"],
-            )
-        self.assertTrue(report.get("success"), report.get("error"))
-        self.assertTrue(seen["ridge_compact"])
-        self.assertTrue(seen["tree_compact"])
-        self.assertTrue(seen["skip_ridge_baseline"])
-        self.assertEqual(seen["ridge_n_minute"], 0)
-        self.assertEqual(seen["tree_n_minute"], 0)
-        self.assertEqual(seen["ridge_n_bars"], 0)
-        self.assertEqual(seen["tree_n_bars"], 0)
-        self.assertTrue(
-            all(
-                not (isinstance(it, dict) and (it.get("minute_bars") or it.get("bars")))
-                for it in stock_bars
-            )
-        )
-
-    @unittest.skipUnless(_has_lightgbm(), "lightgbm 未安装")
-    def test_fit_dual_report_has_backends(self):
-        from core.research.horizon_ridge import fit_horizon_dual_report
-
-        stock_bars = [
-            _stock("A", 10.0),
-            _stock("B", 12.0),
-            _stock("C", 8.0),
-            _stock("D", 15.0),
-        ]
-        report = fit_horizon_dual_report(
-            "t30",
-            stock_bars,
-            ridge_lambda=1.0,
-            holdout_trading_days=8,
-            n_estimators=20,
-            tau_grid=["09:35", "09:50", "10:30", "11:00"],
-        )
-        self.assertTrue(report.get("success"), report.get("error"))
-        self.assertIn(report.get("recommended_backend"), ("ridge", "tree"))
-        backends = report.get("backends") or {}
-        self.assertIn("ridge", backends)
-        self.assertTrue(report.get("tree_success"), report.get("tree_error"))
-        self.assertIn("tree", backends)
-        oos = report.get("oos") or {}
-        self.assertIn("ridge", oos)
-        self.assertIn("tree", oos)
-        self.assertIsInstance((backends["ridge"] or {}).get("return_model"), dict)
-        self.assertIsInstance((backends["tree"] or {}).get("return_model"), dict)
 
 if __name__ == "__main__":
     unittest.main()

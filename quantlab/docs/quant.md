@@ -444,10 +444,10 @@ open(t) ──y_τ(t)──► close(t) ──隔夜──► open(t+1)
 
 配置门：`scoring.rank_mode=predicted_score` · `min_predicted_score`。
 
-**拟合控件（ŷ_oo / ŷ_τc LightGBM · ŷ_oo_rank / ŷ_τc_rank 单头 LambdaRank · ŷ_τ30…90 双训）**：卡头训练窗 / Holdout；**日截面 Z 恒开**（UI 无勾选）。只训 Holdout 前一套；**启用研究**=草稿→研究槽；**启用执行**=研究槽→执行槽（晋级）。旧 Ridge 草稿拒晋级，须重训 LightGBM。
+**拟合控件（ŷ_oo / ŷ_τc LightGBM · ŷ_oo_rank / ŷ_τc_rank 单头 LambdaRank · ŷ_τ30…90 LightGBM / Transformer）**：卡头训练窗 / Holdout；**日截面 Z 恒开**（UI 无勾选）。只训 Holdout 前一套；**启用研究**=草稿→研究槽；**启用执行**=研究槽→执行槽（晋级）。旧 Ridge 草稿拒晋级，须重训 LightGBM。
 - **日截面 Z**（产品固定开）：入模特征按决策日截面 μ/σ。API `cross_section_zscore=false`（训练窗全局 μ/σ）已下线；缺省/true。物化层：**L1 Feature Lake**（按股×日 raw）+ **L2 DayCube**（按日 μ/σ / gap breadth，键含 `universe_hash`）；拟合写穿、回测/调仓/T0 复用。开关见 `QUANTLAB_FEATURE_LAKE` / `QUANTLAB_DAY_CUBE` / `QUANTLAB_BATCH_SCORE`。旧全局 μ/σ 落盘包推理仍可读，主路径 miss 时须重拟合。
 
-**调仓回测 ŷ_oo / ŷ_τc=LightGBM**；Horizon τ30…90 已并入主卡双训（见 §4.3d）。
+**调仓回测 ŷ_oo / ŷ_τc=LightGBM**；Horizon τ30…90 见 §4.3d（模型中心 L/T；枢纽套槽启用 L）。
 
 **股票分档已下线。** 研究枢纽不再跑可预测性 A/B/C。历史回测的调仓按所选股票池打分成交（大池或沪深300，与回测中心物化截面同一套）；live 调仓对观察池全池打分。都不再按档收缩可买集，也不再把档外持仓强制清掉。排序头训练宇宙同样是整池；新落盘 `train_universe=pool`。旧报告上的 `tier_a` 只作审计，新戳会摘掉档位字段。
 
@@ -518,22 +518,22 @@ score_stock(code) 续——
 
 实现：`core/research/tc_rank.py`（复用 oo_rank 训练/推理内核）。
 
-### 4.3d ŷ_τ30…90（Ridge / Tree · 概率头）
+### 4.3d ŷ_τ30…90（LightGBM / Transformer · 概率头）
 
-模型中心拆页：**Horizon·L** `/yhat-hl`（本段双训基线；旧 `/yhat-h`→此）· **Horizon·T** `/yhat-ht`（日序列 Transformer · BCE；`live/yhat_ht/`；一期不写套槽）。同五窗、同 `P(窗收益>0)`。
+模型中心拆页：**Horizon·L** `/yhat-hl`（同窗 LightGBM 基线；旧 `/yhat-h`→此）· **Horizon·T** `/yhat-ht`（盘中 α_τh 钟点近端序列 Transformer · BCE；对齐 Arm·T：Holdout + 版本回看 + 大池预训练→沪深300微调，不写 live；枢纽 τ* 臂 L|T）。同五窗、同 `P(窗收益>0)`。
 
-同窗双训：**logistic Ridge** 与 **LightGBM**（**串行**先 Ridge 再 Tree；同 X=alpha_τh；Holdout AUC 择优，打平→Ridge）。标签为窗收益符号 → `P(窗收益>0)`；进 ŷ_τw 投票；不进 fuse。研究枢纽区块说明：`P(窗收益>0) · 双 backend`（排序头已单头 LambdaRank，无此对照板）。
+正式拟合路径 **仅 LightGBM**（`fit_horizon_lgb_report`）。标签为窗收益符号 → `P(窗收益>0)`；进 ŷ_τw 投票；不进 fuse。
 特征包 **alpha_τh := z_τh_* ∪ raw_ath_***（`z_th.py` + `alpha_th.py`；相对 `raw_atc_*` 砍全量 ROLL/TC_LAG/完整 PREFIX；保留 GAP/YK 轻量 + 短窗动量/会话升格 + 本头 `H_LAG1`/`H_MA5`；schema `t{N}_ridge_v4`；系数键变更需重拟合）。**y_τ30…90** 五头另加同一组 45 列（`T30_EXTRA_FIT_FEATURES`：7 列 `z_τc` 路径，以及 `raw_atc` 的 5/20 日滚动和 `TC_LAG1`）。因子表在该头下一次拟合落盘后才会列出新列。
-**启用研究**按 Holdout **AUC** 自动落盘更强一侧（AUC 打平比 **Brier**；再打平→**Ridge**）；**启用执行**=研究槽晋级（不重训、不改 backend）。落盘仍用 `t{N}_ridge_model*.json` 槽位，包内 `backend` / `backends` 标明 ridge|tree。研究套与执行套同一套 β（两槽版本前后）。
+**启用研究 / 启用执行**仍走套槽 `t{N}_ridge_model*.json`（人审晋级；不重训）。旧包可能仍带 `backend` / `backends`（ridge|tree）；新训默认 LightGBM。
 
-| | |
-|--|--|
-| 训练 | `POST /api/quant/t{N}-ridge` 拟合写 last report（双 backend 串行）；人审「启用研究 / 启用执行」按 Holdout **AUC** 择优，不重训 |
-| 回测 / live | 加载已启用模型（读包内 `backend`）；挂 `y_τ{N}` + `y_τ{N}_source`；live/回测打分前注入 `raw_ath_*` 并 `stamp_z_th_aliases`（裸名/`z_τc_*`→`z_τh_*`）。做 T 回测 / live 均跟启用套 `backend`（遗留 API `horizon_prob_backend=tree` 可强制 `backends.tree`） |
-| OOS | **AUC** / **Brier** / acc@0.5 / IC；Tree vs Ridge 同窗对照；晋级闸看胜出侧（AUC≥0.52 或 acc≥0.52，n≥80） |
-| 前缀滑条 | ŷ_τ* 共用一组（**09:35…11:00**，默认 **11:00**；仅分钟钟，靠分钟线物化 L2）；与 ŷ_τc 滑条（默认 **09:30** 开盘点）独立；缺分钟 L2 时双训整单失败（提示分钟线物化） |
+| | Horizon·L | Horizon·T |
+|--|--|--|
+| 训练 | `POST /api/quant/t{N}-ridge` 拟合写 last report（LightGBM）；人审「启用研究 / 启用执行」 | `POST /api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}`；`train_stage=chain|pretrain` 时大池预训练→沪深300微调（同 Arm·T）；AdamW **cosine+warmup**；版本名时间本地墙钟（同 Arm·T） |
+| 回测 / live | 加载已启用模型（读包内 `backend`，缺省 tree）；挂 `y_τ{N}` + `y_τ{N}_source`；live/回测打分前注入 `raw_ath_*` 并 `stamp_z_th_aliases`（裸名/`z_τc_*`→`z_τh_*`）。做 T 回测 / live 均跟启用套 `backend` | 枢纽 τ* 臂选 T 时读 `yhat_ht` 启用版本权重；本页不写 live |
+| OOS | **AUC** / **Brier** / acc@0.5 / IC；晋级闸 AUC≥0.52 或 acc≥0.52，n≥80 | Holdout AUC / Brier / Acc；版本徽标含「预」预训练 |
+| 前缀滑条 | ŷ_τ* 共用一组（**09:35…11:00**，默认 **11:00**；仅分钟钟，靠分钟线物化 L2）；与 ŷ_τc 滑条（默认 **09:30** 开盘点）独立；缺分钟 L2 时整单失败（提示分钟线物化） | 同左（五头共用） |
 
-实现：`core/research/horizon_ridge.py`（`fit_horizon_dual_report` / `select_horizon_backend` / `prepare_horizon_compact`）· `horizon_compact.py` · `horizon_l1.py` · `horizon_tree.py` · `horizon_lgb.py` · `alpha_th.py` · `z_th.py`。双训**只建一次面板并折 float64**，Ridge→Tree 串行共用 `compact_panel`（对齐 y_oo）；抽 Holdout 日历后释放日线 `bars`。服务层建面板 **L1-first**：`hz_*` → stitch `tc_HHMM`（须 `M`/`price_tau*`）→ 个别票再读本地 5m（`skip_l1_stitch` + ProcessPool，`TAU_RIDGE_WORKERS` 顶 4）。产品路径 **fail-closed**（Horizon·L `run_t*_ridge_experiment` / Horizon·T `run_yhat_ht_experiment` 均 `@consume_materialized`；回测同只读）：`l1_tau_coverage` cold / 探测失败 / 实际 L1 命中过低 → `materialize_required`，不对整池静默啃 5m。Job 槽经 `progress_cb` 报「L1命中 / 5m回退」。研究枢纽无独立 tree 卡 / standalone tree API。
+实现：`core/research/horizon_ridge.py`（`fit_horizon_lgb_report` / `prepare_horizon_compact`）· `horizon_ht_desk.py` · `horizon_compact.py` · `horizon_l1.py` · `horizon_tree.py` · `horizon_lgb.py` · `alpha_th.py` · `z_th.py`。面板折 float64 后入模；抽 Holdout 日历后释放日线 `bars`。服务层建面板 **L1-first**：`hz_*` → stitch `tc_HHMM`（须 `M`/`price_tau*`）→ 个别票再读本地 5m（`skip_l1_stitch` + ProcessPool，`TAU_RIDGE_WORKERS` 顶 4）。产品路径 **fail-closed**（Horizon·L `run_t*_ridge_experiment` / Horizon·T `run_yhat_ht_experiment` 均 `@consume_materialized`；回测同只读）：`l1_tau_coverage` cold / 探测失败 / 实际 L1 命中过低 → `materialize_required`，不对整池静默啃 5m。Job 槽经 `progress_cb` 报「L1命中 / 5m回退」。研究枢纽无独立 tree 卡 / standalone tree API。
 
 ### 4.4 双层完整调用链
 

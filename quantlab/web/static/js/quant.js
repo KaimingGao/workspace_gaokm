@@ -2838,7 +2838,7 @@ export function initQuant(ctx) {
         : data.holdout_trading_days != null
           ? `Holdout ${Number(data.holdout_trading_days)} 日`
           : "同窗 Holdout";
-    // ŷ_τ* 同窗双训：训/测行数两侧相同
+    // ŷ_τ*：训/测行数两侧相同
     const nTr =
       oos.n_train != null
         ? `训 ${Number(oos.n_train).toLocaleString("en-US")}`

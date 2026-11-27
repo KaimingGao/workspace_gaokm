@@ -2,8 +2,7 @@
 
 ŷ_oo 生产路径是 ``oo_lgb`` LightGBM，与本 ContextVar 无关。
 ``normalize_rebalance_score_backend`` 恒为 ``ridge``。
-Horizon τ30…90 正式路径为启用套包内 ``backend``（研究枢纽 AUC 择优）；
-``horizon_prob_backend=tree`` 为遗留 API 开关。
+Horizon τ30…90 打分读启用套包内 ``backend``。
 """
 
 from __future__ import annotations

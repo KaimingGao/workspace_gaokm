@@ -385,6 +385,19 @@ def _rescore_one_horizon(
     score_codes: Optional[Collection[str]] = None,
     day_cube: Any = None,
 ) -> None:
+    # Horizon·T 臂：不走套槽 Ridge/LGB
+    try:
+        from core.research.horizon_ht_score import try_score_horizon_ht_items
+        from core.research.yhat_hub_arms import horizon_arm
+
+        if horizon_arm(head) == "T":
+            try_score_horizon_ht_items(
+                items, head, score_codes=list(score_codes) if score_codes else None
+            )
+            return
+    except Exception:  # noqa: BLE001
+        logger.debug("horizon ht arm branch failed head=%s", head, exc_info=True)
+
     raws = []
     slots = []
     codes = []

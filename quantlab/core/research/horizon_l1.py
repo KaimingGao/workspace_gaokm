@@ -244,12 +244,17 @@ def _pack_lake_bars_suffix(
 
     分钟够格窗往往短于日线 lookback；精确指纹会 miss，而
     ``try_slice_shorter_lookback`` 只覆盖「湖更长」。此旁路补对称情形。
+    拟合日线新于湖（bars 刷了一日）且 ``allow_l1_end_lag``：先裁到湖末日再验后缀，
+    避免「探测热 / 指纹全 miss」误拦。
     """
     from core.research.feature_lake import load_stock_panel, read_stock_meta
     from core.research.incremental_panel import (
         _align_matrix_names,
+        _bars_on_or_before,
+        bar_end_date,
         history_extend_prefix_bars,
     )
+    from core.research.materialize.consumer import allow_l1_end_lag
 
     try:
         meta = read_stock_meta(family, code) or {}
@@ -272,8 +277,18 @@ def _pack_lake_bars_suffix(
             exc_info=True,
         )
         return None
+    seq = [b for b in (bars or []) if isinstance(b, dict)]
+    meta_end = str(meta.get("end_date") or "")[:10]
+    seq_end = bar_end_date(seq)
+    if (
+        meta_end
+        and seq_end
+        and seq_end > meta_end
+        and allow_l1_end_lag()
+    ):
+        seq = _bars_on_or_before(seq, meta_end)
     # 湖窗必须是当前 bars 的真后缀（前面多出 ≥1 根）
-    prefix = history_extend_prefix_bars(bars, meta)
+    prefix = history_extend_prefix_bars(seq, meta)
     if prefix is None or int(prefix) < 1:
         return None
     try:
@@ -304,9 +319,8 @@ def _pack_lake_bars_suffix(
         return None
     bar_days = {
         str(b.get("date") or b.get("trade_date") or "")[:10]
-        for b in (bars or [])
-        if isinstance(b, dict)
-        and len(str(b.get("date") or b.get("trade_date") or "")[:10]) >= 10
+        for b in seq
+        if len(str(b.get("date") or b.get("trade_date") or "")[:10]) >= 10
     }
     if any(d not in bar_days for d in dates_l):
         return None
@@ -409,7 +423,7 @@ def share_str(value: Any) -> str:
 def slim_price_meta(meta: Optional[dict], *, tau: str = "", code: str = "") -> Dict[str, Any]:
     """矩阵路径的行元数据：票码 + 钟点 + 价。
 
-    须保留 ``stock_code``：Horizon·T ``build_day_sequences`` 按 ``(code, τ)`` 拼日序；
+    须保留 ``stock_code``：Horizon·T 建盘中序列时按 meta 取码对齐分钟线；
     丢掉票码时每行会落到 ``__row_i``，序列长度永远不够 → ``n=0``。
     """
     src = meta if isinstance(meta, dict) else {}

@@ -42,16 +42,12 @@ class HorizonCsZLiveTests(unittest.TestCase):
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
-        ), mock.patch(
-            "core.research.horizon_tree.current_horizon_prob_backend",
-            return_value="ridge",
         ):
             y_hat, model, src = sp._predict_horizon_hat(
                 "t30",
                 {"gap_pct": 2.0},
                 load_ridge=lambda: doc,
                 predict_ridge=_predict,
-                predict_tree=_predict,
                 trade_date="2026-01-02",
                 stock_code="B",
             )

@@ -1,4 +1,4 @@
-"""Horizon 版本名时间戳：UTC fitted_at → 本地短戳（源码契约 + 本地换算对照）。"""
+"""Horizon 版本名时间戳：UI 本地短戳 + HT run_id 墙钟契约。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "web" / "static" / "js" / "quant" / "horizon_version_ui.js"
+FACTORS = ROOT / "quant" / "services" / "quant_service_factors.py"
+HT_DESK = ROOT / "core" / "research" / "horizon_ht_desk.py"
 
 
 class HorizonVersionStampTests(unittest.TestCase):
@@ -21,6 +23,33 @@ class HorizonVersionStampTests(unittest.TestCase):
         self.assertIn("new Date(s)", text)
         self.assertIn("d.getHours()", text)
         self.assertIn("勿直接 slice", text)
+
+    def test_ht_run_id_uses_local_wall_clock_like_arm_t(self) -> None:
+        """Horizon·T 版本名对齐 Arm·T：本地 strftime，禁止 UTC %Y%m%dT 进 run_id。"""
+        factors = FACTORS.read_text(encoding="utf-8")
+        desk = HT_DESK.read_text(encoding="utf-8")
+        self.assertIn('strftime("%Y-%m-%dT%H:%M:%S")', factors)
+        self.assertIn('strftime("%Y%m%d%H%M%S")', factors)
+        self.assertIn("started_at.replace(':', '').replace('-', '')", factors)
+        self.assertNotIn(
+            'datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")',
+            factors,
+        )
+        self.assertIn('strftime("%Y-%m-%dT%H:%M:%S")', desk)
+        self.assertNotIn("datetime.now(timezone.utc).isoformat()", desk)
+
+    def test_ht_desk_dropped_raw_minute_seq_helpers(self) -> None:
+        """裸 5m 序列路径已退役；只保留 α_τh compact 序列。"""
+        desk = HT_DESK.read_text(encoding="utf-8")
+        for dead in (
+            "def collect_minute_bars_by_code",
+            "def _feats_from_path",
+            "def _minute_feat_row",
+            "def _path_open_to_tau",
+            "HT_SESSION_OPEN_HM",
+            "minute_bars_by_code",
+        ):
+            self.assertNotIn(dead, desk)
 
     def test_local_clock_differs_from_utc_wall_for_sample_iso(self) -> None:
         """系统时区非 UTC 时，本地短戳 ≠ ISO 墙钟切片（与 UI Date 算法一致）。"""

@@ -596,7 +596,7 @@ class T90RidgeRequest(_CrossSectionZscore):
 
 
 class YhatHtFitRequest(_CrossSectionZscore):
-    """Horizon·T：日序列 Transformer · BCE → P(窗收益>0)；研究轨，不写 live。"""
+    """Horizon·T：盘中 α_τh 钟点近端序列 Transformer · BCE → P(窗收益>0)。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -606,13 +606,23 @@ class YhatHtFitRequest(_CrossSectionZscore):
         description=f"观察池上限（默认满池 {MODEL_FIT_MAX_SIZE}）",
     )
     feature_set: str = Field(
-        default="pool",
+        default="hs300",
         max_length=16,
         description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
+    train_stage: str = Field(
+        default="",
+        max_length=16,
+        description="空=单段；pretrain=大池预训练；chain=大池→沪深300；finetune 单独发视为沪深300从头",
+    )
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(default="5", max_length=4)
-    holdout_trading_days: int = Field(default=20, ge=0, le=60)
+    holdout_trading_days: int = Field(default=10, ge=0, le=60)
+    suite: str = Field(
+        default="research",
+        max_length=16,
+        description="research=研究套；live=执行套（强制 Holdout=0）",
+    )
     note: str = Field(default="", max_length=200)
     tau_hm: Optional[str] = Field(default=None, max_length=8)
     tau_end_hm: Optional[str] = Field(
@@ -620,11 +630,16 @@ class YhatHtFitRequest(_CrossSectionZscore):
         description="训练前缀终点 09:35…11:00；缺省满格至 11:00",
         max_length=8,
     )
-    seq_len: int = Field(default=20, ge=5, le=60, description="序列长度（交易日，含决策日）")
-    d_model: int = Field(default=64, ge=16, le=256)
+    seq_len: int = Field(
+        default=10,
+        ge=2,
+        le=48,
+        description="盘中近端钟点数：决策日 open→τ 路径上保留最近 L 步 α_τh（含 τ）",
+    )
+    d_model: int = Field(default=128, ge=16, le=256)
     nlayers: int = Field(default=2, ge=1, le=4)
     epochs: int = Field(default=10, ge=1, le=40)
-    batch_size: int = Field(default=256, ge=16, le=4096)
+    batch_size: int = Field(default=1024, ge=16, le=4096)
     t_sample_pct: float = Field(
         default=100.0,
         ge=0.1,
@@ -635,6 +650,14 @@ class YhatHtFitRequest(_CrossSectionZscore):
         default=False,
         description="true=同步跑（单测）；默认入队 GET /api/jobs/yhat-ht-{head}",
     )
+
+
+class YhatHtEnableRequest(BaseModel):
+    """启用 Horizon·T 某一版本为研究套或执行套当前指针。"""
+
+    head: str = Field(..., max_length=8)
+    run_id: str = Field(..., max_length=160)
+    suite: str = Field(default="research", max_length=16)
 
 
 class FactorCsIcRequest(BaseModel):

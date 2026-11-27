@@ -1,4 +1,4 @@
-"""horizon_tree：落盘 / 预测 / backend 切换。"""
+"""horizon_tree：落盘 / 预测。"""
 
 from __future__ import annotations
 
@@ -6,20 +6,6 @@ import unittest
 
 
 class TestHorizonTree(unittest.TestCase):
-    def test_backend_context_and_normalize(self):
-        from core.research.horizon_tree import (
-            current_horizon_prob_backend,
-            horizon_prob_backend_context,
-            normalize_horizon_prob_backend,
-        )
-
-        self.assertEqual(normalize_horizon_prob_backend("TREE"), "tree")
-        self.assertEqual(normalize_horizon_prob_backend("ridge"), "ridge")
-        self.assertEqual(current_horizon_prob_backend(), "ridge")
-        with horizon_prob_backend_context("tree"):
-            self.assertEqual(current_horizon_prob_backend(), "tree")
-        self.assertEqual(current_horizon_prob_backend(), "ridge")
-
     def test_pack_rejects_retired_backends(self):
         from core.research.horizon_tree import pack_tree_return_model
 
@@ -34,61 +20,16 @@ class TestHorizonTree(unittest.TestCase):
                     schema="x",
                 )
 
-    def test_t0_rules_carry_backend(self):
+    def test_t0_rules_drop_horizon_prob_backend(self):
         from core.t0.config import load_t0_rules
 
         cfg = load_t0_rules({"horizon_prob_backend": "tree"})
-        self.assertEqual(cfg.get("horizon_prob_backend"), "tree")
+        self.assertNotIn("horizon_prob_backend", cfg)
         cfg2 = load_t0_rules({})
-        self.assertEqual(cfg2.get("horizon_prob_backend"), "ridge")
-
-    def test_predict_horizon_hat_force_tree_uses_backends_tree(self):
-        """强制 Tree：读启用套 backends.tree，不再走独立 tree 包。"""
-        from core.research.horizon_tree import horizon_prob_backend_context
-        from core.t0.score_policy import _predict_horizon_hat
-
-        def load_ridge():
-            return {
-                "backend": "ridge",
-                "return_model": {"coefficients": {"a": 1.0}},
-                "backends": {
-                    "ridge": {"return_model": {"coefficients": {"a": 1.0}}},
-                    "tree": {
-                        "return_model": {"feature_names": ["gap_pct"], "booster": {}}
-                    },
-                },
-            }
-
-        def predict_ridge(feats, model_doc=None):
-            return 0.41
-
-        def predict_tree(feats, model_doc=None):
-            return 0.62
-
-        with horizon_prob_backend_context("tree"):
-            y, doc, src = _predict_horizon_hat(
-                "t30",
-                {"gap_pct": 1.0},
-                load_ridge=load_ridge,
-                predict_ridge=predict_ridge,
-                predict_tree=predict_tree,
-            )
-        self.assertAlmostEqual(float(y), 0.62)
-        self.assertEqual(src, "tree")
-        self.assertEqual((doc or {}).get("backend"), "tree")
-
-        y2, _doc2, src2 = _predict_horizon_hat(
-            "t30",
-            {"gap_pct": 1.0},
-            load_ridge=load_ridge,
-            predict_ridge=predict_ridge,
-            predict_tree=predict_tree,
-        )
-        self.assertAlmostEqual(float(y2), 0.41)
-        self.assertEqual(src2, "ridge")
+        self.assertNotIn("horizon_prob_backend", cfg2)
 
     def test_predict_horizon_hat_reads_pack_backend(self):
-        """启用槽 backend=tree 时，无需 ContextVar 也走 tree。"""
+        """启用槽 backend=tree 时走包内 backend，不另读 backends.tree。"""
         from core.t0.score_policy import _predict_horizon_hat
 
         def load_ridge():
@@ -101,15 +42,11 @@ class TestHorizonTree(unittest.TestCase):
             # 真实路径里 predict_ridge_from_features 会按 backend 分发
             return 0.71
 
-        def predict_tree(feats, model_doc=None):
-            return 0.11
-
         y, doc, src = _predict_horizon_hat(
             "t30",
             {"gap_pct": 1.0},
             load_ridge=load_ridge,
             predict_ridge=predict_ridge,
-            predict_tree=predict_tree,
         )
         self.assertAlmostEqual(float(y), 0.71)
         self.assertEqual(src, "tree")
@@ -138,7 +75,6 @@ class TestHorizonTree(unittest.TestCase):
     def test_refresh_tau_oc_always_ridge(self):
         from unittest.mock import patch
 
-        from core.research.horizon_tree import horizon_prob_backend_context
         from core.t0.score_policy import _refresh_tau_oc_from_feats
 
         item = {
@@ -155,7 +91,7 @@ class TestHorizonTree(unittest.TestCase):
             "total": 0.55,
             "terms": [{"key": "gap_pct", "contrib": 0.4}],
         }
-        with horizon_prob_backend_context("tree"), patch(
+        with patch(
             "core.research.tc_model.predict_tau_from_features",
             return_value=0.55,
         ), patch(

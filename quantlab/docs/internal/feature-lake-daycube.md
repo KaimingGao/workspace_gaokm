@@ -108,7 +108,7 @@ L2  DayCube          date × universe_id × clock
 
 载荷：`X[n,p]`、`dates[n]`、可选 `y[n]`；可选 `M[n,m]`（`price_tau*` 等行级 meta，不进 L2）；meta 含 `fingerprint`、`names`、`m_names`。
 
-**ŷ_τ* 拟合与 L1（H6）**：建面板优先 `hz_*` → 按钟 stitch `tc_HHMM`（日线 `bars_fp`，不吃 5m）→ 未命中再读本地分钟现算。拟合窗与物化窗末日不同时，只留双方都有、且仍是湖序列真后缀的日期（含 `M`/`price_tau*`）。单钟损坏或列序不同则跳过该钟，命中钟数过半才算这只股票的 L1。进度文案：`L1命中… · 5m回退…`。入模列留在 float64 矩阵里。面板数据超过 3GB，或进程当前占用超过机器内存约六成时，任务停在「内存保护」并放掉已建面板。产品消费路径 **fail-closed**：`l1_tau_coverage` cold / 探测失败 / 湖关闭 → `materialize_required`；建面板实际 L1 命中 ≤50%（含指纹 miss 导致大面积 5m）提前或收尾阻断，避免热探测误放行后整池啃 5m。脚本/单测未开只读仍可回退。旧含分钟指纹、或无 `M` 的 τ 网格 L1 会 miss，须重跑「分钟线物化特征（L1/L2）」。
+**ŷ_τ* 拟合与 L1（H6）**：建面板优先 `hz_*` → 按钟 stitch `tc_HHMM`（日线 `bars_fp`，不吃 5m）→ 未命中再读本地分钟现算。拟合窗与物化窗末日不同时，只留双方都有、且仍是湖序列真后缀的日期（含 `M`/`price_tau*`）：湖更长走 `try_slice_shorter_lookback(allow_end_lag)`；湖更短（分钟够格窗）走 `_pack_lake_bars_suffix`，日线新于湖时先裁到湖末日再验后缀。单钟损坏或列序不同则跳过该钟，命中钟数过半才算这只股票的 L1。进度文案：`L1命中… · 5m回退…`。入模列留在 float64 矩阵里；matrix meta 保留 `stock_code` 供 Horizon·T 拼日序。面板数据超过 3GB，或进程当前占用超过机器内存约六成时，任务停在「内存保护」并放掉已建面板。产品消费路径 **fail-closed**：`l1_tau_coverage` cold / 探测失败 / 湖关闭 → `materialize_required`；建面板实际 L1 命中 ≤50%（含指纹 miss 导致大面积 5m）提前或收尾阻断，避免热探测误放行后整池啃 5m。脚本/单测未开只读仍可回退。旧含分钟指纹、或无 `M` 的 τ 网格 L1 会 miss，须重跑「分钟线物化特征（L1/L2）」。
 
 API 要点：
 
@@ -183,7 +183,7 @@ panel meta 额外写入：
 
 `write_stock_panel`：若盘上已有更长且同末日的真后缀面板（含新面板 0 行），拒绝用短窗/空面板覆盖（防 lookback 误缩或次新空写穿冲掉长窗）。
 
-**物化写入 vs 拟合切片**：`try_slice_shorter_lookback(allow_end_lag=True)` 在 bars 末日与湖不一致时可只切双方交集、不重算。拟合 / 回测消费可以这样省算力。**物化写入**（`materialize_writer` → `allow_l1_end_lag()=False`）禁止这条短路：日线新于湖时必须重算写穿，否则 Job 仍报 ok、L1 却停在旧日，下游会出现「oo 缺 1 日」。τ L1 stitch / `horizon_l1` 同样走 `allow_l1_end_lag()`。写入路径尾窗 `collect_tail` 空行不得回旧矩阵（`try_incremental_merge`）。实现：`consumer.py` · `incremental_panel.py` · `tests/test_l1_release.py` · `tests/test_incremental_panel.py`。
+**物化写入 vs 拟合切片**：`try_slice_shorter_lookback(allow_end_lag=True)` 在 bars 末日与湖不一致时可只切双方交集、不重算；湖短后缀旁路在 `allow_l1_end_lag` 下同样先裁到湖末日。拟合 / 回测消费可以这样省算力。**物化写入**（`materialize_writer` → `allow_l1_end_lag()=False`）禁止这些短路：日线新于湖时必须重算写穿，否则 Job 仍报 ok、L1 却停在旧日，下游会出现「oo 缺 1 日」。τ L1 stitch / `horizon_l1` 同样走 `allow_l1_end_lag()`。写入路径尾窗 `collect_tail` 空行不得回旧矩阵（`try_incremental_merge`）。实现：`consumer.py` · `incremental_panel.py` · `horizon_l1.py` · `tests/test_l1_release.py` · `tests/test_incremental_panel.py` · `tests/test_materialize_l1l2.py`。
 
 **ŷ_τ* stitch 双向旁路**（`horizon_l1._pack_fingerprint_miss`）：精确指纹 miss 时先试「湖短窗是拟合日线真后缀 → 整包复用」（5m 够格窗常短于日线 lookback），再试「湖长 / 拟合短 → `try_slice_shorter_lookback`」。两侧都要求口径（`spec_fp`）与湖一致且带 `M`/`price_tau*`。测试：`HorizonL1StitchTests.test_stitch_slices_shorter_fit_lookback` · `test_stitch_reuses_shorter_lake_when_fit_longer`。
 

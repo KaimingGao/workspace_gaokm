@@ -1,4 +1,4 @@
-"""ŷ_τ60 树对照：同 Holdout vs Ridge；遗留 standalone；正式双训见主卡。"""
+"""ŷ_τ60 树对照：同 Holdout vs Ridge；正式路径见 fit_horizon_lgb_report。"""
 
 from __future__ import annotations
 

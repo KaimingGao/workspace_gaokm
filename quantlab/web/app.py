@@ -268,7 +268,7 @@ def yhat_hl_page() -> HTMLResponse:
 
 @app.get("/yhat-ht")
 def yhat_ht_page() -> HTMLResponse:
-    """模型中心 · Horizon·T：ŷ_τ30…90 Transformer 验证；仅 ⌘⇧K；一期不写 live。"""
+    """模型中心 · Horizon·T：ŷ_τ30…90 Transformer；研究/执行双套；仅 ⌘⇧K。"""
     return HTMLResponse(
         render_tool_html("yhat_ht"),
         headers={"Cache-Control": "no-store"},

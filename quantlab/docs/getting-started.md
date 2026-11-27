@@ -161,7 +161,7 @@ WEB_PORT=8001 python3 run_web.py
 |------|------|------|
 | **ŷ_oo** | Holdout `20`，训练窗 `600` | 主排序，标签是次日开盘相对今日开盘 |
 | **ŷ_τc** | Holdout `20`，训练窗 `120` | 成交钟到收盘的副轴；要用上一步的 5 分钟 K |
-两张都点完「启用研究」再往下。ŷ_τ30…90 默认折着；拟合即同窗双训 LightGBM + Ridge，启用研究按 Holdout AUC 择优（打平→Ridge）。
+两张都点完「启用研究」再往下。ŷ_τ30…90 在模型中心：Horizon·L 只训 LightGBM，Horizon·T 是序列 Transformer。
 
 **ŷ_oo_rank / ŷ_τc_rank** 可稍后启用：截面名次进成交明细；过 fuse 门槛后买序看合成 `rank_score`（固定 `0.6·y_oo_rank_score + 0.4·y_tc_rank_score`，不进配置）；`/replay` fuse「入场 / 强档」里的 **rank 名次** 要求 `max(oo_rank, τc_rank) < N`（默认入场 6、强档 12；显式空=关）。可选 **y_*>0** 只看 ŷ_oo / ŷ_τc。第一次上手可以不拟合这两张。
 

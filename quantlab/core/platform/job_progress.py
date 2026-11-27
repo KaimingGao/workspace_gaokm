@@ -32,6 +32,42 @@ def _pid_alive(pid: Any) -> bool:
     return True
 
 
+def _job_log_pin(line: str) -> bool:
+    """链式阶段标记：截断时优先保住，避免「预训练没跑」的错觉。"""
+    s = str(line or "").strip()
+    if not s:
+        return False
+    if s.startswith("===="):
+        return True
+    if "大池预训练完成" in s or "预训练完成" == s:
+        return True
+    if s.startswith("HorizonT finetune") or s.startswith("ArmT finetune"):
+        return True
+    if s.startswith("transformer init=pretrain"):
+        return True
+    return False
+
+
+def _trim_job_log_rows(rows: List[str], *, keep: int = 400, hard_cap: int = 520) -> List[str]:
+    """保留最近 ``keep`` 行，并把将被裁掉的阶段横幅钉在前面。"""
+    if len(rows) <= keep:
+        return rows
+    head = rows[:-keep]
+    tail = rows[-keep:]
+    pinned = [r for r in head if _job_log_pin(r)]
+    # 去重保序：已在 tail 的钉不再前置
+    tail_set = set(tail)
+    pinned = [r for r in pinned if r not in tail_set]
+    out = pinned + tail
+    if len(out) > hard_cap:
+        # 硬顶：仍优先保住钉
+        pins = [r for r in out if _job_log_pin(r)]
+        rest = [r for r in out if not _job_log_pin(r)]
+        budget = max(0, hard_cap - len(pins))
+        out = pins + rest[-budget:]
+    return out
+
+
 _SLOT_STALE_POLICY: Dict[str, Dict[str, Any]] = {
     # 对话：多轮 tool + 联网 LLM 常 >5min；轮询走 /api/jobs/chat 也会 reclaim
     "chat": {
@@ -49,7 +85,7 @@ _SLOT_STALE_POLICY: Dict[str, Dict[str, Any]] = {
         "stuck_start_sec": 600.0,
         "label": "分钟线预热",
     },
-    # 满池 800 只建面板 + 双训常 >15min；stuck_start 过短会误杀。
+    # 满池 800 只建面板 + LightGBM 常 >15min；stuck_start 过短会误杀。
     # stale_sec：心跳停了才按 updated_at 回收；须 ≥ stuck_start。
     "t30-ridge": {
         "stale_sec": 5400.0,
@@ -607,7 +643,14 @@ class JobProgress:
             "persisted": bool(self._persist_path),
         }
 
-    def start(self, *, kind: str, total: int = 0, message: str = "") -> str:
+    def start(
+        self,
+        *,
+        kind: str,
+        total: int = 0,
+        message: str = "",
+        params: Optional[Dict[str, Any]] = None,
+    ) -> str:
         job_id = uuid.uuid4().hex[:12]
         now = time.time()
         with self._lock:
@@ -628,11 +671,18 @@ class JobProgress:
                 "updated_at": now,
                 "owner_pid": os.getpid(),
             }
+            if isinstance(params, dict) and params:
+                self._job["params"] = dict(params)
             self._save_unlocked()
         return job_id
 
     def try_start(
-        self, *, kind: str, total: int = 0, message: str = ""
+        self,
+        *,
+        kind: str,
+        total: int = 0,
+        message: str = "",
+        params: Optional[Dict[str, Any]] = None,
     ) -> tuple[Optional[str], Dict[str, Any]]:
         """原子：仅 idle/非 running 时开槽。成功 ``(job_id, snap)``，冲突 ``(None, running_snap)``。"""
         now = time.time()
@@ -657,6 +707,8 @@ class JobProgress:
                 "updated_at": now,
                 "owner_pid": os.getpid(),
             }
+            if isinstance(params, dict) and params:
+                self._job["params"] = dict(params)
             self._save_unlocked()
             return job_id, dict(self._job)
 
@@ -688,9 +740,8 @@ class JobProgress:
                     rows = prev.split("\n") if prev else []
                     if not rows or rows[-1] != text:
                         rows.append(text)
-                        # 与 Arm·T 状态日志尾部对齐，只留最近 200 行
-                        if len(rows) > 200:
-                            rows = rows[-200:]
+                        # 尾部保留；链式阶段横幅（==== / 预训练完成 / init=pretrain）不挤掉
+                        rows = _trim_job_log_rows(rows)
                         self._job["log_tail"] = "\n".join(rows)
             tot = int(self._job.get("total") or 0)
             cur = int(self._job.get("current") or 0)

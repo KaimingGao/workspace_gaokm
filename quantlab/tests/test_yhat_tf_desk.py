@@ -1997,6 +1997,11 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertEqual(html_ht.count("α_τh · 100"), 5)
         self.assertEqual(html_ht.count("yhat-tf-feat-fixed"), 5)
         self.assertNotIn('data-ht-param-radio="seq_feat_set"', html_ht)
+        self.assertEqual(html_ht.count('type="checkbox" data-pool="pool"'), 5)
+        self.assertEqual(html_ht.count('data-pool="hs300" value="hs300" checked'), 5)
+        self.assertIn("先用大池预训练，再用沪深300微调", html_ht)
+        self.assertIn("只选大池是预训练", html_ht)
+        self.assertNotIn('type="radio" name="pool_set_t30"', html_ht)
         self.assertNotIn("core · 61", html_ht)
         self.assertNotIn("full · 218", html_ht)
         from core.research.horizon_ridge import _horizon_ridge_config

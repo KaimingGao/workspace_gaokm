@@ -228,8 +228,14 @@ export function paintFitCurves(root, curve) {
   const steps = Array.isArray(curve?.steps) ? curve.steps : [];
   const epochs = Array.isArray(curve?.epochs) ? curve.epochs : [];
   const avg = column(steps, "avg");
-  const rank = column(epochs, "rank_ic");
-  const secondKey = epochs.some((row) => finite(row?.ndcg30) != null) ? "ndcg30" : "mse";
+  // Horizon·T：Holdout AUC / Brier；Arm·T：Rank IC + NDCG|MSE
+  const htMode = epochs.some((row) => finite(row?.auc) != null || finite(row?.brier) != null);
+  const rank = column(epochs, htMode ? "auc" : "rank_ic");
+  const secondKey = htMode
+    ? "brier"
+    : epochs.some((row) => finite(row?.ndcg30) != null)
+      ? "ndcg30"
+      : "mse";
   const second = column(epochs, secondKey);
   const showLoss = hasFinite(avg);
   const showHoldout = hasFinite(rank) || hasFinite(second);
@@ -251,20 +257,29 @@ export function paintFitCurves(root, curve) {
   const holdCanvas = board.querySelector('[data-curve="holdout"]');
   if (showHoldout) {
     const bits = [];
-    if (hasFinite(rank)) bits.push(`Rank IC ${fmt(lastFinite(rank), 3)}`);
+    if (hasFinite(rank)) {
+      bits.push(htMode ? `AUC ${fmt(lastFinite(rank), 3)}` : `Rank IC ${fmt(lastFinite(rank), 3)}`);
+    }
     if (hasFinite(second)) {
       bits.push(
         secondKey === "ndcg30"
           ? `NDCG ${fmt(lastFinite(second), 3)}`
-          : `MSE ${fmt(lastFinite(second), 3)}`
+          : secondKey === "brier"
+            ? `Brier ${fmt(lastFinite(second), 3)}`
+            : `MSE ${fmt(lastFinite(second), 3)}`
       );
     }
     if (bestIndex >= 0) bits.push(`best ep ${bestEp}`);
     if (holdCap) holdCap.textContent = bits.join(" · ");
     if (holdCanvas) {
-      const lines =
-        secondKey === "ndcg30" ? "蓝线 Rank IC，绿线 NDCG@30" : "蓝线 Rank IC，绿线 MSE";
-      holdCanvas.title = bestIndex >= 0 ? `${lines}。竖线是 val 选出的 best` : lines;
+      const lines = htMode
+        ? "蓝线 Holdout AUC，绿线 Brier"
+        : secondKey === "ndcg30"
+          ? "蓝线 Rank IC，绿线 NDCG@30"
+          : "蓝线 Rank IC，绿线 MSE";
+      holdCanvas.title = bestIndex >= 0
+        ? `${lines}。竖线是 best epoch`
+        : lines;
     }
   }
   const draw = () => {

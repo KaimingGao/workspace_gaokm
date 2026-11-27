@@ -6,7 +6,7 @@
 
 **壳层**：侧栏六业务模块 + 顶栏「AI 助手」（⌘K）；壳 / AI 控制面已收口（见 **[§ 升级方案](#web-ui-全面优化升级方案)**）。首页 `/` **302 → `/dashboard`**；**全屏对话 `/chat` 302 → `/watching`**；旧 `/platform` **302 → `/follow`**。默认浅色，A 股红涨绿跌。
 
-图表：观察台 / 仪表盘 / 交易执行 / 历史回测已接 **Lightweight Charts**（十字线 · MA）。回溯报告含成本假设与归因表；页内「回测怎么跑」折叠说明 lookback/horizon 日程；可跑 **参数扫描热力** 并 **导出研究包 / 回测报告**。市场先验页是盘前概览 · 跨市场明细 · 事件暴露 · Regime；选股因子系数在研究枢纽。全局 **⌘⇧K** 命令面板跳转。交易执行有 **产品北极星 KPI**（滚动夏普/卡玛 · 回测–纸面 Corr/TE · TTM；`GET /api/north-star`）和开盘自动调仓。LLM 模型在 **AI 抽屉**（⌘K）。接口失败时顶栏下有红色降级条。仪表盘净值可走 **React 岛**（CDN 失败自动回退）；观察台可 **表|图分屏**；全站 **`/ws/live` 实况** 推送纸面指标并轻量刷净值；观察台/交易执行主表为 **虚拟滚动**（预算 500 行；岛失败时回退分页）。
+图表：观察台 / 仪表盘 / 交易执行 / 历史回测已接 **Lightweight Charts**（十字线 · MA）。回溯报告含成本假设与归因表；页内「回测怎么跑」折叠说明 lookback/horizon 日程；可跑 **参数扫描热力** 并 **导出研究包 / 回测报告**。市场先验页是盘前概览 · 事件暴露 · 跨市场明细 · Regime；选股因子系数在研究枢纽。全局 **⌘⇧K** 命令面板跳转。交易执行有 **产品北极星 KPI**（滚动夏普/卡玛 · 回测–纸面 Corr/TE · TTM；`GET /api/north-star`）和开盘自动调仓。LLM 模型在 **AI 抽屉**（⌘K）。接口失败时顶栏下有红色降级条。仪表盘净值可走 **React 岛**（CDN 失败自动回退）；观察台可 **表|图分屏**；全站 **`/ws/live` 实况** 推送纸面指标并轻量刷净值；观察台/交易执行主表为 **虚拟滚动**（预算 500 行；岛失败时回退分页）。
 
 **产品聚焦三件事**（观察 ≠ 模拟）：
 
@@ -34,7 +34,7 @@
 1. **观察台** — 选池、看评分/倾向、人工建仓  
 2. **历史回测** — rank_lots / 成本：先问「历史上这套规则是否像样」  
 3. **交易执行** — 手管仓 + 策略调仓 + 可选做 T：问「纸面能否落地」  
-4. **市场先验** — 盘前可信度 + 跨市场明细 + 事件/暴露 + Regime；个股舆情只在观察台徽章；选股 β 在研究枢纽；未接调仓  
+4. **市场先验** — 盘前可信度 + 事件/暴露 + 跨市场明细 + Regime；个股舆情只在观察台徽章；选股 β 在研究枢纽；未接调仓  
 
 **易漏能力**：调仓五问；账户风控提示/拦截；告警→配置建议；回测参数扫描与导出研究包；AI 只解读不改分；持仓出处（手动/策略）。
 
@@ -55,7 +55,7 @@ AI 只解读，**不得改写** `score` / `stance_label`。
 | 路径 | 对应需求 | 说明 |
 |------|----------|------|
 | `/dashboard` **仪表盘** | 开盘总览 | 市场、纸面 KPI、风险、净值；不下单、不改名单 |
-| `/market-prior` **市场先验** | 盘前看板 | 可信度 · 跨市场明细 · 事件 · 暴露 · Regime；无可写旋钮；未接调仓；`/strategy` 302 到此 |
+| `/market-prior` **市场先验** | 盘前看板 | 可信度 · 事件 · 暴露 · 跨市场明细 · Regime；无可写旋钮；未接调仓；`/strategy` 302 到此 |
 | `/watching` **观察台** | 长期名单 + 建仓入口 | 搜票加入；现价/涨跌；评分·倾向等；建仓记录 |
 | `/data` **数据中心** | 日K · 5m · 舆情 · 物化 | 概览定观察池只数并重建对齐；为这份名单写日 K / 5m 与新闻舆情，并物化特征；不拟合 |
 | `/follow` **交易执行** | 已有仓位管理 | 持仓加减仓 · 清仓 · 净值曲线（**不**开仓） |
@@ -64,8 +64,8 @@ AI 只解读，**不得改写** `score` / `stance_label`。
 | `/yhat-t` **模型中心 · Arm·T** | 四头 Transformer Holdout | 研究轨 only；不写 live；旧 `/yhat-tf` → 本页 |
 | `/yhat-l` **模型中心 · Arm·L** | 四头 LightGBM Holdout | 研究轨 only；不写 live |
 | `/yhat-r` **模型中心 · Arm·R** | 四头 Ridge Holdout | 研究轨 only；不写 live |
-| `/yhat-hl` **模型中心 · Horizon·L** | ŷ_τ30…90 Ridge+LGB 基线 | 研究轨；双训 AUC 择优；启用在枢纽；旧 `/yhat-h` → 本页 |
-| `/yhat-ht` **模型中心 · Horizon·T** | ŷ_τ30…90 Transformer 验证 | 研究轨；BCE · Holdout AUC；一期不写 live |
+| `/yhat-hl` **模型中心 · Horizon·L** | ŷ_τ30…90 LightGBM 基线 | 研究轨；Holdout AUC；启用在枢纽；旧 `/yhat-h` → 本页 |
+| `/yhat-ht` **模型中心 · Horizon·T** | ŷ_τ30…90 Transformer | BCE · Holdout 验证 + 版本回看；池子双勾 = 大池预训练→沪深300微调（对齐 Arm·T；不写 live） |
 | AI 抽屉（⌘K） | 解读 · 问答 · 命令 · LLM 模型 | 顶栏「AI 助手」；模型名在抽屉「设置」；Esc / ⌘K / 点遮罩关闭；**全屏 `/chat` 302 → `/watching`**；旧 `/platform` **302 → `/follow`** |
 
 独立工具页：左侧为仪表盘 + 六业务；顶栏为环境/时钟/状态。AI 入口仅为抽屉。
@@ -443,7 +443,7 @@ OMS 级盘口布局仍禁止。
 | 3 | 数据中心 | `/data` | **概览**（观察池只数 · 重建并对齐 · 日线 / 分钟 / 舆情）· 为这份名单写 **日 K / 5m / 新闻舆情** 并 **物化**；不分档、不拟合 |
 | 4 | 交易执行 | `/follow` | 已有仓位账本（加减仓 · 清仓 · 调仓） |
 | 5 | 历史回测 | `/replay` | 组合历史回测 |
-| 6 | 研究枢纽 | `/quant` | **ŷ 头拟合**（ŷ_oo / τc LightGBM · τ* 双训 · Rank）· 落地 / 探针；**不调仓**；日 K / 5m 不在本页 |
+| 6 | 研究枢纽 | `/quant` | **ŷ 头拟合**（ŷ_oo / τc LightGBM · τ* Horizon·L 套槽 · Rank）· 落地 / 探针；**不调仓**；日 K / 5m 不在本页 |
 
 | 控制面 | 路径 / 入口 | 唯一任务 |
 |--------|-------------|----------|
@@ -508,8 +508,8 @@ OMS 级盘口布局仍禁止。
 
 | | 约定 |
 |--|------|
-| **唯一任务** | 盘前 M 环境只读看板（概览可信度 · 跨市场明细 · 事件与暴露 · Regime）；个股舆情只在观察台徽章；选股 α 在研究枢纽 |
-| **主区必有** | **概览**（macro strip + `dashboard-kpi` 可信度 + 刷新 ingest；**盘前简报** / **建议 prior 草稿** / **暴露交集** / **Prior×Regime** 开 AI 并自动发送，只读不写盘）· **跨市场明细**（分项 · 隔夜涨因 · Lead-Lag · 近30日 + **跨市场解读**）· **事件与暴露**（监管/IPO KPI + 命中列表 + **政策驱动**只读卡 + 观察池/持仓交集 + **事件旗标**）· Regime + 仓位缩放对照 + **调仓 prior 归因** |
+| **唯一任务** | 盘前 M 环境只读看板（概览可信度 · 事件与暴露 · 跨市场明细 · Regime）；个股舆情只在观察台徽章；选股 α 在研究枢纽 |
+| **主区必有** | **概览**（macro strip + `dashboard-kpi` 可信度 + 刷新 ingest；**盘前简报** / **建议 prior 草稿** / **暴露交集** / **Prior×Regime** 开 AI 并自动发送，只读不写盘）· **事件与暴露**（监管/IPO KPI + **政策驱动**只读卡 + 命中列表 + 观察池/持仓交集 + **事件旗标**）· **跨市场明细**（分项 · 隔夜涨因 · Lead-Lag · 近30日 + **跨市场解读**）· Regime + 仓位缩放对照 + **调仓 prior 归因** |
 | **禁止** | 本页写 `signal_config` / M prior 旋钮；整稿编辑 weights；因子字典；把完整 quant 枢纽嵌进来；接 `rank_lots`；平行 `*-kpi-v2` / 自造页头区段族（KPI 用 `.dashboard-kpi-*`） |
 
 #### 配置写盘边界
@@ -578,13 +578,14 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 
 | | Horizon·L `/yhat-hl` | Horizon·T `/yhat-ht` |
 |--|--|--|
-| **结构** | 同窗双训 logistic Ridge + LightGBM，Holdout AUC 择优 | 日序列 Transformer · BCE，Holdout AUC / Brier |
-| **API** | `/api/quant/t{N}-ridge` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}` |
-| **落盘** | 套槽 `t{N}_ridge_model*.json`（人审启用在枢纽） | `live/yhat_ht/{head}/last.json`（一期不写 live） |
-| **启用** | 研究枢纽套槽 | 一期验证轨；增益后再人审晋级 |
-| **缺 L1/L2** | 拟合只读；`materialize_required` → console「请先物化」 | 同左（`@consume_materialized`） |
-| **运行台** | Job `log_tail` 回放建面板 / L1 / 训练；失败也刷 console | 同左 |
-| **版本名时间** | `fitted_at`（UTC）→ 本地时区短戳（`shortStamp` / `localFitStamp`） | 同左 |
+| **结构** | 同窗 LightGBM（logistic），Holdout AUC | 盘中 α_τh 钟点近端序列 Transformer · BCE（open→τ 最近 L 步，默认 10），Holdout AUC / Brier；**cosine + warmup**（同 Arm·T；峰值 LR 见下行） |
+| **池子** | 大池 / 沪深300 单选 | 双勾选：只选沪深300 从头训；只选大池 / 链式预训练段 = **观察池全量**（对齐 Arm·T；勿用滑条≤300 的沪深300 前缀）；两套都选 = 大池预训练→沪深300 微调（峰值 LR 1e-3 / 1e-4） |
+| **API** | `/api/quant/t{N}-ridge` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}`（`train_stage=chain|pretrain`） |
+| **落盘** | 套槽 `t{N}_ridge_model*.json`（人审启用在枢纽） | `live/yhat_ht/{head}/last.json` + `versions/{head}/`（Holdout 归档、`.weights`；同 Arm·T） |
+| **启用** | 研究枢纽套槽 | 工厂 `enabled` 指针（枢纽可写）；本页不铺「拟合执行」；τ* 臂选 Horizon·T 时消费启用权重 |
+| **缺 L1/L2** | 拟合只读；`materialize_required` → console「请先物化」 | 同左（`@consume_materialized`）；训期不做 L2 截面 z（特征包内已有 `z_*` 列） |
+| **运行台** | Job `log_tail` 回放建面板 / L1 / 训练；失败也刷 console | 同左；链式时预训练收束显示「预训练完成」，微调开始后回到「拟合中」；开局日志 `sched=cosine` |
+| **版本名时间** | `fitted_at`（UTC）→ 本地时区短戳（`shortStamp` / `localFitStamp`） | **run_id / fitted_at 本地墙钟**（`time.strftime`，对齐 Arm·T，形如 `t30-20261128001901`）；列表短戳同左；预训练「预」 |
 
 ### `/yhat-bt` 回测中心
 
@@ -670,7 +671,7 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 | `/paper` | 旧地址，302 → 交易执行（初始化在该页空态） |
 | `/quant` | 研究枢纽（落地向导·探针·全局对照/日报） |
 | `/yhat-t` · `/yhat-l` · `/yhat-r` | 模型中心三工厂（⌘⇧K；各训一臂；历史版本只回看，可删该条归档） |
-| `/yhat-hl` · `/yhat-ht` | 模型中心 · Horizon·L / ·T（⌘⇧K；同五窗；L=双训基线，T=Transformer 验证） |
+| `/yhat-hl` · `/yhat-ht` | 模型中心 · Horizon·L / ·T（⌘⇧K；同五窗；L=LightGBM 基线，T=序列 Transformer · Holdout/版本/预训练→微调对齐 Arm·T） |
 | `/yhat-bt` | 回测中心（⌘⇧K；拼三家工厂已落盘的研究套；不拟合、不写 live） |
 | `/platform` | 旧地址，302 → 交易执行。收盘纸面日更已下线 |
 

@@ -1,7 +1,6 @@
-"""ŷ_τ* 树头内核：LightGBM → p_up，供主卡双训（``backends.tree``）。
+"""ŷ_τ* 树头内核：LightGBM → p_up（Horizon·L）。
 
-正式路径：``fit_horizon_dual_report`` → 启用套包内 ``backend`` / ``backends``。
-遗留 API ``horizon_prob_backend=tree`` 强制读启用套 ``backends.tree``（或包顶 ``backend=tree``）。
+正式产品路径：``fit_horizon_lgb_report``。打分读启用套包内 ``backend``。
 """
 
 from __future__ import annotations
@@ -11,9 +10,7 @@ import json
 import logging
 import math
 import os
-from contextlib import contextmanager
-from contextvars import ContextVar
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -22,34 +19,9 @@ logger = logging.getLogger(__name__)
 from core.io_atomic import atomic_write_json
 from core.research.horizon_prob import HORIZON_P_CLIP
 
-HORIZON_PROB_BACKEND_RIDGE = "ridge"
-HORIZON_PROB_BACKEND_TREE = "tree"
 HORIZON_TREE_HEADS = ("t30", "t45", "t60", "t75", "t90")
 
-_HORIZON_PROB_BACKEND: ContextVar[str] = ContextVar(
-    "horizon_prob_backend", default=HORIZON_PROB_BACKEND_RIDGE
-)
 _TREE_MODEL_CACHE: Dict[str, Tuple[Tuple[float, float], Optional[Dict[str, Any]]]] = {}
-
-
-def normalize_horizon_prob_backend(raw: Any = None) -> str:
-    s = str(raw or "").strip().lower()
-    if s in {"tree", "lightgbm", "lgb"}:
-        return HORIZON_PROB_BACKEND_TREE
-    return HORIZON_PROB_BACKEND_RIDGE
-
-
-def current_horizon_prob_backend() -> str:
-    return normalize_horizon_prob_backend(_HORIZON_PROB_BACKEND.get())
-
-
-@contextmanager
-def horizon_prob_backend_context(backend: Any) -> Iterator[None]:
-    token = _HORIZON_PROB_BACKEND.set(normalize_horizon_prob_backend(backend))
-    try:
-        yield
-    finally:
-        _HORIZON_PROB_BACKEND.reset(token)
 
 
 def tree_model_path(head: str) -> str:
@@ -750,11 +722,11 @@ def fit_horizon_tree_report(
     skip_ridge_baseline: bool = False,
     num_threads: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """按 head 拟合 horizon 树头 + Ridge OOS 对照。不写 live / 研究套模型。
+    """按 head 拟合 horizon 树头。不写 live / 研究套模型。
 
-    ``enriched_panels``：双训预建面板（入模前折 float64）。
-    ``compact_panel``：已折好的紧凑矩阵（双训共用，优先）。
-    ``skip_ridge_baseline``：双训已训过 Ridge 时跳过树内重复 Ridge OOS。
+    ``enriched_panels``：预建面板（入模前折 float64）。
+    ``compact_panel``：已折好的紧凑矩阵（优先）。
+    ``skip_ridge_baseline``：Horizon·L 只训 LightGBM 时跳过树内 Ridge OOS。
     ``num_threads``：LightGBM 线程；默认 ``resolve_lgb_num_threads()``。
     """
     import time
@@ -1139,8 +1111,7 @@ def fit_horizon_tree_report(
         "persisted": {"success": False, "skipped": True, "reason": "fit_only"},
         "note": (
             f"ŷ_τ{num}_tree：X 与 Ridge 同包（alpha_τh）；"
-            f"正式路径已并入 ŷ_τ{num} 主卡双训（Holdout AUC 择优）；"
-            f"遗留 API 可设 horizon_prob_backend=tree 强制读 backends.tree。"
+            f"正式路径由 fit_horizon_lgb_report 调用（仅 LightGBM）。"
         ),
     }
     attach_holdout_meta(report, split_meta)

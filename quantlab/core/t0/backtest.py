@@ -246,19 +246,9 @@ def backtest_t0_on_bars(
         normalize_backtest_model_role,
         scoring_model_role_context,
     )
-    from core.research.horizon_tree import (
-        current_horizon_prob_backend,
-        horizon_prob_backend_context,
-        normalize_horizon_prob_backend,
-    )
 
     requested = normalize_backtest_model_role(score_model_role)
-    cfg_probe = load_t0_rules(rules if isinstance(rules, dict) else None)
-    backend_req = normalize_horizon_prob_backend(cfg_probe.get("horizon_prob_backend"))
-    if (
-        current_scoring_model_role() != requested
-        or current_horizon_prob_backend() != backend_req
-    ):
+    if current_scoring_model_role() != requested:
         import inspect
 
         allowed = inspect.signature(backtest_t0_on_bars).parameters
@@ -267,8 +257,7 @@ def backtest_t0_on_bars(
         }
         params["score_model_role"] = requested
         with scoring_model_role_context(requested):
-            with horizon_prob_backend_context(backend_req):
-                return backtest_t0_on_bars(bars, **params)
+            return backtest_t0_on_bars(bars, **params)
     if require_minute and not minute_by_date:
         return {
             "success": False,

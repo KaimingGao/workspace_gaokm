@@ -85,7 +85,6 @@ def paper_execution_save(body: PaperExecutionPatchRequest | None = None) -> Dict
             ("y_tw_strong_amount", getattr(req, "y_tw_strong_amount", None)),
             ("y_tw_vote_margin", getattr(req, "y_tw_vote_margin", None)),
             ("y_tw_midpoint", getattr(req, "y_tw_midpoint", None)),
-            ("horizon_prob_backend", getattr(req, "horizon_prob_backend", None)),
             ("t0_price_space_gate", getattr(req, "t0_price_space_gate", None)),
             ("t0_price_space_max_dev_pct", getattr(req, "t0_price_space_max_dev_pct", None)),
             ("t0_price_space_prev_dev_pct", getattr(req, "t0_price_space_prev_dev_pct", None)),

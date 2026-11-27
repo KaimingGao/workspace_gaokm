@@ -82,6 +82,23 @@ class TestFitCurveFile(unittest.TestCase):
         with mock.patch.dict(os.environ, {"YHAT_FIT_CURVE": ""}, clear=False):
             append_fit_curve({"k": "s", "step": 1, "avg": 1})
 
+    def test_horizon_t_auc_best_ep(self):
+        """Horizon·T 用 Holdout AUC 标 best；epochs 保留 auc/brier。"""
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "t30_fit.curve.jsonl")
+            reset_fit_curve(path)
+            append_fit_curve({"k": "s", "step": 5, "avg": 0.6}, path)
+            append_fit_curve({"k": "e", "ep": 1, "auc": 0.51, "brier": 0.24}, path)
+            append_fit_curve({"k": "v", "ep": 1, "auc": 0.51}, path)
+            append_fit_curve({"k": "e", "ep": 2, "auc": 0.58, "brier": 0.21}, path)
+            append_fit_curve({"k": "v", "ep": 2, "auc": 0.58}, path)
+            append_fit_curve({"k": "e", "ep": 3, "auc": 0.55, "brier": 0.22}, path)
+            append_fit_curve({"k": "v", "ep": 3, "auc": 0.55}, path)
+            curve = load_fit_curve(path)
+        self.assertEqual(curve["best_ep"], 2)
+        self.assertEqual(curve["epochs"][1]["auc"], 0.58)
+        self.assertIn("brier", curve["epochs"][0])
+
 
 class TestFitCurveArchive(unittest.TestCase):
     def test_version_keeps_its_own_curve(self):

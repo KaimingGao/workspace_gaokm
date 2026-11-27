@@ -155,18 +155,9 @@ def _fit_params(
     return dict(raw) if isinstance(raw, dict) else None
 
 
-def _metrics(last: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    if not isinstance(last, dict):
-        return None
-    metrics = last.get("metrics")
-    if isinstance(metrics, dict) and metrics:
-        return dict(metrics)
-    return None
-
-
 def _factor_tag(head: str, params: Optional[Dict[str, Any]]) -> Optional[str]:
-    # L / R 固定全量，版本条不再标 core/full。
-    if _factory() in ("L", "R") or not isinstance(params, dict):
+    # L / R / HT 固定口径，版本条不再标 core/full。
+    if _factory() in ("L", "R", "HT") or not isinstance(params, dict):
         return None
     if head in ("tc", "tc_rank"):
         return "atc_full" if _as_bool(params.get("full_atc", True), default=True) else "atc_core"
@@ -210,6 +201,7 @@ def _holdout_days(params: Optional[Dict[str, Any]]) -> Optional[int]:
 
 
 _REGRESSION_HEADS = frozenset({"oo", "tc"})
+_HORIZON_PROB_HEADS = frozenset({"t30", "t45", "t60", "t75", "t90"})
 
 
 def _finite_metric(metrics: Optional[Dict[str, Any]], key: str) -> Optional[float]:
@@ -228,6 +220,29 @@ def _rank_ic(metrics: Optional[Dict[str, Any]]) -> Optional[float]:
     return _finite_metric(metrics, "cs_rank_ic")
 
 
+def _metrics(last: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Arm 四头读 ``metrics``；Horizon·T 从 ``oos`` / ``promote_gate`` 合成。"""
+    if not isinstance(last, dict):
+        return None
+    metrics = last.get("metrics")
+    if isinstance(metrics, dict) and metrics:
+        return dict(metrics)
+    oos = last.get("oos") if isinstance(last.get("oos"), dict) else {}
+    tf = oos.get("transformer") if isinstance(oos.get("transformer"), dict) else oos
+    if not isinstance(tf, dict):
+        tf = {}
+    gate = last.get("promote_gate") if isinstance(last.get("promote_gate"), dict) else {}
+    out: Dict[str, Any] = {}
+    for key in ("auc", "brier", "acc_at_50", "hit_rate", "n_test", "n_valid"):
+        if tf.get(key) is not None:
+            out[key] = tf.get(key)
+        elif oos.get(key) is not None:
+            out[key] = oos.get(key)
+    if gate.get("ok") is not None:
+        out["gate_pass"] = bool(gate.get("ok"))
+    return out or None
+
+
 def _badges(
     head: str,
     params: Optional[Dict[str, Any]],
@@ -244,16 +259,21 @@ def _badges(
             "failed": status == "error",
             "cs_rank_ic": None,
             "mse": None,
+            "auc": None,
         }
     parity = last.get("parity") if isinstance(last, dict) and isinstance(last.get("parity"), dict) else {}
     gate_pass = None
     if isinstance(metrics, dict) and metrics.get("gate_pass") is not None:
         gate_pass = bool(metrics.get("gate_pass"))
     elif isinstance(last, dict):
-        hg = last.get("hard_gate_vs_arm_L")
-        tg = hg.get("T") if isinstance(hg, dict) else None
-        if isinstance(tg, dict) and tg.get("pass") is not None:
-            gate_pass = bool(tg.get("pass"))
+        pg = last.get("promote_gate")
+        if isinstance(pg, dict) and pg.get("ok") is not None:
+            gate_pass = bool(pg.get("ok"))
+        else:
+            hg = last.get("hard_gate_vs_arm_L")
+            tg = hg.get("T") if isinstance(hg, dict) else None
+            if isinstance(tg, dict) and tg.get("pass") is not None:
+                gate_pass = bool(tg.get("pass"))
     formal = bool(parity.get("formal")) if parity else False
     return {
         "gate_pass": gate_pass,
@@ -263,6 +283,7 @@ def _badges(
         "failed": status == "error",
         "cs_rank_ic": _rank_ic(metrics),
         "mse": _finite_metric(metrics, "mse"),
+        "auc": _finite_metric(metrics, "auc"),
     }
 
 
@@ -274,7 +295,12 @@ def _short_stamp(raw: Any) -> str:
 
 
 def _metric_token(head: str, badges: Dict[str, Any]) -> str:
-    """回归头写 Holdout MSE。排序头写 RankIC。"""
+    """回归头 MSE；排序头 RankIC；Horizon·T 概率头 AUC。"""
+    if head in _HORIZON_PROB_HEADS:
+        auc = badges.get("auc")
+        if isinstance(auc, (int, float)) and auc == auc:
+            return f"AUC {float(auc):.3f}"
+        return ""
     if head in _REGRESSION_HEADS:
         mse = badges.get("mse")
         if isinstance(mse, (int, float)) and mse == mse:
@@ -298,17 +324,19 @@ _BADGE_CHAR = {
 
 
 def _shown_label(label: str, factory: str = "") -> str:
-    """版本名只留时间、回归头 MSE 或排序头 RankIC、一字徽标，末尾补 R/L/T。"""
+    """版本名只留时间、指标、一字徽标，末尾补 R/L/T（Horizon·T 标 T）。"""
     drop = {"core", "full", "l2", "lambdarank"}
     kept = []
     for bit in str(label or "").split(" · "):
         text = bit.strip()
         low = text.lower()
-        if not text or text.startswith("λ") or text.endswith("%") or low in drop or low in {"r", "l", "t"}:
+        if not text or text.startswith("λ") or text.endswith("%") or low in drop or low in {"r", "l", "t", "ht"}:
             continue
         kept.append(_BADGE_CHAR.get(text, text))
     fac = str(factory or "").strip().upper()
-    if fac in {"R", "L", "T"}:
+    if fac == "HT":
+        kept.append("T")
+    elif fac in {"R", "L", "T"}:
         kept.append(fac)
     return " · ".join(kept)
 
@@ -328,8 +356,30 @@ def _stored_mse(head: str, item: Dict[str, Any]) -> Optional[float]:
 
 
 def _display_label(head: str, item: Dict[str, Any], factory: str) -> str:
-    """回归头有 MSE 时，把标识里的 RankIC 换成 MSE。没有 MSE 的旧档保持原样。"""
+    """回归头 MSE；Horizon 概率头 AUC；排序头 RankIC。"""
     shown = _shown_label(str(item.get("label") or ""), factory)
+    if head in _HORIZON_PROB_HEADS:
+        badges = item.get("badges") if isinstance(item.get("badges"), dict) else {}
+        auc = _finite_metric(badges, "auc")
+        if auc is None:
+            return shown
+        token = f"AUC {float(auc):.3f}"
+        bits = [bit.strip() for bit in shown.split(" · ") if bit.strip()]
+        out: List[str] = []
+        placed = False
+        for bit in bits:
+            if bit.startswith("AUC") or bit.startswith("RankIC") or bit.startswith("MSE"):
+                if not placed:
+                    out.append(token)
+                    placed = True
+                continue
+            out.append(bit)
+        if not placed:
+            if out and out[-1] in {"R", "L", "T"}:
+                out.insert(-1, token)
+            else:
+                out.append(token)
+        return " · ".join(out)
     if head not in _REGRESSION_HEADS:
         return shown
     mse = _stored_mse(head, item)
@@ -482,7 +532,7 @@ def archive_factory_run(
     desk = _desk()
     h = desk._validate_head(head)
     fac = _factory()
-    if fac not in ("L", "T", "R"):
+    if fac not in ("L", "T", "R", "HT"):
         fac = "T"
     st = str(status or "").strip().lower()
     if st not in ("done", "partial", "error"):
@@ -491,14 +541,33 @@ def archive_factory_run(
     if not vid:
         return None
     params = _fit_params(job, last)
+    if params is None and isinstance(last, dict):
+        # Horizon·T last.json 把超参摊在顶层
+        params = {
+            k: last.get(k)
+            for k in (
+                "holdout_trading_days",
+                "seq_len",
+                "d_model",
+                "nlayers",
+                "epochs",
+                "batch_size",
+                "t_sample_pct",
+                "tau_end_hm",
+                "feature_set",
+                "train_stage",
+                "lookback",
+            )
+            if last.get(k) is not None
+        } or None
     metrics = _metrics(last)
     badges = _badges(h, params, last, metrics, st)
     eval_fields = _eval_fields(last, metrics)
     job_d = job if isinstance(job, dict) else {}
     last_d = last if isinstance(last, dict) else {}
-    started_at = str(job_d.get("started_at") or "") or None
-    finished_at = str(job_d.get("finished_at") or last_d.get("updated_at") or "") or None
-    message = str(last_d.get("message") or job_d.get("error") or "").strip()
+    started_at = str(job_d.get("started_at") or last_d.get("fitted_at") or "") or None
+    finished_at = str(job_d.get("finished_at") or last_d.get("fitted_at") or last_d.get("updated_at") or "") or None
+    message = str(last_d.get("message") or last_d.get("error") or job_d.get("error") or "").strip()
     action = str(last_d.get("action") or "")
     if not action:
         action = "holdout_result" if st == "done" else "holdout_failed"
@@ -560,6 +629,12 @@ def archive_factory_run(
             params["holdout_trading_days"] = 0
             doc["fit_params"] = params
     doc["suite"] = marked
+    if fac == "HT" and isinstance(last_d.get("fit_curve"), dict):
+        doc["fit_curve"] = last_d.get("fit_curve")
+    if fac == "HT" and isinstance(last_d.get("oos"), dict):
+        doc["oos"] = last_d.get("oos")
+    if fac == "HT" and isinstance(last_d.get("promote_gate"), dict):
+        doc["promote_gate"] = last_d.get("promote_gate")
     atomic_write_json(_snap_path(h, vid), doc)
     log_src = desk._log_path(h)
     _copy_log_tail(log_src, _log_copy_path(h, vid))
@@ -653,10 +728,16 @@ def _filter_suite(items: List[Dict[str, Any]], suite: Optional[str]) -> List[Dic
     return items
 
 
-def latest_transformer_pretrain(head: str) -> Dict[str, Any]:
-    """最近一次大池预训练的 Transformer 权重。微调从这里接着训。"""
+def latest_transformer_pretrain(
+    head: str, *, factory: Optional[str] = None
+) -> Dict[str, Any]:
+    """最近一次大池预训练的 Transformer 权重。微调从这里接着训。
+
+    ``factory`` 默认 ``T``（Arm·T）；Horizon·T 传 ``HT``。
+    """
     desk = _desk()
-    with desk.factory_scope("T"):
+    fac = desk.normalize_factory(factory or "T")
+    with desk.factory_scope(fac):
         try:
             h = desk._validate_head(head)
         except ValueError as exc:
@@ -675,7 +756,7 @@ def latest_transformer_pretrain(head: str) -> Dict[str, Any]:
                 continue
             if stage != "pretrain" and fs not in ("pool", "pool1600"):
                 continue
-            loaded = load_factory_weights(h, vid, factory="T")
+            loaded = load_factory_weights(h, vid, factory=fac)
             if loaded.get("success") and isinstance(loaded.get("state_dict"), dict):
                 loaded["pretrain_run_id"] = vid
                 return loaded
@@ -797,12 +878,30 @@ def preview_factory_version(
                 log_tail = ""
         out = _desk().without_retired_param_warnings(dict(doc)) or dict(doc)
         out["log_tail"] = log_tail
-        if fac == "T":
+        if fac in ("T", "HT"):
             from core.research.yhat_transformer.fit_curve import load_fit_curve
 
-            out["fit_curve"] = load_fit_curve(_curve_copy_path(h, vid))
+            curve = load_fit_curve(_curve_copy_path(h, vid))
+            if not curve and isinstance(doc.get("fit_curve"), dict):
+                curve = doc.get("fit_curve")
+            out["fit_curve"] = curve
         else:
             out["fit_curve"] = None
+        # Horizon·T preview：把归档 metrics 摊回 oos，供 console 复用
+        if fac == "HT" and isinstance(doc.get("metrics"), dict) and not out.get("oos"):
+            m = doc["metrics"]
+            out["oos"] = {
+                "transformer": dict(m),
+                "auc": m.get("auc"),
+                "brier": m.get("brier"),
+                "acc_at_50": m.get("acc_at_50"),
+                "hit_rate": m.get("hit_rate") or m.get("acc_at_50"),
+                "n_test": m.get("n_test"),
+                "n_valid": m.get("n_valid") or m.get("n_test"),
+                "recommended_backend": "transformer",
+            }
+            if m.get("gate_pass") is not None:
+                out["promote_gate"] = {"ok": bool(m.get("gate_pass"))}
         out["success"] = True
         out["ok"] = True
         return out

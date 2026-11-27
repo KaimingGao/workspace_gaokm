@@ -1514,6 +1514,133 @@ class HorizonL1StitchTests(unittest.TestCase):
         self.assertIsNone(panel)
         self.assertTrue(seen.get("allow_end_lag"))
 
+    def test_stitch_lake_suffix_allows_bars_newer_than_lake(self):
+        """日线刷新一日、湖停旧末日：裁到湖末日后整包复用（含 M）。"""
+        from core.research.horizon_l1 import (
+            horizon_tau_bars_fp,
+            horizon_tau_clock_fingerprint,
+            try_stitch_horizon_l1_panel,
+        )
+        from core.research.panel_fingerprint import bars_fingerprint
+
+        lake_dates = [f"2026-01-{i:02d}" for i in range(2, 22)]
+        lake_bars = [
+            {
+                "date": d,
+                "open": 1,
+                "high": 1,
+                "low": 1,
+                "close": float(i),
+                "volume": 1,
+            }
+            for i, d in enumerate(lake_dates, start=1)
+        ]
+        # 拟合日线多一日（前面再加长窗前缀 + 末日新日）
+        prefix = [
+            {
+                "date": f"2025-12-{i:02d}",
+                "open": 1,
+                "high": 1,
+                "low": 1,
+                "close": 0.5,
+                "volume": 1,
+            }
+            for i in range(1, 11)
+        ]
+        newer = {
+            "date": "2026-01-22",
+            "open": 1,
+            "high": 1,
+            "low": 1,
+            "close": 99.0,
+            "volume": 1,
+        }
+        fit_bars = prefix + lake_bars + [newer]
+        stored_bars_fp = bars_fingerprint(lake_bars)
+        stored_fp = horizon_tau_clock_fingerprint(
+            lake_bars,
+            "10:30",
+            min_history=2,
+            include_alpha_tc=True,
+            include_alpha_th=True,
+            bars_fp=stored_bars_fp,
+        )
+        names = ["f1"]
+        X = np.arange(len(lake_dates), dtype=np.float64).reshape(-1, 1)
+        y = np.linspace(0.1, 0.9, len(lake_dates))
+        M = np.column_stack(
+            [
+                np.full(len(lake_dates), 1030.0),
+                np.full(len(lake_dates), 10.0),
+                np.full(len(lake_dates), 10.4),
+                np.full(len(lake_dates), np.nan),
+                np.full(len(lake_dates), np.nan),
+                np.full(len(lake_dates), np.nan),
+                np.full(len(lake_dates), np.nan),
+            ]
+        )
+        m_names = [
+            "tau_hm",
+            "price_tau",
+            "price_tau30",
+            "price_tau45",
+            "price_tau60",
+            "price_tau75",
+            "price_tau90",
+        ]
+        meta = {
+            "fingerprint": stored_fp,
+            "bars_fp": stored_bars_fp,
+            "end_date": lake_dates[-1],
+            "n_bars": len(lake_bars),
+            "n_rows": len(lake_dates),
+            "m_names": m_names,
+        }
+        pack = {
+            "X": X,
+            "y": y,
+            "dates": lake_dates,
+            "names": names,
+            "M": M,
+            "_meta": {"m_names": m_names, **meta},
+        }
+
+        def _load(_family, _code, fingerprint=None):
+            if fingerprint and fingerprint != stored_fp:
+                return None
+            return pack
+
+        # 精确指纹必 miss（拟合 bars_fp 含新日）
+        self.assertNotEqual(horizon_tau_bars_fp(fit_bars), stored_bars_fp)
+        with mock.patch(
+            "core.research.feature_lake.enabled", return_value=True
+        ), mock.patch(
+            "core.research.feature_lake.read_stock_meta", return_value=meta
+        ), mock.patch(
+            "core.research.feature_lake.load_stock_panel", side_effect=_load
+        ), mock.patch(
+            "core.research.incremental_panel.try_slice_shorter_lookback",
+            return_value=None,
+        ), mock.patch(
+            "core.research.materialize.horizon_names.horizon_l1_feature_names",
+            return_value=names,
+        ), mock.patch(
+            "core.research.panel_matrix._tc_matrix_seed_names",
+            return_value=names,
+        ):
+            panel = try_stitch_horizon_l1_panel(
+                "000001",
+                fit_bars,
+                ["10:30"],
+                min_history=2,
+                include_alpha_tc=True,
+                include_alpha_th=True,
+                as_matrix=True,
+            )
+        self.assertIsNotNone(panel)
+        assert panel is not None
+        self.assertEqual(len(panel.get("dates") or []), len(lake_dates))
+        self.assertEqual(str(panel["dates"][-1])[:10], lake_dates[-1])
     def test_stitch_matrix_does_not_expand_dicts(self):
         """全池拟合走 float64 块，不把每一列摊成 dict。"""
         from core.research.horizon_compact import fold_horizon_enriched
@@ -1597,7 +1724,8 @@ class HorizonL1StitchTests(unittest.TestCase):
         self.assertEqual(panel["x_names"][0], "f1")
         self.assertEqual(panel["metas"][0].get("tau"), "10:30")
         self.assertNotIn("l1_family", panel["metas"][0])
-        self.assertNotIn("stock_code", panel["metas"][0])
+        # matrix 路径仍带 stock_code：Horizon·T 按 meta 拼日序
+        self.assertEqual(panel["metas"][0].get("stock_code"), "000001")
         self.assertAlmostEqual(float(panel["metas"][0]["price_tau"]), 10.0)
         labeled = relabel_tau_panels_as_t30([panel])
         self.assertEqual(len(labeled), 1)

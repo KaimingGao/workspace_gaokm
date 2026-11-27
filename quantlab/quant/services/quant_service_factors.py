@@ -16,13 +16,17 @@ def _resolve_fit_universe(
     *,
     watching_limit: int,
     feature_set: str = "pool",
+    full_pool: bool = False,
 ) -> Dict[str, Any]:
     """解析拟合宇宙；失败时 ``ok=False`` 且带 ``error``。
 
-    ``feature_set=hs300``：沪深300成分（``file_cap=False``）；否则观察池。
+    ``feature_set=hs300``：沪深300成分（``file_cap=False``）。
+    ``feature_set=pool``：默认按滑条截观察池；``full_pool=True``（Horizon·T /
+    Arm·T 对齐）用观察池全量——滑条≤300 时前缀即沪深300，大池预训练会退化。
     """
     from core.research_universe import resolve_model_fit_codes
     from core.universe.feature_sets import codes_for_feature_set, normalize_feature_set
+    from core.watching.store import MODEL_FIT_MAX_SIZE
 
     fs = normalize_feature_set(feature_set) or "pool"
     if fs == "hs300":
@@ -44,6 +48,28 @@ def _resolve_fit_universe(
             resolved = dict(resolved)
             resolved["source"] = "hs300"
             resolved["feature_set"] = "hs300"
+        return resolved
+
+    if full_pool:
+        codes = codes_for_feature_set("pool", fetch=False)
+        if len(codes) < 2:
+            return {
+                "ok": False,
+                "error": "观察池未就绪",
+                "source": "watching",
+                "codes": [],
+                "count": 0,
+            }
+        resolved = resolve_model_fit_codes(
+            watching_limit=max(len(codes), int(MODEL_FIT_MAX_SIZE)),
+            codes=codes,
+            file_cap=False,
+        )
+        if resolved.get("ok", True):
+            resolved = dict(resolved)
+            resolved["source"] = "watching"
+            resolved["feature_set"] = "pool"
+            resolved["watching_pool_size"] = len(codes)
         return resolved
 
     resolved = resolve_model_fit_codes(watching_limit=watching_limit)
@@ -329,10 +355,12 @@ def _start_ridge_fit_job(
     message: str,
     worker_fn: Any,
     watching_limit: int = MODEL_FIT_MAX_SIZE,
+    job_params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Ridge 拟合入队：立刻返回 ``background=true``，心跳防 5min 误杀。
 
     ``worker_fn`` 若接受 ``progress_cb`` 关键字，会收到 ``(cur, tot, msg)`` 刷新槽位。
+    ``job_params``：写入槽位 ``job.params``（如 Horizon·T ``train_stage``），供轮询读。
     """
     import inspect
     import threading
@@ -356,7 +384,12 @@ def _start_ridge_fit_job(
     cap = max(1, int(watching_limit or WATCHING_MAX_SIZE))
     n_watch = min(n_watch_all, cap) if n_watch_all else cap
     job_total = max(1, n_watch)
-    job_id = slot.start(kind=kind, total=job_total, message=message)
+    job_id = slot.start(
+        kind=kind,
+        total=job_total,
+        message=message,
+        params=job_params if isinstance(job_params, dict) else None,
+    )
 
     def _progress(cur: int = 0, tot: int = 0, msg: str = "") -> None:
         # 阶段文案常传 tot=1；面板批进度才抬高 total。勿把进度条总长压扁。
@@ -2088,18 +2121,23 @@ class QuantFactorMixin:
         cross_section_zscore: bool = True,
         structure: str = "L",
         feature_set: str = "pool",
-        seq_len: int = 20,
-        d_model: int = 64,
+        seq_len: int = 10,
+        d_model: int = 128,
         nlayers: int = 2,
         epochs: int = 10,
-        batch_size: int = 256,
+        batch_size: int = 1024,
         t_sample_pct: float = 100.0,
+        suite: str = "research",
+        train_stage: str = "",
+        init_state: Optional[Any] = None,
+        run_id_override: Optional[str] = None,
         progress_cb: Optional[Any] = None,
         job_alive_cb: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """泛化 ŷ_τ horizon：Horizon·L 仅 LightGBM；horizon ∈ {t30…t90}。
 
-        ``structure="T"``：Horizon·T（序列 Transformer · BCE）；不写套槽。
+        ``structure="T"``：Horizon·T（盘中 α_τh 序列 Transformer · BCE）；
+        归档到 ``live/yhat_ht/versions/``（研究/执行双套）。
         产品入口须经 ``@consume_materialized``（``run_t*_ridge_experiment`` /
         ``run_yhat_ht_experiment``）：cold / 探测失败 / L1 命中过低 →
         ``materialize_required``，不整池静默啃 5m。脚本/单测未开只读时仍可
@@ -2120,6 +2158,7 @@ class QuantFactorMixin:
         ``minute_span`` 仍记宇宙够格窗，仅作对照。
         ``progress_cb(cur, tot, msg)``：job 槽刷新（流式建面板 + 截面/训练阶段）。
         ``job_alive_cb()``：False 时跳过 ``save_ridge_last_report``（槽已被接替/取消）。
+        ``train_stage`` / ``init_state`` / ``run_id_override``：Horizon·T 预训练与微调。
         """
         from core.research.horizon_prob import horizon_promote_gate
         from core.research.horizon_ridge import (
@@ -2172,13 +2211,26 @@ class QuantFactorMixin:
                 logger.debug("%s job_alive_cb failed", task, exc_info=True)
                 return False
 
+        suite_role = str(suite or "research").strip().lower()
+        if suite_role not in ("research", "live"):
+            suite_role = "research"
+        # 执行套：Holdout 固定 0（对齐 Arm·T）
+        if ht_mode and suite_role == "live":
+            holdout_trading_days = 0
+        note_l = str(note or "").strip().lower()
+        if ht_mode and ("hub" in note_l and "live" in note_l):
+            suite_role = "live"
+            holdout_trading_days = 0
+
         if persist and ht_mode:
+            # Horizon·T 不写 Ridge 套槽；启用走 versions/enable
             return {
                 "success": False,
-                "error": "Horizon·T 一期不写套槽 / 不 persist live",
+                "error": "Horizon·T 请用 versions/enable 启用，不写 t*_ridge_model 套槽",
                 "task": task,
                 "structure": "T",
-                "persisted": {"success": False, "skipped": True, "reason": "horizon_t_phase1"},
+                "factory": "HT",
+                "persisted": {"success": False, "skipped": True, "reason": "use_versions_enable"},
             }
 
         if persist:
@@ -2204,9 +2256,12 @@ class QuantFactorMixin:
         from core.universe.feature_sets import normalize_feature_set
 
         fs = normalize_feature_set(feature_set) or "pool"
+        # Horizon·T 大池：全量观察池（对齐 Arm·T）。滑条默认 300 时前缀=沪深300，
+        # 链式「预训练」会与微调同宇宙，看起来像没做 pretrain。
         resolved = _resolve_fit_universe(
             watching_limit=watching_limit,
             feature_set=fs,
+            full_pool=bool(ht_mode and fs == "pool"),
         )
         if not resolved.get("ok", True):
             return {
@@ -2218,6 +2273,8 @@ class QuantFactorMixin:
             }
         codes = list(resolved.get("codes") or [])
         if fs == "hs300":
+            limit = max(2, len(codes))
+        elif ht_mode and fs == "pool":
             limit = max(2, len(codes))
         else:
             limit = max(2, min(int(watching_limit or MODEL_FIT_MAX_SIZE), int(MODEL_FIT_MAX_SIZE)))
@@ -2715,10 +2772,30 @@ class QuantFactorMixin:
         )
 
         if ht_mode:
+            import time as _time
+
             from core.research.horizon_ht_desk import (
+                archive_ht_run,
                 fit_horizon_ht_report,
                 save_ht_last,
             )
+            from core.research.yhat_factory_weights import (
+                ENV_RUN_ID,
+                clear_pending_weights,
+            )
+            from core.research import yhat_tf_desk as desk
+
+            # 与 Arm·T 同：本地墙钟（北京时间）进版本名，勿用 UTC
+            started_at = _time.strftime("%Y-%m-%dT%H:%M:%S")
+            run_id = str(run_id_override or "").strip() or (
+                f"{horizon}-{started_at.replace(':', '').replace('-', '')}"
+            )
+            stage_ht = str(train_stage or "").strip().lower()
+            if stage_ht not in ("pretrain", "finetune", "chain"):
+                stage_ht = ""
+            os.environ[ENV_RUN_ID] = run_id
+            with desk.factory_scope("HT"):
+                clear_pending_weights(horizon)
 
             _progress(n_codes, n_codes, f"ŷ_τ{hn} Transformer · BCE…")
 
@@ -2729,11 +2806,11 @@ class QuantFactorMixin:
                 horizon,
                 stock_bars,
                 holdout_trading_days=holdout_trading_days,
-                seq_len=int(seq_len or 20),
-                d_model=int(d_model or 64),
+                seq_len=int(seq_len or 10),
+                d_model=int(d_model or 128),
                 nlayers=int(nlayers or 2),
                 epochs=int(epochs or 10),
-                batch_size=int(batch_size or 256),
+                batch_size=int(batch_size or 1024),
                 t_sample_pct=float(t_sample_pct if t_sample_pct is not None else 100.0),
                 gap_trigger_pct=gap_trigger_pct,
                 min_history=min_hist,
@@ -2743,7 +2820,17 @@ class QuantFactorMixin:
                 compact_panel=compact,
                 calendar_dates=calendar,
                 log_cb=_ht_log,
+                run_id=run_id,
+                feature_set=fs,
+                train_stage=stage_ht,
+                init_state=init_state if isinstance(init_state, dict) else None,
             )
+            report["suite"] = suite_role
+            report["run_id"] = run_id
+            report["factory"] = "HT"
+            report["feature_set"] = fs
+            if stage_ht:
+                report["train_stage"] = stage_ht
         else:
             _progress(n_codes, n_codes, f"ŷ_τ{hn} LightGBM…")
             report = fit_horizon_lgb_report(
@@ -2818,16 +2905,57 @@ class QuantFactorMixin:
                 return report
             return _attach_ridge_role_flags(report, ridge_model_path(horizon))
         if ht_mode:
+            from core.research.horizon_ht_desk import archive_ht_run, save_ht_last
+            from core.research.yhat_factory_weights import ENV_RUN_ID
+
             report["structure"] = "T"
-            report["persisted"] = {
-                "success": False,
-                "skipped": True,
-                "reason": "horizon_t_phase1_no_live",
+            report["factory"] = "HT"
+            report["suite"] = suite_role
+            st = "done" if report.get("success") else "error"
+            stage_meta = str(
+                report.get("train_stage") or locals().get("stage_ht") or ""
+            ).strip().lower()
+            if stage_meta not in ("pretrain", "finetune", "chain"):
+                stage_meta = ""
+            ht_params: Dict[str, Any] = {
+                "holdout_trading_days": int(holdout_trading_days or 0),
+                "seq_len": int(seq_len or 10),
+                "d_model": int(d_model or 128),
+                "nlayers": int(nlayers or 2),
+                "epochs": int(epochs or 10),
+                "batch_size": int(batch_size or 1024),
+                "t_sample_pct": float(
+                    t_sample_pct if t_sample_pct is not None else 100.0
+                ),
+                "tau_end_hm": resolved_end,
+                "feature_set": fs,
+                "lookback": lookback,
+            }
+            if stage_meta:
+                ht_params["train_stage"] = stage_meta
+            job_meta = {
+                "run_id": str(report.get("run_id") or ""),
+                "pid": int(os.getpid()),
+                "started_at": str(report.get("fitted_at") or ""),
+                "finished_at": str(report.get("fitted_at") or ""),
+                "suite": suite_role,
+                "params": ht_params,
             }
             if report.get("success"):
                 save_ht_last(horizon, report)
+            try:
+                vid = archive_ht_run(horizon, report, job=job_meta, status=st)
+                report["version_id"] = vid
+                if vid:
+                    persisted = dict(report.get("persisted") or {})
+                    persisted["archived"] = True
+                    persisted["version_id"] = vid
+                    report["persisted"] = persisted
+            except Exception:  # noqa: BLE001
+                logger.exception("horizon ht archive failed %s", horizon)
             if report.get("success") and not report.get("promote_gate"):
                 report["promote_gate"] = horizon_promote_gate(report)
+            os.environ.pop(ENV_RUN_ID, None)
             return report
         if report.get("success"):
             save_ridge_last_report(horizon, report)
@@ -3157,8 +3285,16 @@ class QuantFactorMixin:
         return self._start_horizon_ridge_job("t90", **kwargs)
 
     def _get_horizon_ht_model(self, horizon: str) -> Dict[str, Any]:
-        from core.research.horizon_ht_desk import load_ht_last
+        from core.research.horizon_ht_desk import ht_fit_curve_path, load_ht_last
         from core.research.horizon_prob import horizon_promote_gate
+        from core.research.yhat_transformer.fit_curve import load_fit_curve
+
+        # 训练中也读 live 曲线文件，供运行台 board 边训边画（对齐 Arm·T）
+        live_curve = None
+        try:
+            live_curve = load_fit_curve(ht_fit_curve_path(horizon))
+        except Exception:  # noqa: BLE001
+            live_curve = None
 
         last = load_ht_last(horizon)
         if not last:
@@ -3168,11 +3304,14 @@ class QuantFactorMixin:
                 "task": f"yhat-ht-{horizon}",
                 "structure": "T",
                 "backend": "transformer",
+                "fit_curve": live_curve,
             }
         out = dict(last)
         out.setdefault("structure", "T")
         out.setdefault("backend", "transformer")
         out.setdefault("recommended_backend", "transformer")
+        if live_curve:
+            out["fit_curve"] = live_curve
         if out.get("success") and not out.get("promote_gate"):
             out["promote_gate"] = horizon_promote_gate(out)
         return out
@@ -3183,24 +3322,27 @@ class QuantFactorMixin:
         *,
         lookback: int = 120,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
-        feature_set: str = "pool",
+        feature_set: str = "hs300",
+        train_stage: str = "",
         gap_trigger_pct: float = 2.0,
         minute_period: str = "5",
         tau_hm: Optional[str] = None,
         tau_end_hm: Optional[str] = None,
         note: str = "",
-        holdout_trading_days: int = 20,
+        holdout_trading_days: int = 10,
+        suite: str = "research",
         cross_section_zscore: bool = True,
-        seq_len: int = 20,
-        d_model: int = 64,
+        seq_len: int = 10,
+        d_model: int = 128,
         nlayers: int = 2,
         epochs: int = 10,
-        batch_size: int = 256,
+        batch_size: int = 1024,
         t_sample_pct: float = 100.0,
         **_ignored: Any,
     ) -> Dict[str, Any]:
-        """后台 Horizon·T 拟合；不写 live / 不抢套槽。"""
+        """后台 Horizon·T 拟合；归档到 versions（研究/执行双套）。"""
         from core import job_progress
+        from core.research.horizon_ht_desk import normalize_ht_train_stage
 
         hn = horizon[1:]
         slot_name = f"yhat-ht-{horizon}"
@@ -3208,31 +3350,47 @@ class QuantFactorMixin:
         if slot is None:
             slot = job_progress.job_registry.slot(slot_name)
 
+        suite_role = str(suite or "research").strip().lower()
+        if suite_role not in ("research", "live"):
+            suite_role = "research"
+        holdout = 0 if suite_role == "live" else holdout_trading_days
+        fs, stage = normalize_ht_train_stage(feature_set, train_stage)
+
         kwargs = dict(
             lookback=lookback,
             watching_limit=watching_limit,
-            feature_set=feature_set,
+            feature_set=fs,
+            train_stage=stage,
             gap_trigger_pct=gap_trigger_pct,
             minute_period=minute_period,
             tau_hm=tau_hm,
             tau_end_hm=tau_end_hm,
             persist=False,
             note=note or "",
-            holdout_trading_days=holdout_trading_days,
+            holdout_trading_days=holdout,
+            suite=suite_role,
             cross_section_zscore=bool(cross_section_zscore),
-            seq_len=int(seq_len or 20),
-            d_model=int(d_model or 64),
+            seq_len=int(seq_len or 10),
+            d_model=int(d_model or 128),
             nlayers=int(nlayers or 2),
             epochs=int(epochs or 10),
-            batch_size=int(batch_size or 256),
+            batch_size=int(batch_size or 1024),
             t_sample_pct=float(t_sample_pct if t_sample_pct is not None else 100.0),
         )
+        msg = f"ŷ_τ{hn} Transformer · BCE…"
+        if stage == "chain":
+            msg = f"ŷ_τ{hn} 大池预训练|沪深300微调…"
+        elif stage == "pretrain":
+            msg = f"ŷ_τ{hn} 大池预训练…"
+        job_params = {"feature_set": fs, "lookback": int(lookback or 120)}
+        if stage:
+            job_params["train_stage"] = stage
         return _start_ridge_fit_job(
             slot=slot,
             kind=slot_name,
-            message=f"ŷ_τ{hn} Transformer · BCE…",
+            message=msg,
             watching_limit=int(watching_limit or WATCHING_MAX_SIZE),
-            # structure=T 由 run_yhat_ht_experiment 固定；经 @consume_materialized
+            job_params=job_params,
             worker_fn=lambda progress_cb=None, job_alive_cb=None: self.run_yhat_ht_experiment(
                 horizon,
                 **kwargs,
@@ -3243,23 +3401,192 @@ class QuantFactorMixin:
 
     @consume_materialized
     def run_yhat_ht_experiment(self, head: str, **kwargs):
-        """Horizon·T 拟合入口：只读 L1/L2；缺覆盖收成 ``materialize_required``。"""
-        # Job kwargs 也可能带 persist/structure；统一压成 T + 不写 live
+        """Horizon·T 拟合入口：只读 L1/L2；缺覆盖收成 ``materialize_required``。
+
+        ``train_stage=chain``：同 job 内大池预训练 → 归档 → 沪深300 加载权重微调。
+        """
+        from core.research.horizon_ht_desk import normalize_ht_train_stage
+
+        h = str(head or "t30").strip().lower()
+        kwargs = dict(kwargs)
         kwargs["structure"] = "T"
         kwargs["persist"] = False
-        return self._run_horizon_ridge_experiment(
-            str(head or "t30").strip().lower(),
-            **kwargs,
+        fs, stage = normalize_ht_train_stage(
+            kwargs.get("feature_set"), kwargs.get("train_stage")
         )
+        kwargs["feature_set"] = fs
+        kwargs["train_stage"] = stage
+        progress_cb = kwargs.get("progress_cb")
+
+        def _chain_progress(cur: int, tot: int, msg: str) -> None:
+            if not callable(progress_cb):
+                return
+            try:
+                progress_cb(int(cur), int(tot), str(msg or ""))
+            except Exception:  # noqa: BLE001
+                logger.debug("yhat-ht chain progress_cb failed", exc_info=True)
+
+        if stage != "chain":
+            return self._run_horizon_ridge_experiment(h, **kwargs)
+
+        import time as _time
+
+        # 与 Arm·T / 单段 HT 同：本地墙钟进版本名
+        stamp = _time.strftime("%Y%m%d%H%M%S")
+        pre_id = f"{h}-{stamp}-pre"
+        fin_id = f"{h}-{stamp}"
+        shared = {
+            k: v
+            for k, v in kwargs.items()
+            if k
+            not in (
+                "feature_set",
+                "train_stage",
+                "init_state",
+                "run_id_override",
+            )
+        }
+
+        from core.watching.store import MODEL_FIT_MAX_SIZE
+
+        _chain_progress(
+            0,
+            2,
+            f"==== 大池预训练 ==== · pool≤{int(MODEL_FIT_MAX_SIZE)}",
+        )
+        pre = self._run_horizon_ridge_experiment(
+            h,
+            **{
+                **shared,
+                # 勿沿用 UI 滑条 300：否则观察池前缀退化为沪深300
+                "watching_limit": int(MODEL_FIT_MAX_SIZE),
+            },
+            feature_set="pool",
+            train_stage="pretrain",
+            run_id_override=pre_id,
+        )
+        if not pre.get("success"):
+            return pre
+        pre_n = int(pre.get("watching_pool_size") or pre.get("minute_codes_universe") or 0)
+        _chain_progress(
+            1,
+            2,
+            f"大池预训练完成 · n={pre_n or '—'}",
+        )
+
+        from core.research.yhat_factory_versions import latest_transformer_pretrain
+
+        loaded = latest_transformer_pretrain(h, factory="HT")
+        if not loaded.get("success") or not isinstance(loaded.get("state_dict"), dict):
+            err = str(loaded.get("error") or "还没有大池预训练权重")
+            _chain_progress(1, 2, err)
+            return {
+                "success": False,
+                "ok": False,
+                "error": err,
+                "structure": "T",
+                "factory": "HT",
+                "train_stage": "chain",
+                "pretrain_run_id": pre.get("version_id") or pre_id,
+            }
+
+        pretrain_vid = loaded.get("pretrain_run_id") or pre.get("version_id") or pre_id
+        _chain_progress(1, 2, "==== 沪深300微调 ==== · n=300")
+        _chain_progress(
+            1, 2, f"HorizonT finetune from {pretrain_vid}"
+        )
+        fin = self._run_horizon_ridge_experiment(
+            h,
+            **shared,
+            feature_set="hs300",
+            train_stage="finetune",
+            run_id_override=fin_id,
+            init_state=loaded["state_dict"],
+        )
+        if isinstance(fin, dict):
+            fin["pretrain_run_id"] = pretrain_vid
+            fin["chain"] = True
+            # 终态权重是微调；链式来源留给 UI 回填双勾 / 运行台
+            if fin.get("success"):
+                fin["feature_set"] = "hs300"
+                fin["train_stage"] = "finetune"
+            pre_log = str(pre.get("log_tail") or "").strip()
+            fin_log = str(fin.get("log_tail") or "").strip()
+            parts = [
+                "==== 大池预训练 ====",
+                pre_log,
+                "大池预训练完成",
+                "==== 沪深300微调 ====",
+                f"HorizonT finetune from {pretrain_vid}",
+                fin_log,
+            ]
+            fin["log_tail"] = "\n".join(p for p in parts if p)
+            # 二段拟合已写过 last；补上 chain 标记与合并日志，避免看起来像只跑了沪深300
+            try:
+                from core.research.horizon_ht_desk import save_ht_last
+
+                if fin.get("success") and (
+                    not callable(shared.get("job_alive_cb"))
+                    or bool(shared["job_alive_cb"]())
+                ):
+                    save_ht_last(h, fin)
+            except Exception:  # noqa: BLE001
+                logger.exception("yhat-ht chain reseal last failed %s", h)
+        return fin
 
     def get_yhat_ht_model(self, head: str):
         return self._get_horizon_ht_model(str(head or "t30").strip().lower())
 
-    def delete_yhat_ht_last(self, head: str) -> Dict[str, Any]:
-        """删 Horizon·T 验证草稿 ``live/yhat_ht/{head}/last.json``。"""
-        from core.research.horizon_ht_desk import clear_ht_last
+    def list_yhat_ht_versions(self, head: str, *, suite: str = "research") -> Dict[str, Any]:
+        from core.research.horizon_ht_desk import migrate_ht_last_to_versions
+        from core.research.yhat_factory_versions import list_factory_versions
 
-        return clear_ht_last(str(head or "t30").strip().lower())
+        h = str(head or "t30").strip().lower()
+        role = str(suite or "research").strip().lower()
+        if role == "research":
+            try:
+                migrate_ht_last_to_versions(h)
+            except Exception:  # noqa: BLE001
+                logger.debug("ht last→versions migrate failed %s", h, exc_info=True)
+        return list_factory_versions(h, factory="HT", suite=suite)
+
+    def preview_yhat_ht_version(self, head: str, run_id: str) -> Dict[str, Any]:
+        from core.research.yhat_factory_versions import preview_factory_version
+
+        return preview_factory_version(
+            str(head or "t30").strip().lower(),
+            run_id,
+            factory="HT",
+        )
+
+    def enable_yhat_ht_version(
+        self, head: str, run_id: str, *, suite: str = "research"
+    ) -> Dict[str, Any]:
+        from core.research.yhat_factory_versions import enable_factory_version
+
+        return enable_factory_version(
+            str(head or "t30").strip().lower(),
+            run_id,
+            suite=suite,
+            factory="HT",
+        )
+
+    def delete_yhat_ht_version(
+        self, head: str, run_id: str, *, suite: Optional[str] = None
+    ) -> Dict[str, Any]:
+        from core.research.yhat_factory_versions import (
+            delete_factory_version,
+            list_factory_versions,
+        )
+
+        h = str(head or "t30").strip().lower()
+        out = delete_factory_version(h, run_id, factory="HT")
+        if out.get("success") and suite:
+            listed = list_factory_versions(h, factory="HT", suite=suite)
+            out["items"] = listed.get("items") or []
+            out["enabled_id"] = listed.get("enabled_id") or ""
+            out["suite"] = suite
+        return out
 
     def start_yhat_ht_job(self, head: str, **kwargs):
         return self._start_horizon_ht_job(

@@ -20,7 +20,8 @@ _MAX_STEPS = 800
 _BEST_EPS = 1e-5
 # 只留图上的轴。步损失、学习率和梯度在 fit.log 里。
 _STEP_FIELDS = ("step", "avg")
-_EPOCH_FIELDS = ("ep", "rank_ic", "ndcg30", "mse")
+# Arm·T：rank_ic / ndcg30 / mse；Horizon·T：auc / brier / acc
+_EPOCH_FIELDS = ("ep", "rank_ic", "ndcg30", "mse", "auc", "brier", "acc")
 
 
 def finite_num(value: Any, *, ndigits: int = 6) -> Optional[float]:
@@ -126,20 +127,32 @@ def _point(row: Dict[str, Any], fields: tuple) -> Optional[Dict[str, Any]]:
 
 
 def _best_epoch(vals: List[Dict[str, Any]]) -> Optional[int]:
-    """val 选出的 epoch。排序看 NDCG@30，回归看 MSE；算不出则不标。"""
+    """val 选出的 epoch。排序 NDCG@30 · 回归 MSE · Horizon·T AUC；算不出则不标。"""
     if not vals:
         return None
     use_ndcg = any("ndcg30" in row for row in vals)
     use_mse = any("mse" in row for row in vals)
-    if not use_ndcg and not use_mse:
+    use_auc = any("auc" in row for row in vals)
+    if not use_ndcg and not use_mse and not use_auc:
         return None
     best_ep: Optional[int] = None
     best_score = float("-inf")
     for row in vals:
-        raw = row.get("ndcg30") if use_ndcg else row.get("mse")
-        if raw is None:
-            continue
-        score = float(raw) if use_ndcg else -float(raw)
+        if use_ndcg:
+            raw = row.get("ndcg30")
+            if raw is None:
+                continue
+            score = float(raw)
+        elif use_auc:
+            raw = row.get("auc")
+            if raw is None:
+                continue
+            score = float(raw)
+        else:
+            raw = row.get("mse")
+            if raw is None:
+                continue
+            score = -float(raw)
         if score > best_score + _BEST_EPS:
             best_score = score
             best_ep = int(row["ep"])

@@ -1527,22 +1527,15 @@ def _predict_horizon_hat(
     *,
     load_ridge,
     predict_ridge,
-    predict_tree,
     trade_date: str = "",
     stock_code: str = "",
     tau_hm: str = "",
 ) -> tuple:
     """返回 (p_up, model_doc, source)。
 
-    正式路径：读启用槽包内 ``backend``（AUC 择优落盘）。
-    遗留：``horizon_prob_backend=tree`` 强制读启用套 ``backends.tree``（或包顶 ``backend=tree``）。
-    截面模型时先按观察池日截面 z 再预测。
+    读启用槽包内 ``backend``。截面模型时先按观察池日截面 z 再预测。
     """
     from core.research.horizon_ridge import _doc_backend
-    from core.research.horizon_tree import (
-        HORIZON_PROB_BACKEND_TREE,
-        current_horizon_prob_backend,
-    )
 
     pred_feats = _cs_z_horizon_feats(
         feats,
@@ -1559,39 +1552,6 @@ def _predict_horizon_hat(
             str(tau_hm or "")[:5],
         )
         return None, None, "cs_z_missing"
-
-    if current_horizon_prob_backend() == HORIZON_PROB_BACKEND_TREE:
-        try:
-            pack = load_ridge()
-        except Exception:  # noqa: BLE001
-            pack = None
-        if isinstance(pack, dict):
-            if _doc_backend(pack) == "tree":
-                try:
-                    y_hat = predict_ridge(pred_feats, model_doc=pack)
-                except Exception:  # noqa: BLE001
-                    y_hat = None
-                if y_hat is not None:
-                    return float(y_hat), pack, "tree"
-            be = pack.get("backends") if isinstance(pack.get("backends"), dict) else {}
-            tree_pack = be.get("tree") if isinstance(be, dict) else None
-            tree_rm = None
-            if isinstance(tree_pack, dict):
-                tree_rm = tree_pack.get("return_model") or tree_pack.get(
-                    "return_model_research"
-                )
-            if isinstance(tree_rm, dict):
-                shadow = {
-                    "backend": "tree",
-                    "return_model": tree_rm,
-                    "backends": be,
-                }
-                try:
-                    y_hat = predict_tree(pred_feats, model_doc=shadow)
-                except Exception:  # noqa: BLE001
-                    y_hat = None
-                if y_hat is not None:
-                    return float(y_hat), shadow, "tree"
 
     model = load_ridge()
     if model is None:
@@ -1724,6 +1684,21 @@ def _inject_raw_ath_live(
     return out
 
 
+def _horizon_ht_arm_blocks_slot(item: dict, head: str) -> bool:
+    """arms=T 时不走套槽 Ridge/LGB；尽量用 HT 启用权重（无序列则只记 note）。"""
+    try:
+        from core.research.horizon_ht_score import try_score_horizon_ht_items
+        from core.research.yhat_hub_arms import horizon_arm
+
+        if horizon_arm(head) != "T":
+            return False
+        try_score_horizon_ht_items([item], head)
+        return True
+    except Exception:  # noqa: BLE001
+        logger.debug("horizon ht attach blocked head=%s", head, exc_info=True)
+        return True
+
+
 def _attach_y_t30_to_item(
     item: dict,
     *,
@@ -1732,6 +1707,8 @@ def _attach_y_t30_to_item(
 ) -> None:
     """即时补 ŷ_τ30（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
+        return
+    if _horizon_ht_arm_blocks_slot(item, "t30"):
         return
     from core.signal.minute_tau_grid import tau_clock_allows_t30
 
@@ -1752,7 +1729,6 @@ def _attach_y_t30_to_item(
             predict_ridge_from_features,
             write_y_hat,
         )
-        from core.research.horizon_tree import predict_tree_from_features
         from core.research.tau_panel import (
             T30_SEQ_FEATURES,
             attach_t30_lag_features,
@@ -1812,9 +1788,6 @@ def _attach_y_t30_to_item(
             predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
                 "t30", feats, model_doc=model_doc
             ),
-            predict_tree=lambda feats, model_doc=None: predict_tree_from_features(
-                "t30", feats, model_doc=model_doc
-            ),
             trade_date=asof,
             stock_code=code,
             tau_hm=hm or "",
@@ -1853,6 +1826,8 @@ def _attach_y_t45_to_item(
     """即时补 ŷ_τ45（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
+    if _horizon_ht_arm_blocks_slot(item, "t45"):
+        return
     from core.signal.minute_tau_grid import tau_clock_allows_t45
 
     hm = _tau_clock_from_item(item)
@@ -1872,7 +1847,6 @@ def _attach_y_t45_to_item(
             predict_ridge_from_features,
             write_y_hat,
         )
-        from core.research.horizon_tree import predict_tree_from_features
         from core.research.tau_panel import (
             T45_SEQ_FEATURES,
             attach_t45_lag_features,
@@ -1932,9 +1906,6 @@ def _attach_y_t45_to_item(
             predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
                 "t45", feats, model_doc=model_doc
             ),
-            predict_tree=lambda feats, model_doc=None: predict_tree_from_features(
-                "t45", feats, model_doc=model_doc
-            ),
             trade_date=asof,
             stock_code=code,
             tau_hm=hm or "",
@@ -1973,6 +1944,8 @@ def _attach_y_t60_to_item(
     """即时补 ŷ_τ60（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
+    if _horizon_ht_arm_blocks_slot(item, "t60"):
+        return
     from core.signal.minute_tau_grid import tau_clock_allows_t60
 
     hm = _tau_clock_from_item(item)
@@ -1992,7 +1965,6 @@ def _attach_y_t60_to_item(
             predict_ridge_from_features,
             write_y_hat,
         )
-        from core.research.horizon_tree import predict_tree_from_features
         from core.research.tau_panel import (
             T60_SEQ_FEATURES,
             attach_t60_lag_features,
@@ -2052,9 +2024,6 @@ def _attach_y_t60_to_item(
             predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
                 "t60", feats, model_doc=model_doc
             ),
-            predict_tree=lambda feats, model_doc=None: predict_tree_from_features(
-                "t60", feats, model_doc=model_doc
-            ),
             trade_date=asof,
             stock_code=code,
             tau_hm=hm or "",
@@ -2093,6 +2062,8 @@ def _attach_y_t75_to_item(
     """即时补 ŷ_τ75（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
+    if _horizon_ht_arm_blocks_slot(item, "t75"):
+        return
     from core.signal.minute_tau_grid import tau_clock_allows_t75
 
     hm = _tau_clock_from_item(item)
@@ -2112,7 +2083,6 @@ def _attach_y_t75_to_item(
             predict_ridge_from_features,
             write_y_hat,
         )
-        from core.research.horizon_tree import predict_tree_from_features
         from core.research.tau_panel import (
             T75_SEQ_FEATURES,
             attach_t75_lag_features,
@@ -2172,9 +2142,6 @@ def _attach_y_t75_to_item(
             predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
                 "t75", feats, model_doc=model_doc
             ),
-            predict_tree=lambda feats, model_doc=None: predict_tree_from_features(
-                "t75", feats, model_doc=model_doc
-            ),
             trade_date=asof,
             stock_code=code,
             tau_hm=hm or "",
@@ -2213,6 +2180,8 @@ def _attach_y_t90_to_item(
     """即时补 ŷ_τ90（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
+    if _horizon_ht_arm_blocks_slot(item, "t90"):
+        return
     from core.signal.minute_tau_grid import tau_clock_allows_t90
 
     hm = _tau_clock_from_item(item)
@@ -2232,7 +2201,6 @@ def _attach_y_t90_to_item(
             predict_ridge_from_features,
             write_y_hat,
         )
-        from core.research.horizon_tree import predict_tree_from_features
         from core.research.tau_panel import (
             T90_SEQ_FEATURES,
             attach_t90_lag_features,
@@ -2290,9 +2258,6 @@ def _attach_y_t90_to_item(
             feats,
             load_ridge=lambda: load_ridge_model("t90"),
             predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
-                "t90", feats, model_doc=model_doc
-            ),
-            predict_tree=lambda feats, model_doc=None: predict_tree_from_features(
                 "t90", feats, model_doc=model_doc
             ),
             trade_date=asof,

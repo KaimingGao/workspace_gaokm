@@ -775,6 +775,14 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("d.getHours()", ver_ui)
         self.assertIn("export function fillHorizonVersionSelect", ver_ui)
         self.assertIn("yhat-tf-version-del", ver_ui)
+        # 预训练徽标悬停（对齐 Arm·T）
+        self.assertIn('预: "预训练"', ver_ui)
+        self.assertIn('预训练: "预"', ver_ui)
+        self.assertIn('半: "部分完成"', ver_ui)
+        # 版本行末列单格 trail，勿 stamp/metric/chips/mark/× 五格挤换行
+        self.assertIn("function versionTrail", ver_ui)
+        self.assertNotIn("yhat-tf-version-mark", ver_ui)
+        self.assertIn("flex-wrap: nowrap", self._read("web", "static", "css", "quant.css").split(".yhat-tf-version-meta", 1)[1][:200])
         css = self._read("web", "static", "css", "quant.css")
         # 框宽跟 Arm 共用 .yhat-tf-version-btn（min-width: 24rem），勿再缩 Horizon
         self.assertIn("min-width: 24rem", css)
@@ -1566,9 +1574,9 @@ class TestWebQuantJsGuards(unittest.TestCase):
         )
         self.assertNotIn('id="quant-score-backend"', replay)
         self.assertNotIn(">ŷ头</span>", replay)
-        # 做 T 表单固定 ridge=跟启用套；前缀网格与研究台共用
+        # 做 T 不再传 horizon_prob_backend；前缀网格与研究台共用
         exec_ui = self._read("web", "static", "js", "paper", "execution_ui.js")
-        self.assertIn('horizon_prob_backend: "ridge"', exec_ui)
+        self.assertNotIn("horizon_prob_backend", exec_ui)
         self.assertNotIn("y_τc强金额", exec_ui)
         self.assertIn("Y_τw强金额", exec_ui)
         params_js = self._read("web", "static", "js", "quant", "params.js")
@@ -3721,7 +3729,8 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("/api/quant/yhat-t/versions", hub_arm)
         self.assertIn("/api/quant/hub/arms", hub_arm)
         self.assertIn("dataset.hubLayout = tag", hub_arm)
-        self.assertEqual(panel.count("quant-hub-arm-select"), 4)
+        # 四头 R/L/T + ŷ_τ30…90 Horizon·L/T
+        self.assertEqual(panel.count("quant-hub-arm-select"), 9)
         self.assertEqual(panel.count('data-hub-arm-select="oo"'), 1)
         self.assertIn(">Arm·T</option>", panel)
         self.assertNotIn('data-head-summary-status="oo"', panel)
@@ -3797,8 +3806,58 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("tau_end_hm", params_js)
         # 刷新/拟合后按组恢复前缀滑条（τc 与 τ* 互不覆盖）
         self.assertIn("restoreTauEndFromFitReport", params_js)
+        self.assertIn("_tauEndUserTouched", params_js)
+        self.assertIn("clearTauEndUserTouch", params_js)
         self.assertIn('restoreTauEndFromFitReport(data, "tc")', js)
         self.assertIn('restoreTauEndFromFitReport(data, "t30")', js)
+        # 拟合成功 force 写回实际前缀，避免异步 /model 预填盖掉用户拖条
+        ht_js = self._read("web", "static", "js", "yhat_horizon_t.js")
+        hl_js = self._read("web", "static", "js", "yhat_horizon_l.js")
+        self.assertIn("{ force: true }", ht_js)
+        self.assertIn("{ force: true }", hl_js)
+        # Horizon·T console 训练状态旁耗时（对齐 Arm·T yhat-tf-arm-state-dur）
+        self.assertIn("yhat-tf-arm-state-dur", ht_js)
+        self.assertIn("elapsedClock", ht_js)
+        self.assertIn("spentDur", ht_js)
+        self.assertIn('text: "训练中"', ht_js)
+        self.assertIn('text: "完成"', ht_js)
+        # Job started_at 是 Unix 秒；须能解析，否则轮询后耗时旁挂被清掉
+        self.assertIn("raw < 1e12 ? raw * 1000 : raw", ht_js)
+        self.assertIn(r"/^\d+(\.\d+)?$/", ht_js)
+        # 训练中 board：轮询带 live fit_curve，勿等结束后才 paint
+        self.assertIn("liveCurve", ht_js)
+        self.assertIn("paintFitCurves(root, data?.fit_curve || null)", ht_js)
+        # Horizon·T 对齐 Arm·T：单拟合 + 研究套版本回看；无本页执行套拟合
+        ht_panel = self._read("web", "static", "partials", "yhat_horizon_t_panel.html")
+        self.assertIn("/api/quant/yhat-ht/versions", ht_js)
+        self.assertIn('suite=research', ht_js)
+        self.assertIn('suite: "research"', ht_js)
+        self.assertNotIn("versions/enable", ht_js)
+        self.assertNotIn("拟合执行", ht_panel)
+        self.assertNotIn("拟合研究", ht_panel)
+        self.assertNotIn('data-suite="live"', ht_panel)
+        self.assertIn(">拟合</button>", ht_panel)
+        self.assertIn('data-version-for="t30"', ht_panel)
+        self.assertNotIn("data-version-role", ht_panel)
+        # 池子双勾 = 预训练→微调（对齐 Arm·T checkbox）
+        self.assertIn('type="checkbox" data-pool="pool"', ht_panel)
+        self.assertIn('data-pool="hs300" value="hs300" checked', ht_panel)
+        self.assertNotIn('type="radio" name="pool_set_t30"', ht_panel)
+        self.assertIn("先用大池预训练，再用沪深300微调", ht_panel)
+        self.assertIn("只选大池是预训练", ht_panel)
+        self.assertIn("只选它时归档为预训练", ht_panel)
+        self.assertIn("function readHtPool", ht_js)
+        self.assertIn('train_stage: "chain"', ht_js)
+        self.assertIn('train_stage: "pretrain"', ht_js)
+        self.assertIn("function applyHtPool", ht_js)
+        self.assertIn("预训练完成", ht_js)
+        self.assertIn("chainPollChip", ht_js)
+        self.assertNotIn("function readHtFeatureSet", ht_js)
+        self.assertIn("job.params?.train_stage", ht_js)
+        # 链式终态 last 带 chain/pretrain_run_id 时回填双勾，勿只显示沪深300
+        self.assertIn("params.pretrain_run_id", ht_js)
+        self.assertIn("params.chain", ht_js)
+        self.assertIn('data-hub-arm-select="t30"', panel)
         self.assertGreaterEqual(js.count('restoreTauEndFromFitReport(data, "'), 12)
         self.assertIn("与 ŷ_τc 独立", panel)
         self.assertNotIn("前缀固定 09:30", panel)
@@ -4475,6 +4534,10 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn('id="strategy-section-overview"', strategy)
         self.assertLess(
             strategy.find('id="strategy-section-overview"'),
+            strategy.find('id="strategy-section-events"'),
+        )
+        self.assertLess(
+            strategy.find('id="strategy-section-events"'),
             strategy.find('id="strategy-section-cross"'),
         )
         strat_js = self._read("web", "static", "js", "quant", "domain_strategy.js")
@@ -5905,6 +5968,14 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn('id="strategy-reg-events"', panel)
         self.assertIn('id="strategy-ipo-events"', panel)
         self.assertIn('id="strategy-policy-events"', panel)
+        self.assertLess(
+            panel.find('id="strategy-events-summary"'),
+            panel.find('id="strategy-policy-events"'),
+        )
+        self.assertLess(
+            panel.find('id="strategy-policy-events"'),
+            panel.find('id="strategy-reg-events"'),
+        )
         self.assertIn("strategy-policy-events", strat_js)
         self.assertIn("strategy-desk-split--events", panel)
         self.assertIn(".strategy-desk-split--events", css)
@@ -5951,6 +6022,13 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("ai-prior-exposure", pal)
         self.assertNotIn("ai-prior-vs-regime", pal)
         self.assertNotIn('id="strategy-mctx-refresh" class="dialog-btn secondary"', panel)
+        self.assertNotIn("dialog-btn-keep-case", panel)
+        self.assertIn(
+            'id="strategy-mctx-refresh" class="dialog-btn primary dialog-raise"',
+            panel,
+        )
+        self.assertIn(".strategy-page .dialog-btn.secondary", css)
+        self.assertIn(".strategy-page .dialog-btn.primary", css)
         self.assertNotIn("strategy-mctx-channels", panel)
         self.assertNotIn("strategy-mctx-channel", css)
         self.assertNotIn('name="strategy-mctx-mode"', panel)
@@ -5969,6 +6047,8 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn(".strategy-mctx-mode", css)
         base_css = self._read("web", "static", "css", "base.css")
         self.assertNotIn("strategy-mctx-meta.is-busy", base_css)
+        self.assertNotIn("dialog-btn-keep-case", base_css)
+        self.assertNotIn("#strategy-mctx-refresh.is-busy", base_css)
         self.assertNotIn("strategy-sentiment-prior", panel)
         self.assertNotIn("strategy-prior-save", panel)
         self.assertNotIn('name="strategy-prior-mode"', panel)

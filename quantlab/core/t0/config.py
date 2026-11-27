@@ -93,8 +93,6 @@ DEFAULT_T0_RULES: Dict[str, Any] = {
     "y_tw_strong_amount": 40_000.0,  # 过强：本轮金额（≥入场金额）
     "y_tw_vote_margin": 5.0,  # |p_up−mid|≤此百分点不给 ŷ_τw 投票
     "y_tw_midpoint": 50.0,  # ŷ_τ30/45/60/75/90 共用中位点%
-    # ŷ_τ*：ridge=跟启用套 backend（默认）；tree=遗留强制 backends.tree
-    "horizon_prob_backend": "ridge",
     # leg1 最晚钟（09:30…11:00）。live 默认 11:00，交易执行「前缀时间」可改；
     # 回测工具条另存（默认 10:30），不写 live。
     "t0_last_leg1_hm": "11:00",
@@ -273,6 +271,7 @@ def load_t0_rules(override: Optional[dict] = None) -> Dict[str, Any]:
         "residual_w_τc",
         "residual_w_oc",
         "residual_w_mode",
+        "horizon_prob_backend",
     )
     for _legacy_k in _legacy_keys:
         ov.pop(_legacy_k, None)
@@ -323,11 +322,6 @@ def load_t0_rules(override: Optional[dict] = None) -> Dict[str, Any]:
         cfg["y_tw_strong"] = max(tw_enter, 3.0)
     else:
         cfg["y_tw_strong"] = max(tw_enter, float(cfg.get("y_tw_strong") or 3.0))
-    from core.research.horizon_tree import normalize_horizon_prob_backend
-
-    cfg["horizon_prob_backend"] = normalize_horizon_prob_backend(
-        cfg.get("horizon_prob_backend")
-    )
     cfg["t0_last_leg1_hm"] = normalize_t0_last_leg1_hm(
         cfg.get("t0_last_leg1_hm"), default=T0_LAST_LEG1_HM
     )

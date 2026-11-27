@@ -18,6 +18,7 @@ from web.schemas import (
     T60RidgeRequest,
     T75RidgeRequest,
     T90RidgeRequest,
+    YhatHtEnableRequest,
     YhatHtFitRequest,
     TcLgbRequest,
     ThresholdSuggestRequest,
@@ -711,19 +712,28 @@ _YHATH_HT_HEADS = frozenset({"t30", "t45", "t60", "t75", "t90"})
 @router.post("/api/quant/yhat-ht/{head}/fit")
 def quant_yhat_ht_fit(head: str, body: YhatHtFitRequest) -> Dict[str, Any]:
     """Horizon·T：序列 Transformer · BCE；入队 ``GET /api/jobs/yhat-ht-{head}``。"""
+    from core.research.horizon_ht_desk import normalize_ht_train_stage
+
     h = str(head or "").strip().lower()
     if h not in _YHATH_HT_HEADS:
         raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    suite = str(body.suite or "research").strip().lower()
+    if suite not in ("research", "live"):
+        suite = "research"
+    holdout = 0 if suite == "live" else body.holdout_trading_days
+    fs, stage = normalize_ht_train_stage(body.feature_set, body.train_stage)
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
-        feature_set=body.feature_set,
+        feature_set=fs,
+        train_stage=stage,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
         tau_hm=body.tau_hm,
         tau_end_hm=body.tau_end_hm,
         note=body.note,
-        holdout_trading_days=body.holdout_trading_days,
+        holdout_trading_days=holdout,
+        suite=suite,
         cross_section_zscore=bool(body.cross_section_zscore),
         seq_len=body.seq_len,
         d_model=body.d_model,
@@ -742,7 +752,7 @@ def quant_yhat_ht_fit(head: str, body: YhatHtFitRequest) -> Dict[str, Any]:
 
 @router.get("/api/quant/yhat-ht/{head}/model")
 def quant_yhat_ht_model(head: str) -> Dict[str, Any]:
-    """读取 Horizon·T 最近一次研究草稿（``live/yhat_ht/{head}/last.json``）。"""
+    """读取 Horizon·T 最近一次工作态（``live/yhat_ht/{head}/last.json``）。"""
     h = str(head or "").strip().lower()
     if h not in _YHATH_HT_HEADS:
         raise HTTPException(status_code=404, detail=f"unknown head: {head}")
@@ -752,14 +762,60 @@ def quant_yhat_ht_model(head: str) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.delete("/api/quant/yhat-ht/{head}/versions")
-def quant_yhat_ht_delete_version(head: str) -> Dict[str, Any]:
-    """删 Horizon·T 验证草稿（当前仅 last）。"""
+@router.get("/api/quant/yhat-ht/versions")
+def quant_yhat_ht_versions(
+    head: str,
+    suite: str = "research",
+) -> Dict[str, Any]:
+    """列出 Horizon·T 归档版本（``suite=research|live``）。"""
     h = str(head or "").strip().lower()
     if h not in _YHATH_HT_HEADS:
         raise HTTPException(status_code=404, detail=f"unknown head: {head}")
     try:
-        return deps.quant.delete_yhat_ht_last(h)
+        return deps.quant.list_yhat_ht_versions(h, suite=suite)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.get("/api/quant/yhat-ht/versions/preview")
+def quant_yhat_ht_versions_preview(head: str, run_id: str) -> Dict[str, Any]:
+    """回看一条 Horizon·T 归档（参数 / 指标 / 日志 / 曲线）。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    try:
+        return deps.quant.preview_yhat_ht_version(h, run_id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.post("/api/quant/yhat-ht/versions/enable")
+def quant_yhat_ht_versions_enable(body: YhatHtEnableRequest) -> Dict[str, Any]:
+    """启用 Horizon·T 某一版本为研究套或执行套当前指针。"""
+    h = str(body.head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {body.head}")
+    try:
+        return deps.quant.enable_yhat_ht_version(h, body.run_id, suite=body.suite)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.delete("/api/quant/yhat-ht/versions")
+def quant_yhat_ht_delete_version(
+    head: str,
+    run_id: str,
+    suite: str = "",
+) -> Dict[str, Any]:
+    """删一条 Horizon·T 归档（须 ``run_id``）；不改 last / 进行中 job。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    rid = str(run_id or "").strip()
+    if not rid:
+        raise HTTPException(status_code=400, detail="run_id required")
+    try:
+        return deps.quant.delete_yhat_ht_version(h, rid, suite=suite or None)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 

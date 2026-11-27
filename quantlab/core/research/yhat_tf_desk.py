@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional
 
 from core.paths import ROOT_DIR
+from core.paths import YHAT_HT_DIR as _DEFAULT_YHAT_HT_DIR
 from core.paths import YHAT_L_DIR as _DEFAULT_YHAT_L_DIR
 from core.paths import YHAT_L_LAST_PATH as _DEFAULT_YHAT_L_LAST
 from core.paths import YHAT_R_DIR as _DEFAULT_YHAT_R_DIR
@@ -55,6 +56,7 @@ YHAT_R_DIR = _DEFAULT_YHAT_R_DIR
 YHAT_R_LAST_PATH = _DEFAULT_YHAT_R_LAST
 YHAT_T_DIR = _DEFAULT_YHAT_T_DIR
 YHAT_T_LAST_PATH = _DEFAULT_YHAT_T_LAST
+YHAT_HT_DIR = _DEFAULT_YHAT_HT_DIR
 YHAT_TF_DIR = YHAT_T_DIR
 YHAT_TF_LAST_PATH = YHAT_T_LAST_PATH
 
@@ -80,6 +82,8 @@ def normalize_factory(factory: Optional[str] = None) -> str:
         return "L"
     if s in ("R", "ARM-R", "ARM_R", "ARM·R", "RIDGE"):
         return "R"
+    if s in ("HT", "HORIZON-T", "HORIZON_T", "HORIZON·T", "YHAT-HT", "YHAT_HT"):
+        return "HT"
     if s in ("T", "ARM-T", "ARM_T", "ARM·T", "TF", "TRANSFORMER"):
         return "T"
     if s in ("LT", "L+T", "BOTH"):
@@ -88,12 +92,14 @@ def normalize_factory(factory: Optional[str] = None) -> str:
 
 
 def _store_dir(factory: Optional[str] = None) -> str:
-    """L → YHAT_L_DIR；R → YHAT_R_DIR；T/默认 → YHAT_TF_DIR（可被 patch）。"""
+    """L → YHAT_L_DIR；R → YHAT_R_DIR；HT → YHAT_HT_DIR；T/默认 → YHAT_TF_DIR。"""
     fac = normalize_factory(factory)
     if fac == "L":
         return YHAT_L_DIR
     if fac == "R":
         return YHAT_R_DIR
+    if fac == "HT":
+        return YHAT_HT_DIR
     return YHAT_TF_DIR
 
 
@@ -316,6 +322,13 @@ def _write_json(path: str, payload: Dict[str, Any]) -> None:
 
 
 def _validate_head(head: str) -> str:
+    if normalize_factory() == "HT":
+        from core.research.horizon_ht_desk import HT_HEADS, _norm_head
+
+        h = _norm_head(head)
+        if h not in HT_HEADS:
+            raise ValueError(f"unknown horizon head: {head!r}")
+        return h
     return get_head(head).id
 
 

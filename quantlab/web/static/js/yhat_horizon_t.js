@@ -1,10 +1,10 @@
-/** 模型中心 · Horizon·T · /yhat-ht · ŷ_τ30…90 Transformer 验证（BCE；不写 live） */
+/** 模型中心 · Horizon·T · /yhat-ht · ŷ_τ30…90 Transformer（BCE；对齐 Arm·T：Holdout + 版本回看） */
 
 import { apiFetch } from "./api_client.js";
 import { escapeHtml, formatApiDetail } from "./shared.js";
+import { paintFitCurves } from "./fit_curves.js";
 import { tryMaterializeFailFromJob } from "./quant/horizon_job_fail.js";
 import {
-  buildHorizonVersionItem,
   fillHorizonVersionSelect,
   localFitStamp,
 } from "./quant/horizon_version_ui.js";
@@ -25,8 +25,14 @@ const HEAD_LABEL = {
 
 const params = createResearchParams();
 const busy = Object.fromEntries(HEADS.map((h) => [h, false]));
-const versionLists = Object.fromEntries(HEADS.map((h) => [h, []]));
+/** head → { items, enabledId }（只拉研究套归档，同 Arm·T） */
+const versionLists = Object.fromEntries(
+  HEADS.map((h) => [h, { items: [], enabledId: "" }])
+);
 const modelCache = Object.fromEntries(HEADS.map((h) => [h, null]));
+/** 拟合进行中：各头 started_at，供 console「训练中」旁实时耗时（对齐 Arm·T） */
+const liveSince = new Map();
+let clockTimer = 0;
 let activeHead = "t30";
 let viewMode = "single";
 let refreshing = false;
@@ -55,13 +61,122 @@ function fitInfo(head) {
   return document.querySelector(`[data-fit-info-for="${head}"]`);
 }
 
-function setArmState(el, { text = "待运行", tone = "idle" } = {}) {
+function parseStamp(raw) {
+  // Job 槽 started_at 是 Unix 秒（number）；UI 本地用 ISO。二者都要能算出耗时。
+  if (raw == null || raw === "") return NaN;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw < 1e12 ? raw * 1000 : raw;
+  }
+  const text = String(raw).trim();
+  if (!text) return NaN;
+  if (/^\d+(\.\d+)?$/.test(text)) {
+    const n = Number(text);
+    if (!Number.isFinite(n)) return NaN;
+    return n < 1e12 ? n * 1000 : n;
+  }
+  return new Date(text.includes("T") ? text : text.replace(" ", "T")).getTime();
+}
+
+function fmtDur(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n < 0) return "";
+  const total = Math.max(0, Math.round(n));
+  const s = total % 60;
+  const m = Math.floor(total / 60) % 60;
+  const h = Math.floor(total / 3600);
+  const secBit = `${String(s).padStart(2, "0")}s`;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m ${secBit}`;
+  if (m > 0) return `${m}m ${secBit}`;
+  return secBit;
+}
+
+function elapsedClock(startedAt) {
+  const t0 = parseStamp(startedAt);
+  if (Number.isNaN(t0)) return "";
+  const sec = Math.max(0, Math.floor((Date.now() - t0) / 10000) * 10);
+  return fmtDur(sec) || "00s";
+}
+
+function spentDur(startedAt, finishedAt, fallbackSec) {
+  const t0 = parseStamp(startedAt);
+  const t1 = parseStamp(finishedAt);
+  if (!Number.isNaN(t0) && !Number.isNaN(t1) && t1 >= t0) {
+    return fmtDur(Math.floor((t1 - t0) / 1000));
+  }
+  return fmtDur(fallbackSec);
+}
+
+function rememberLiveStart(head, startedAt) {
+  const t0 = parseStamp(startedAt);
+  if (!Number.isNaN(t0)) {
+    liveSince.set(head, new Date(t0).toISOString());
+  } else if (!liveSince.has(head)) {
+    liveSince.set(head, new Date().toISOString());
+  }
+  return liveSince.get(head) || "";
+}
+
+function tickHtClocks() {
+  for (const head of HEADS) {
+    const state = fitInfo(head)?.querySelector(
+      '[data-arm-state="T"][data-clock-from]'
+    );
+    if (!state) continue;
+    const text = elapsedClock(state.dataset.clockFrom);
+    const node = state.querySelector("[data-role='clock']");
+    if (node && text && node.textContent !== text) node.textContent = text;
+  }
+}
+
+function syncHtClock() {
+  const any = document.querySelector(
+    '.yhat-h-page [data-arm-state="T"][data-clock-from]'
+  );
+  if (!any) {
+    if (clockTimer) {
+      window.clearInterval(clockTimer);
+      clockTimer = 0;
+    }
+    return;
+  }
+  if (clockTimer) return;
+  clockTimer = window.setInterval(tickHtClocks, 10000);
+}
+
+/** Arm·T 同款：状态文案旁挂耗时（训练中为 clock，结束为 dur） */
+function setArmState(el, { text = "待运行", tone = "idle", dur = "", clock = "", clockFrom = "" } = {}) {
   if (!el) return;
   el.dataset.state = tone;
-  el.replaceChildren();
-  const label = document.createElement("span");
+  if (clockFrom) el.dataset.clockFrom = clockFrom;
+  else delete el.dataset.clockFrom;
+  let label = el.querySelector(":scope > span:not(.yhat-tf-arm-state-dur)");
+  if (!label) {
+    label = document.createElement("span");
+    el.appendChild(label);
+  }
   label.textContent = text;
-  el.append(label);
+  const shown = clock || dur || "";
+  let durEl = el.querySelector(".yhat-tf-arm-state-dur");
+  if (!shown) {
+    durEl?.remove();
+    syncHtClock();
+    return;
+  }
+  if (!durEl) {
+    durEl = document.createElement("span");
+    durEl.className = "yhat-tf-arm-state-dur";
+    el.appendChild(durEl);
+  }
+  durEl.dataset.role = clock ? "clock" : "dur";
+  if (durEl.textContent !== shown) durEl.textContent = shown;
+  syncHtClock();
+}
+
+function fitElapsedSec(data) {
+  const t = data && data.timing;
+  if (!t || typeof t !== "object") return null;
+  const s = Number(t.fit_s);
+  return Number.isFinite(s) && s >= 0 ? s : null;
 }
 
 function setMetric(root, tag, key, value) {
@@ -104,10 +219,85 @@ function readHtFeatureLabel(head) {
   return String(text || "").trim();
 }
 
-function readHtFeatureSet(head) {
+function poolLabel(params) {
+  if (!params || typeof params !== "object") return "";
+  const stage = String(params.train_stage || "");
+  const fs = String(params.feature_set || "");
+  if (stage === "chain" || params.chain || params.pretrain_run_id) {
+    return "大池→沪深300";
+  }
+  if (stage === "finetune" || fs === "hs300") return "沪深300";
+  if (stage === "pretrain" || fs === "pool") return "大池";
+  return "";
+}
+
+function readHtPool(head) {
   const section = sectionOf(head);
-  const on = section?.querySelector("[data-pool]:checked");
-  return String(on?.value || "pool").trim() === "hs300" ? "hs300" : "pool";
+  const boxes = section ? $all("[data-pool]", section) : [];
+  if (!boxes.length) return { feature_set: "hs300", train_stage: "" };
+  const picked = boxes.filter((el) => el.checked).map((el) => el.value);
+  if (picked.includes("pool") && picked.includes("hs300")) {
+    return { feature_set: "pool", train_stage: "chain" };
+  }
+  if (picked.includes("hs300")) {
+    return { feature_set: "hs300", train_stage: "" };
+  }
+  if (picked.includes("pool")) {
+    return { feature_set: "pool", train_stage: "pretrain" };
+  }
+  return { feature_set: "hs300", train_stage: "" };
+}
+
+function applyHtPool(head, params) {
+  const section = sectionOf(head);
+  const boxes = section ? $all("[data-pool]", section) : [];
+  if (!boxes.length || !params) return;
+  const stage = String(params.train_stage || "");
+  const fs = String(params.feature_set || "");
+  const chained = !!(params.chain || params.pretrain_run_id || stage === "chain");
+  if (!stage && !fs && !chained) return;
+  const want = new Set();
+  if (chained) {
+    want.add("pool");
+    want.add("hs300");
+  } else if (stage === "finetune" || fs === "hs300") {
+    want.add("hs300");
+  } else {
+    want.add("pool");
+  }
+  boxes.forEach((el) => {
+    el.checked = want.has(el.value);
+  });
+}
+
+function isChainFinetuneStartLine(line) {
+  const s = String(line || "").trim();
+  return (
+    /^={3,}.*沪深300微调/.test(s) ||
+    /^HorizonT\s+finetune\b/.test(s) ||
+    /^transformer\s+init=pretrain\b/.test(s)
+  );
+}
+
+/** 链式 job：预训练收束后显示「预训练完成」，微调开始后回到「拟合中」。 */
+function chainPollChip(message, logTail) {
+  const blob = `${String(message || "")}\n${String(logTail || "")}`;
+  const lines = blob.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  let pretrainDone = false;
+  let finetuneStarted = false;
+  for (const line of lines) {
+    if (isChainFinetuneStartLine(line)) {
+      finetuneStarted = true;
+      continue;
+    }
+    if (/大池预训练完成/.test(line) || /预训练完成/.test(line)) {
+      pretrainDone = true;
+    }
+  }
+  if (pretrainDone && !finetuneStarted) {
+    return { chip: "预训练完成", state: "busy" };
+  }
+  return { chip: "拟合中", state: "busy" };
 }
 
 function setMeta(text) {
@@ -210,8 +400,15 @@ function escConsole(s) {
   return String(s).replace(/[&<>]/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;"));
 }
 
+/** 与 Arm·T 同口径高亮：指标名白名单 + 通用 key=value。 */
+const HT_METRIC_NAME =
+  "AUC|Brier|Acc|train_loss|loss|avg|lr|grad|step|ep|n_tr|n_te|n|best_ep|best_AUC|seq_len|F|rankIC|ICIR|sign_hit|mse|ndcg30|topY";
+
 function highlightLog(text) {
-  const re = /\b([A-Za-z_][A-Za-z0-9_]*)(=|:)\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|nan|None)/g;
+  const re = new RegExp(
+    `\\b(${HT_METRIC_NAME}|[A-Za-z_][A-Za-z0-9_]*)(=|:)\\s*(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|nan|None)`,
+    "g"
+  );
   return String(text ?? "")
     .split("\n")
     .map((line) => {
@@ -237,11 +434,18 @@ function setConsoleHtml(el, text, html) {
 function paintFitFailure(head, err) {
   const message = err && err.message ? err.message : "拟合失败";
   paintStatus(head, { state: "error", chip: "失败", message });
-  renderFitConsole(head, {
-    success: false,
-    error: message,
-    log_tail: err && err.logTail ? err.logTail : "",
-  });
+  renderFitConsole(
+    head,
+    {
+      success: false,
+      error: message,
+      log_tail: err && err.logTail ? err.logTail : "",
+    },
+    {
+      startedAt: liveSince.get(head) || "",
+      finishedAt: new Date().toISOString(),
+    }
+  );
 }
 
 function setArmLog(root, tag, lines) {
@@ -260,7 +464,11 @@ function clearFitConsole(head) {
   renderFitConsole(head, null, { running: false, message: "尚未拟合" });
 }
 
-function renderFitConsole(head, data, { running = false, message = "", logTail = "" } = {}) {
+function renderFitConsole(
+  head,
+  data,
+  { running = false, message = "", logTail = "", startedAt = "", finishedAt = "" } = {}
+) {
   const root = fitInfo(head);
   if (!root) return;
   root.hidden = false;
@@ -272,14 +480,14 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
   const tauEl = document.getElementById(`quant-fit-tau-end-${head}-val`);
   const holdEl = document.getElementById(`quant-holdout-days-${head}`);
   const lookEl = document.getElementById(`quant-fit-lookback-${head}`);
-  const pool = readHtFeatureSet(head);
+  const pool = readHtPool(head);
   renderParamChips(paramsEl, [
     ["因子", readHtFeatureLabel(head)],
-    ["池子", pool === "hs300" ? "沪深300" : "大池"],
+    ["池子", poolLabel(pool) || "沪深300"],
     ["训练窗", lookEl?.value ? `${lookEl.value}日` : ""],
     ["Holdout", holdEl?.value ? `${holdEl.value}日` : ""],
     ["前缀", tauEl?.textContent?.trim() || ""],
-    ["seq", readHtParam(head, "seq_len")],
+    ["近端α_τh", readHtParam(head, "seq_len")],
     ["batch", readHtParam(head, "batch_size")],
     ["T采样%", readHtParam(head, "t_sample_pct")],
     ["d_model", readHtParam(head, "d_model")],
@@ -291,6 +499,7 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
   const err = String((data && (data.error || data.detail)) || "").trim();
   const code = String((data && data.error_code) || "").trim();
   const unset = failed && isUnsetFitError(err);
+  const armEl = root.querySelector('[data-arm-state="T"]');
 
   if (running || !data || failed) {
     const bad = failed && !unset;
@@ -299,10 +508,26 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
       statusEl.dataset.state = running ? "busy" : bad ? "error" : "idle";
     }
     if (metaEl) metaEl.textContent = message || (unset ? "尚未拟合" : "");
-    setArmState(root.querySelector('[data-arm-state="T"]'), {
-      text: running ? "训练中" : bad ? "失败" : "待运行",
-      tone: running ? "busy" : bad ? "error" : "idle",
-    });
+    if (running) {
+      const from = rememberLiveStart(head, startedAt);
+      setArmState(armEl, {
+        text: "训练中",
+        tone: "busy",
+        clockFrom: from,
+        clock: elapsedClock(from),
+      });
+    } else if (bad) {
+      const dur = spentDur(
+        startedAt || liveSince.get(head) || "",
+        finishedAt || new Date().toISOString(),
+        fitElapsedSec(data)
+      );
+      liveSince.delete(head);
+      setArmState(armEl, { text: "失败", tone: "fail", dur });
+    } else {
+      liveSince.delete(head);
+      setArmState(armEl, { text: "待运行", tone: "idle" });
+    }
     if (!running) paintSideMetrics(root, "T", null);
     root.querySelector('[data-arm-console="T"]')?.classList.remove("is-lead");
     let streamed = String(logTail || (data && data.log_tail) || "").trim();
@@ -316,6 +541,8 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
       streamed = `${streamed}\n${err}`;
     }
     setArmLog(root, "T", streamed);
+    // 训练中也画板：后端边训边写 curve jsonl，轮询带上 fit_curve
+    paintFitCurves(root, data?.fit_curve || null);
     if (verdict) {
       verdict.textContent = running
         ? "Transformer · BCE · Holdout AUC"
@@ -352,16 +579,23 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
     const bits = [];
     if (fitted) bits.push(`上次 ${fitted}`);
     if (nTest != null) bits.push(`n=${nTest}`);
-    bits.push("验证轨 · 不写 live");
     metaEl.textContent = message || bits.join(" · ");
   }
 
   const secT = root.querySelector('[data-arm-console="T"]');
   if (secT) secT.classList.toggle("is-lead", hasMetrics);
-  setArmState(root.querySelector('[data-arm-state="T"]'), {
-    text: hasMetrics ? "完成" : "待运行",
-    tone: hasMetrics ? "ok" : "idle",
-  });
+  if (hasMetrics) {
+    const dur = spentDur(
+      startedAt || liveSince.get(head) || "",
+      finishedAt,
+      fitElapsedSec(data)
+    );
+    liveSince.delete(head);
+    setArmState(armEl, { text: "完成", tone: "ok", dur });
+  } else {
+    liveSince.delete(head);
+    setArmState(armEl, { text: "待运行", tone: "idle" });
+  }
   paintSideMetrics(root, "T", tf);
   const streamed = String(data.log_tail || "").trim();
   const summary = [
@@ -381,6 +615,7 @@ function renderFitConsole(head, data, { running = false, message = "", logTail =
     summary.push(`L1=${l1n} · 5m回退=${Number(data.rebuild_5m) || 0}`);
   }
   setArmLog(root, "T", streamed || summary);
+  paintFitCurves(root, data.fit_curve || null);
 
   const gate = data.promote_gate || {};
   const gateBit =
@@ -449,46 +684,46 @@ function readHtParams(head) {
     const n = Number(el.value);
     if (Number.isFinite(n)) out[k] = n;
   }
-  out.feature_set = readHtFeatureSet(head);
+  const pool = readHtPool(head);
+  out.feature_set = pool.feature_set;
+  if (pool.train_stage) out.train_stage = pool.train_stage;
+  else out.train_stage = "";
   return out;
 }
 
-function versionItemFromData(data) {
-  if (!data || data.success === false) return null;
-  const fittedRaw = String(data.fitted_at || "").trim();
-  const tf = pickTransformerOos(data);
-  if (!fittedRaw && !hasOosMetrics(tf)) return null;
-  const gate = data.promote_gate || {};
-  return buildHorizonVersionItem({
-    fittedAt: fittedRaw,
-    auc: tf?.auc,
-    gateOk: gate.ok === true ? true : gate.ok === false ? false : null,
-    arm: "T",
-    id: String(data.run_id || fittedRaw || "last").trim() || "last",
-    deletable: true,
-  });
+function versionRootOf(head) {
+  return sectionOf(head)?.querySelector(`[data-version-for="${head}"]`);
 }
 
 function fillVersionSelect(head) {
+  const pack = versionLists[head] || { items: [], enabledId: "" };
   fillHorizonVersionSelect({
-    root: sectionOf(head)?.querySelector("[data-version-for]"),
-    items: versionLists[head] || [],
-    deleteTitle: "删除该版本（验证草稿）",
+    root: versionRootOf(head),
+    items: pack.items || [],
+    enabledId: pack.enabledId || "",
+    deleteTitle: "删除该归档版本",
   });
 }
 
-function setVersionFromData(head, data) {
-  modelCache[head] = data && typeof data === "object" ? data : null;
-  const item = versionItemFromData(data);
-  versionLists[head] = item ? [item] : [];
+async function loadVersionLists(head) {
+  const res = await apiFetch(
+    `/api/quant/yhat-ht/versions?head=${encodeURIComponent(head)}&suite=research`
+  );
+  const items = res.ok && Array.isArray(res.data?.items) ? res.data.items : [];
+  versionLists[head] = {
+    items,
+    enabledId: String(res.data?.enabled_id || ""),
+  };
   fillVersionSelect(head);
+  return versionLists[head];
 }
 
 function closeVersionMenus(except) {
   document.querySelectorAll(".yhat-h-page .yhat-tf-version-menu").forEach((menu) => {
     if (except && menu === except) return;
     menu.hidden = true;
-    menu.parentElement
+    menu
+      .closest(".yhat-tf-version")
       ?.querySelector(".yhat-tf-version-btn")
       ?.setAttribute("aria-expanded", "false");
   });
@@ -496,16 +731,18 @@ function closeVersionMenus(except) {
 
 async function onVersionDelete(head, runId) {
   if (!runId) return;
-  const items = versionLists[head] || [];
+  const pack = versionLists[head] || {};
+  const items = pack.items || [];
   const it = items.find((row) => String(row.id) === runId);
   const label = String(it?.label || runId);
-  if (
-    !window.confirm(`删除版本「${label}」？只去掉这条验证草稿。`)
-  ) {
-    return;
-  }
+  if (!window.confirm(`删除版本「${label}」？只去掉这条归档。`)) return;
+  const q = new URLSearchParams({
+    head,
+    run_id: runId,
+    suite: "research",
+  });
   const { ok, data, error } = await apiFetch(
-    `/api/quant/yhat-ht/${encodeURIComponent(head)}/versions`,
+    `/api/quant/yhat-ht/versions?${q.toString()}`,
     { method: "DELETE" }
   );
   if (!ok) {
@@ -520,9 +757,22 @@ async function onVersionDelete(head, runId) {
   paintStatus(head, {
     state: "ok",
     chip: "已删",
-    message: data?.note || "验证草稿已清除",
+    message: "归档已删除",
   });
+  await loadVersionLists(head);
   await loadHeadModel(head);
+}
+
+async function previewVersion(head, runId) {
+  if (!runId) return;
+  const { ok, data } = await apiFetch(
+    `/api/quant/yhat-ht/versions/preview?head=${encodeURIComponent(head)}&run_id=${encodeURIComponent(runId)}`
+  );
+  if (!ok || !data || data.success === false) return;
+  modelCache[head] = data;
+  renderFitConsole(head, data);
+  paintGate(head, data.promote_gate || null);
+  params.restoreTauEndFromFitReport(data, head);
 }
 
 function wireVersions() {
@@ -549,8 +799,7 @@ function wireVersions() {
       closeVersionMenus();
       versionRoot.dataset.value = picked.dataset.versionId || "";
       fillVersionSelect(head);
-      const cached = modelCache[head];
-      if (cached) renderFitConsole(head, cached);
+      void previewVersion(head, picked.dataset.versionId || "");
       return;
     }
     if (!ev.target.closest(".yhat-tf-version-btn")) return;
@@ -565,9 +814,12 @@ function wireVersions() {
 
 function syncFitButtons() {
   for (const head of HEADS) {
-    const btn = document.querySelector(`[data-act="fit"][data-head="${head}"]`);
-    if (!btn) continue;
-    btn.disabled = !!busy[head];
+    sectionOf(head)
+      ?.querySelectorAll(`[data-act="fit"][data-head="${head}"]`)
+      .forEach((btn) => {
+        btn.disabled = !!busy[head];
+      });
+    fillVersionSelect(head);
   }
 }
 
@@ -615,22 +867,43 @@ async function pollJob(jobName, { jobId, head, label } = {}) {
       return (got && got.result) || job.result || {};
     }
     const sec = Math.max(1, Math.round((Date.now() - started) / 1000));
-    const msg = `${label}… ${sec}s · ${job.message || "后台 Transformer 训练中"}`;
+    const jobMsg = job.message || "后台 Transformer 训练中";
+    const msg = `${label}… ${sec}s · ${jobMsg}`;
+    const chainChip =
+      String(job.params?.train_stage || readHtPool(head).train_stage || "") === "chain"
+        ? chainPollChip(jobMsg, job.log_tail || "")
+        : { chip: "拟合中", state: "busy" };
     paintStatus(head, {
-      state: "busy",
-      chip: "拟合中",
+      state: chainChip.state,
+      chip: chainChip.chip,
       message: msg,
     });
-    renderFitConsole(head, null, {
-      running: true,
-      message: msg,
-      logTail: job.log_tail || "",
-    });
+    // 边训边画：model 接口即使尚未 last 也会带回 live fit_curve
+    let liveCurve = null;
+    try {
+      const model = await apiFetch(`/api/quant/yhat-ht/${head}/model`);
+      if (model.ok && model.data && typeof model.data === "object") {
+        liveCurve = model.data.fit_curve || null;
+      }
+    } catch (_err) {
+      liveCurve = null;
+    }
+    renderFitConsole(
+      head,
+      liveCurve ? { fit_curve: liveCurve } : null,
+      {
+        running: true,
+        message: msg,
+        logTail: job.log_tail || "",
+        startedAt: job.started_at || liveSince.get(head) || "",
+      }
+    );
     await new Promise((r) => setTimeout(r, 1200));
   }
 }
 
 async function loadHeadModel(head) {
+  await loadVersionLists(head).catch(() => {});
   const { ok, data } = await apiFetch(`/api/quant/yhat-ht/${head}/model`);
   if (!ok || !data || typeof data !== "object") {
     paintStatus(head, {
@@ -640,7 +913,7 @@ async function loadHeadModel(head) {
     });
     paintGate(head, null);
     clearFitConsole(head);
-    setVersionFromData(head, null);
+    modelCache[head] = null;
     return null;
   }
   if (data.success === false && !data.oos) {
@@ -651,7 +924,7 @@ async function loadHeadModel(head) {
     });
     paintGate(head, data.promote_gate || null);
     renderFitConsole(head, data);
-    setVersionFromData(head, data);
+    modelCache[head] = data;
     return data;
   }
   const rec = backendLabel(recommendedBackend(data));
@@ -659,7 +932,7 @@ async function loadHeadModel(head) {
   paintStatus(head, {
     state: "ok",
     chip: rec !== "—" ? rec : "已拟合",
-    message: fitted ? `上次 ${fitted} · 验证轨 · 不写 live` : "研究草稿 · 不写 live",
+    message: fitted ? `上次 ${fitted}` : "已拟合",
   });
   paintGate(head, data.promote_gate || null);
   params.restoreTauEndFromFitReport(data, head);
@@ -672,8 +945,14 @@ async function loadHeadModel(head) {
     const el = document.getElementById(`quant-fit-lookback-${head}`);
     if (el && lb != null) el.value = String(lb);
   }
+  applyHtPool(head, {
+    feature_set: data.feature_set,
+    train_stage: data.train_stage,
+    chain: data.chain,
+    pretrain_run_id: data.pretrain_run_id,
+  });
   renderFitConsole(head, data);
-  setVersionFromData(head, data);
+  modelCache[head] = data;
   return data;
 }
 
@@ -691,8 +970,8 @@ async function refreshAll() {
     const ready = results.filter((d) => d && d.success !== false && (d.oos || d.backend)).length;
     setMeta(
       ready
-        ? `Horizon·T 已就绪 ${ready}/5 · Transformer · BCE · Holdout AUC · 验证轨 · 不写 live`
-        : "Horizon·T 待命 · 序列 Transformer · BCE · 验证轨 · 不写 live"
+        ? `Horizon·T 已就绪 ${ready}/5 · Transformer · BCE · Holdout 验证`
+        : "Horizon·T 待命 · α_τh钟点序列 Transformer · BCE · Holdout 验证"
     );
   } catch (err) {
     if (errBox) {
@@ -712,13 +991,21 @@ async function runFit(head) {
   busy[head] = true;
   syncFitButtons();
   const label = HEAD_LABEL[head];
-  const startMsg = `${label} Transformer · BCE · Holdout AUC…`;
+  // 先锁前缀：避免 refreshAll 异步 /model 预填在点拟合瞬间把滑条拽回去
+  const tauEndParams = params.readTauEndFitParams(head);
+  const holdout = params.readHoldoutTradingDays(head);
+  const startMsg = `${label} · Transformer · BCE · Holdout · 前缀${tauEndParams.tau_end_hm || "—"}…`;
+  const fitStartedAt = new Date().toISOString();
   paintStatus(head, {
     state: "busy",
     chip: "拟合中",
     message: startMsg,
   });
-  renderFitConsole(head, null, { running: true, message: startMsg });
+  renderFitConsole(head, null, {
+    running: true,
+    message: startMsg,
+    startedAt: fitStartedAt,
+  });
   try {
     await watchingPoolLimitReady;
     const res = await fetch(`/api/quant/yhat-ht/${head}/fit`, {
@@ -728,8 +1015,9 @@ async function runFit(head) {
         lookback: params.readFitLookbackDays(head),
         watching_limit: params.readWatchingLimit(),
         minute_period: "5",
-        ...params.readTauEndFitParams(head),
-        holdout_trading_days: params.readHoldoutTradingDays(head),
+        ...tauEndParams,
+        holdout_trading_days: holdout,
+        suite: "research",
         ...params.readCrossSectionFitParams(head),
         ...readHtParams(head),
         note: `ui horizon-t ${head}`,
@@ -758,20 +1046,29 @@ async function runFit(head) {
         message: formatApiDetail(data.error || data.detail, "拟合失败"),
       });
       paintGate(head, data.promote_gate || null);
-      renderFitConsole(head, data);
+      renderFitConsole(head, data, {
+        startedAt: fitStartedAt,
+        finishedAt: new Date().toISOString(),
+      });
+      await loadVersionLists(head);
       return;
     }
     const rec = backendLabel(recommendedBackend(data));
     paintStatus(head, {
       state: "ok",
       chip: rec !== "—" ? rec : "已拟合",
-      message: "研究草稿 · 不写 live",
+      message: "已归档",
     });
     paintGate(head, data.promote_gate || null);
-    params.restoreTauEndFromFitReport(data, head);
-    renderFitConsole(head, data);
-    setVersionFromData(head, data);
-    setMeta(`${label} 拟合完成 · 择优 ${rec} · 验证轨 · 不写 live`);
+    // force：写回本次实际拟合前缀（不被「用户拖条」守卫挡住）
+    params.restoreTauEndFromFitReport(data, head, { force: true });
+    renderFitConsole(head, data, {
+      startedAt: fitStartedAt,
+      finishedAt: new Date().toISOString(),
+    });
+    modelCache[head] = data;
+    await loadVersionLists(head);
+    setMeta(`${label} 拟合完成 · ${rec}`);
   } catch (err) {
     paintFitFailure(head, err);
   } finally {
@@ -796,6 +1093,13 @@ async function resumeRunningJobs() {
         message: job.message || "后台拟合进行中…",
       });
       const label = HEAD_LABEL[head];
+      const resumeStarted = job.started_at || new Date().toISOString();
+      renderFitConsole(head, null, {
+        running: true,
+        message: job.message || "后台拟合进行中…",
+        logTail: job.log_tail || "",
+        startedAt: resumeStarted,
+      });
       const result = await pollJob(`yhat-ht-${head}`, {
         jobId: job.id,
         head,
@@ -809,11 +1113,15 @@ async function resumeRunningJobs() {
       paintStatus(head, {
         state: "ok",
         chip: backendLabel(recommendedBackend(dataOut)),
-        message: "研究草稿 · 不写 live",
+        message: "拟合完成",
       });
       paintGate(head, dataOut.promote_gate || null);
-      renderFitConsole(head, dataOut);
-      setVersionFromData(head, dataOut);
+      renderFitConsole(head, dataOut, {
+        startedAt: resumeStarted,
+        finishedAt: new Date().toISOString(),
+      });
+      modelCache[head] = dataOut;
+      await loadVersionLists(head);
     } catch (err) {
       paintFitFailure(head, err);
     } finally {
@@ -825,9 +1133,11 @@ async function resumeRunningJobs() {
 
 function wireActions() {
   document.getElementById("yhat-h-refresh")?.addEventListener("click", () => {
+    params.clearTauEndUserTouch?.("horizon");
     void refreshAll();
   });
   document.getElementById("yhat-h-retry")?.addEventListener("click", () => {
+    params.clearTauEndUserTouch?.("horizon");
     void refreshAll();
   });
   pageRoot()?.addEventListener("click", (ev) => {

@@ -14049,13 +14049,15 @@ body[data-page="yhat_bt"] {
 
 .yhat-tf-version-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 4px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .yhat-tf-version-chip {
+  flex: 0 0 auto;
   padding: 0 5px;
   border: 1px solid var(--line);
   border-radius: 2px;
@@ -14063,6 +14065,7 @@ body[data-page="yhat_bt"] {
   color: var(--ink-2);
   font-size: var(--sys-fs-micro);
   line-height: 18px;
+  white-space: nowrap;
 }
 
 .yhat-tf-version-chip.is-ok {
@@ -14090,6 +14093,7 @@ body[data-page="yhat_bt"] {
 }
 
 .yhat-tf-version-del {
+  flex: 0 0 auto;
   border: 1px solid transparent;
   border-radius: 2px;
   background: transparent;
@@ -14098,6 +14102,7 @@ body[data-page="yhat_bt"] {
   font-size: var(--sys-fs-section);
   font-weight: 650;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 

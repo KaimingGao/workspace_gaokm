@@ -7,7 +7,9 @@ const BADGE_CHAR = {
   LightGBM: "L",
   Transformer: "T",
   正式: "正",
+  预训练: "预",
   失败: "败",
+  部分完成: "半",
 };
 
 const BADGE_TITLE = {
@@ -17,7 +19,9 @@ const BADGE_TITLE = {
   L: "LightGBM",
   T: "Transformer",
   正: "正式",
+  预: "预训练",
   败: "失败",
+  半: "部分完成",
 };
 
 /** 本地完整时间：`2026-11-27 02:22`（状态条 / meta；对齐 Arm fmtRemTs）。 */
@@ -47,7 +51,9 @@ export function shortStamp(raw) {
 
 export function versionChipTone(text) {
   const name = BADGE_TITLE[text] || text;
-  if (name === "未过闸" || name === "失败") return name === "失败" ? "bad" : "warn";
+  if (name === "未过闸" || name === "失败" || name === "部分完成") {
+    return name === "失败" ? "bad" : "warn";
+  }
   if (name === "过闸" || name === "正式") return "ok";
   return "";
 }
@@ -96,7 +102,15 @@ function versionParts(label) {
   return { stamp: bits[0] || "—", meta: bits.slice(1) };
 }
 
-function versionDelBtn(id, stamp, title) {
+/** 末列：已启用 ●，否则可删 ×（单格，避免挤到下一行）。 */
+function versionTrail(id, enabledId, stamp, title) {
+  if (enabledId && id === enabledId) {
+    const mark = document.createElement("span");
+    mark.className = "yhat-tf-version-on";
+    mark.title = "已启用";
+    mark.setAttribute("aria-label", "已启用");
+    return mark;
+  }
   const del = document.createElement("button");
   del.type = "button";
   del.className = "yhat-tf-version-del";
@@ -114,18 +128,25 @@ function versionDelBtn(id, stamp, title) {
  * @param {object[]} opts.items
  * @param {string} [opts.deleteTitle]
  */
-export function fillHorizonVersionSelect({ root, items, deleteTitle } = {}) {
+export function fillHorizonVersionSelect({
+  root,
+  items,
+  deleteTitle,
+  enabledId = "",
+} = {}) {
   const btn = root?.querySelector(".yhat-tf-version-btn");
   const menu = root?.querySelector(".yhat-tf-version-menu");
   if (!root || !btn || !menu) return;
   const list = Array.isArray(items) ? items : [];
-  const current = String(root.dataset.value || list[0]?.id || "");
+  const enabled = String(enabledId || "");
+  const current = String(root.dataset.value || enabled || list[0]?.id || "");
   const shown = list.find((it) => String(it.id) === current) || list[0];
   btn.textContent = shown ? String(shown.label || shown.id) : "尚无版本";
   btn.title = shown
     ? String(shown.label || shown.model_id || shown.id)
     : btn.textContent;
   root.dataset.value = shown ? String(shown.id) : "";
+  root.dataset.enabledId = enabled;
   menu.replaceChildren();
   if (!list.length) {
     const empty = document.createElement("div");
@@ -145,6 +166,7 @@ export function fillHorizonVersionSelect({ root, items, deleteTitle } = {}) {
     const on = id === String(root.dataset.value || "");
     row.setAttribute("aria-selected", on ? "true" : "false");
     if (on) row.classList.add("is-current");
+    if (enabled && id === enabled) row.classList.add("is-enabled");
     const parts = versionParts(it.label || id);
     const stamp = document.createElement("span");
     stamp.className = "yhat-tf-version-stamp";
@@ -174,7 +196,7 @@ export function fillHorizonVersionSelect({ root, items, deleteTitle } = {}) {
         stamp,
         metric,
         chips,
-        versionDelBtn(id, parts.stamp, deleteTitle)
+        versionTrail(id, enabled, parts.stamp, deleteTitle)
       );
     } else {
       row.append(stamp, metric, chips);

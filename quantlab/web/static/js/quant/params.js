@@ -701,20 +701,33 @@ export function createResearchParams(opts = {}) {
 
   /** 组内多头预填竞态：只采纳该组 fitted_at 更新的那次。 */
   const _tauEndRestoreBestTs = { tc: -1, horizon: -1 };
+  /** 用户拖过前缀后，异步 /model 预填不得把滑条拽回去。 */
+  const _tauEndUserTouched = { tc: false, horizon: false };
 
-  function restoreTauEndFromFitReport(data, head) {
+  function clearTauEndUserTouch(headOrGroup) {
+    const group = tauEndGroup(headOrGroup || "horizon");
+    _tauEndUserTouched[group] = false;
+  }
+
+  function restoreTauEndFromFitReport(data, head, opts) {
     const group = tauEndGroup(head);
+    const force = !!(opts && opts.force);
+    // 用户已改滑条：跳过异步预填；拟合成功须 force 才能写回实际前缀
+    if (_tauEndUserTouched[group] && !force) return null;
     const hm = pickTauEndHmFromReport(data, head);
     if (!hm) return null;
     const ts = pickTauEndStamp(data);
-    if (ts < _tauEndRestoreBestTs[group]) return null;
-    _tauEndRestoreBestTs[group] = ts;
-    return applyTauEndHm(hm, { persist: true, group });
+    if (!force && ts < _tauEndRestoreBestTs[group]) return null;
+    if (ts >= _tauEndRestoreBestTs[group]) _tauEndRestoreBestTs[group] = ts;
+    const applied = applyTauEndHm(hm, { persist: true, group });
+    if (force) _tauEndUserTouched[group] = false;
+    return applied;
   }
 
   function hydrateTauEndParams() {
     // 先画各组 localStorage / 默认；各头 /model 预填后再按组内最新拟合覆盖
     for (const group of ["tc", "horizon"]) {
+      _tauEndUserTouched[group] = false;
       const hm = readStoredTauEndHm(group);
       const clocks = tauEndClocks(group);
       for (const head of tauEndHeads(group)) {
@@ -734,6 +747,7 @@ export function createResearchParams(opts = {}) {
               Math.round(Number.isFinite(raw) ? raw : fbIdx)
             )
           );
+          _tauEndUserTouched[group] = true;
           applyTauEndHm(clocks[idx] || fb, { persist: true, group });
         };
         el.addEventListener("input", sync);
@@ -767,6 +781,7 @@ export function createResearchParams(opts = {}) {
     applyTauEndHm,
     pickTauEndHmFromReport,
     restoreTauEndFromFitReport,
+    clearTauEndUserTouch,
     hydrateTauEndParams,
     setPrefsHorizonDays,
     getPrefsHorizonDays,

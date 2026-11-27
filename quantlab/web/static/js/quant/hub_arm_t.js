@@ -1183,9 +1183,18 @@ function wireArm(spec) {
   });
 }
 
+const HZ_HEADS = ["t30", "t45", "t60", "t75", "t90"];
+
+function hzArmOf(head) {
+  const el = document.querySelector(`[data-hub-arm-select="${head}"]`);
+  const raw = String(el?.value || "L").toUpperCase();
+  return raw === "T" ? "T" : "L";
+}
+
 async function saveArms() {
   const arms = {};
   for (const spec of HEADS) arms[spec.api] = arm(spec);
+  for (const head of HZ_HEADS) arms[head] = hzArmOf(head);
   await apiFetch(ARMS_URL, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -1203,6 +1212,22 @@ async function loadArms() {
     armOf.set(spec.api, next);
     paintArmChrome(spec);
   }
+  for (const head of HZ_HEADS) {
+    const el = document.querySelector(`[data-hub-arm-select="${head}"]`);
+    if (!el) continue;
+    const raw = String(arms?.[head] || "L").toUpperCase();
+    el.value = raw === "T" ? "T" : "L";
+  }
+}
+
+function wireHzArm(head) {
+  const el = document.querySelector(`[data-hub-arm-select="${head}"]`);
+  if (!el || el.dataset.wired === "1") return;
+  el.dataset.wired = "1";
+  el.addEventListener("click", (ev) => ev.stopPropagation());
+  el.addEventListener("change", () => {
+    void saveArms();
+  });
 }
 
 export function installHubArmT() {
@@ -1246,6 +1271,7 @@ export function installHubArmT() {
       gate.textContent = blank;
     }
   }
+  for (const head of HZ_HEADS) wireHzArm(head);
   wireVersionDismiss();
   loadArms()
     .catch(() => {})

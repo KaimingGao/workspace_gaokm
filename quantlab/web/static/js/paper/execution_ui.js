@@ -259,8 +259,6 @@ export function collectExecutionForm(root) {
     })(),
     y_tw_vote_margin: Math.max(0, Math.min(num("y_tw_vote_margin", 5), 20)),
     y_tw_midpoint: Math.max(1, Math.min(num("y_tw_midpoint", 50), 99)),
-    // ridge=跟启用套 backend（不强制 tree）；保存时顺带清掉旧 tree 覆盖
-    horizon_prob_backend: "ridge",
     t0_pm_degrade_sell_then_buy: str("t0_pm_degrade", "13:00"),
     t0_pm_degrade_buy_then_sell: str("t0_pm_degrade", "13:00"),
     t0_pm_chase_interval_min_sell_then_buy: Math.max(
@@ -772,7 +770,6 @@ export function collectT0BacktestBody(root, opts = {}) {
       if (!Number.isFinite(n)) return 50;
       return Math.max(1, Math.min(n, 99));
     })(),
-    horizon_prob_backend: "ridge",
     t0_pm_degrade_sell_then_buy: t0.t0_pm_degrade_sell_then_buy != null ? t0.t0_pm_degrade_sell_then_buy : "13:00",
     t0_pm_degrade_buy_then_sell:
       t0.t0_pm_degrade_buy_then_sell != null ? t0.t0_pm_degrade_buy_then_sell : "13:00",

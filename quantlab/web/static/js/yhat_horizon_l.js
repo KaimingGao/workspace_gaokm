@@ -671,7 +671,8 @@ async function runFit(head) {
   busy[head] = true;
   syncFitButtons();
   const label = HEAD_LABEL[head];
-  const startMsg = `${label} LightGBM 训练中…`;
+  const tauEndParams = params.readTauEndFitParams(head);
+  const startMsg = `${label} LightGBM · 前缀${tauEndParams.tau_end_hm || "—"}…`;
   paintStatus(head, {
     state: "busy",
     chip: "拟合中",
@@ -687,7 +688,7 @@ async function runFit(head) {
         lookback: params.readFitLookbackDays(head),
         watching_limit: params.readWatchingLimit(),
         minute_period: "5",
-        ...params.readTauEndFitParams(head),
+        ...tauEndParams,
         holdout_trading_days: params.readHoldoutTradingDays(head),
         ...params.readCrossSectionFitParams(head),
         ...readHlParams(head),
@@ -727,7 +728,7 @@ async function runFit(head) {
       message: "草稿已存 · 启用在研究枢纽",
     });
     paintGate(head, data.promote_gate || null);
-    params.restoreTauEndFromFitReport(data, head);
+    params.restoreTauEndFromFitReport(data, head, { force: true });
     renderFitConsole(head, data);
     setVersionFromData(head, data);
     setMeta(`${label} 拟合完成 · LightGBM · 启用在研究枢纽`);
@@ -799,9 +800,11 @@ async function resumeRunningJobs() {
 
 function wireActions() {
   document.getElementById("yhat-h-refresh")?.addEventListener("click", () => {
+    params.clearTauEndUserTouch?.("horizon");
     void refreshAll();
   });
   document.getElementById("yhat-h-retry")?.addEventListener("click", () => {
+    params.clearTauEndUserTouch?.("horizon");
     void refreshAll();
   });
   pageRoot()?.addEventListener("click", (ev) => {

@@ -342,7 +342,6 @@ class TestCloseBandCore(unittest.TestCase):
 
         cfg = {
             "y_tw_enter": 2.0,
-            "horizon_prob_backend": "tree",
         }
         weak = close_band_y_tw_skip_reason(
             None, cfg, direction="sell_then_buy", y_tw=-1.0
