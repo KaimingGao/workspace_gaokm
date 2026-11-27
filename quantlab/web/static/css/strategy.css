@@ -110,13 +110,6 @@ body[data-page="strategy"] .strategy-page .strategy-section-ai-tools {
   align-items: center;
 }
 
-body[data-page="strategy"] .strategy-page .strategy-section-ai-tools .dialog-btn {
-  height: var(--sys-desk-chip-h);
-  min-height: var(--sys-desk-chip-h);
-  padding: 0 10px;
-  font-size: var(--sys-desk-chip-fs);
-}
-
 body[data-page="strategy"] .strategy-page .dashboard-section-title {
   font-size: var(--sys-fs-section);
   font-weight: var(--sys-fw-display);
@@ -150,7 +143,6 @@ body[data-page="strategy"] .strategy-page .strategy-ops-card {
   box-shadow: none;
 }
 
-body[data-page="strategy"] .strategy-ops-card-head,
 body[data-page="strategy"] .strategy-page .dashboard-card-head {
   display: flex;
   align-items: center;
@@ -253,12 +245,6 @@ body[data-page="strategy"] .strategy-mctx-panel .quant-pro-card-tools {
   align-items: center;
   gap: var(--sys-gap-block);
   height: var(--sys-desk-chip-h);
-}
-
-body[data-page="strategy"] .strategy-mctx-panel .quant-pro-card-tools .dialog-btn {
-  height: var(--sys-desk-chip-h);
-  min-height: var(--sys-desk-chip-h);
-  padding: 0 var(--sys-gutter-sm);
 }
 
 body[data-page="strategy"] .strategy-mctx-panel .strategy-ops-card-body,
@@ -652,6 +638,8 @@ body[data-page="strategy"] #strategy-mctx-regime-pill.quant-fingerprint {
   font-weight: var(--sys-fw-body);
 }
 
+/* 页内按钮对齐数据中心：芯片高、2px、无大写。
+   盘前简报 / 刷新 ingest 为主按钮（带投影）；其余 AI 动作为描边次按钮。 */
 body[data-page="strategy"] .strategy-page .dialog-btn {
   display: inline-flex;
   align-items: center;
@@ -659,30 +647,51 @@ body[data-page="strategy"] .strategy-page .dialog-btn {
   box-sizing: border-box;
   height: var(--sys-desk-chip-h);
   min-height: var(--sys-desk-chip-h);
-  padding: 0 10px;
-  border: 1px solid var(--accent);
+  max-height: var(--sys-desk-chip-h);
+  padding: 0 12px;
   border-radius: 2px;
-  background: var(--accent);
-  color: #fff;
-  box-shadow: none;
   font-size: var(--s-fs-caption);
-  font-weight: var(--sys-fw-sub, 600);
-  line-height: 1;
+  font-weight: 600;
+  line-height: 1.25;
   letter-spacing: 0.01em;
   text-transform: none;
+  white-space: nowrap;
 }
 
-body[data-page="strategy"] .strategy-page .dialog-btn:hover,
-body[data-page="strategy"] .strategy-page .dialog-btn:active {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
-  box-shadow: none;
+body[data-page="strategy"] .strategy-page .dialog-btn:not(.dialog-raise),
+body[data-page="strategy"] .strategy-page .dialog-btn:not(.dialog-raise):hover,
+body[data-page="strategy"] .strategy-page .dialog-btn:not(.dialog-raise):active {
   transform: none;
+  box-shadow: none;
+}
+
+body[data-page="strategy"] .strategy-page .dialog-btn.primary,
+body[data-page="strategy"] .strategy-page .dialog-btn.primary:hover:not(:disabled),
+body[data-page="strategy"] .strategy-page .dialog-btn.primary:active {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #fff;
+}
+
+body[data-page="strategy"] .strategy-page .dialog-btn.secondary,
+body[data-page="strategy"] .strategy-page .dialog-btn.secondary:hover,
+body[data-page="strategy"] .strategy-page .dialog-btn.secondary:active {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  transform: none;
+  box-shadow: none;
+}
+
+body[data-page="strategy"] .strategy-page .dialog-btn.secondary:hover:not(:disabled),
+body[data-page="strategy"] .strategy-page .dialog-btn.secondary:active:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 body[data-page="strategy"] .strategy-page .dialog-btn:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.45;
 }
 
 /* ── Prior Desk KPI：对齐交易执行 / 观察台分卡 ── */

@@ -252,8 +252,8 @@ class TestP95P96WebPages(unittest.TestCase):
         self.assertIn('href="/follow">交易执行</a>', strategy.text)
         section_markers = (
             'id="strategy-section-overview"',
-            'id="strategy-section-cross"',
             'id="strategy-section-events"',
+            'id="strategy-section-cross"',
             'id="strategy-regime-board"',
         )
         section_positions = [strategy.text.index(marker) for marker in section_markers]

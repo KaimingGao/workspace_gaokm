@@ -1434,12 +1434,6 @@ dialog h2 {
   color: var(--ink);
 }
 
-/* 保留小写希腊 β 等字形，避免 uppercase 变成 Β/B */
-.dialog-btn.secondary.dialog-btn-keep-case {
-  text-transform: none;
-  letter-spacing: 0.02em;
-}
-
 a.dialog-btn[aria-disabled="true"] {
   pointer-events: none;
   opacity: 0.45;
@@ -2970,8 +2964,6 @@ canvas#paper-chart-fallback[hidden] {
 }
 
 /* 状态在旁/下方：按钮内不转圈 */
-#strategy-mctx-refresh.is-busy::after,
-#strategy-mctx-refresh[aria-busy="true"]::after,
 #paper-t0-run.is-busy::after,
 #paper-t0-run[aria-busy="true"]::after,
 #paper-t0-confirm.is-busy::after,
