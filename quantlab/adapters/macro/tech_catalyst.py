@@ -89,19 +89,13 @@ def _score_item(title: str, summary: str = "") -> int:
 
 
 def _fetch_em_items(*, limit: int = 12) -> Tuple[List[Dict[str, Any]], str]:
-    from core.data.ak_lock import import_akshare
+    from adapters.macro.flash_tape import fetch_em_rows
 
-    ak = import_akshare()
-    fn = getattr(ak, "stock_info_global_em", None)
-    if not fn:
-        return [], "em_missing"
-    df = fn()
-    if df is None or getattr(df, "empty", True):
-        return [], "em_empty"
+    rows, src = fetch_em_rows()
     items: List[Dict[str, Any]] = []
-    for _, row in df.iterrows():
-        title = _clean_text(row.get("标题"), limit=100)
-        summary = _clean_text(row.get("摘要") or row.get("内容"), limit=180)
+    for row in rows:
+        title = _clean_text(row.get("title"), limit=100)
+        summary = _clean_text(row.get("summary"), limit=180)
         score = _score_item(title, summary)
         if score <= 0:
             continue
@@ -109,48 +103,40 @@ def _fetch_em_items(*, limit: int = 12) -> Tuple[List[Dict[str, Any]], str]:
             {
                 "title": title,
                 "summary": summary,
-                "time": str(row.get("发布时间") or "")[:19],
-                "url": str(row.get("链接") or "")[:200] or None,
+                "time": str(row.get("time") or "")[:19],
+                "url": row.get("url"),
                 "source": "em_global",
                 "score": score,
             }
         )
     items.sort(key=lambda x: (-int(x.get("score") or 0), str(x.get("time") or "")), reverse=False)
-    return items[:limit], "stock_info_global_em"
+    return items[:limit], src or "em_empty"
 
 
 def _fetch_cls_items(*, limit: int = 6) -> Tuple[List[Dict[str, Any]], str]:
-    from core.data.ak_lock import import_akshare
+    from adapters.macro.flash_tape import fetch_cls_rows
 
-    ak = import_akshare()
-    fn = getattr(ak, "stock_info_global_cls", None)
-    if not fn:
-        return [], "cls_missing"
-    df = fn()
-    if df is None or getattr(df, "empty", True):
-        return [], "cls_empty"
+    rows, src = fetch_cls_rows()
     items: List[Dict[str, Any]] = []
-    for _, row in df.iterrows():
-        title = _clean_text(row.get("标题"), limit=100)
-        content = _clean_text(row.get("内容"), limit=180)
-        # CLS 常把正文当标题
+    for row in rows:
+        title = _clean_text(row.get("title"), limit=100)
+        content = _clean_text(row.get("summary"), limit=180)
         head = title or content[:60]
         score = _score_item(head, content)
         if score <= 0:
             continue
-        tm = f"{str(row.get('发布日期') or '')[:10]} {str(row.get('发布时间') or '')}".strip()
         items.append(
             {
                 "title": head,
                 "summary": content,
-                "time": tm[:19],
+                "time": str(row.get("time") or "")[:19],
                 "url": None,
                 "source": "cls_global",
                 "score": score,
             }
         )
     items.sort(key=lambda x: int(x.get("score") or 0), reverse=True)
-    return items[:limit], "stock_info_global_cls"
+    return items[:limit], src or "cls_empty"
 
 
 def _fetch_cnbc_items(*, limit: int = 6) -> Tuple[List[Dict[str, Any]], str]:

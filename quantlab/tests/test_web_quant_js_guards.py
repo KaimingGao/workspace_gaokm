@@ -5904,6 +5904,8 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("scroll-margin-top: 120px", css)
         self.assertIn('id="strategy-reg-events"', panel)
         self.assertIn('id="strategy-ipo-events"', panel)
+        self.assertIn('id="strategy-policy-events"', panel)
+        self.assertIn("strategy-policy-events", strat_js)
         self.assertIn("strategy-desk-split--events", panel)
         self.assertIn(".strategy-desk-split--events", css)
         self.assertIn('id="strategy-exposure-watching"', panel)

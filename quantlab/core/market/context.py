@@ -15,6 +15,7 @@ from core.market.context_store import (
     load_macro_snapshot,
     load_market_sentiment_snapshot,
     load_northbound_snapshot,
+    load_policy_driver_snapshot,
     load_tech_catalyst_snapshot,
     save_market_snapshot,
 )
@@ -44,6 +45,7 @@ def load_market_context(*, max_age_hours: float = 36.0, use_cache: bool = True) 
     concept_flow, flow_meta = load_concept_flow_snapshot(max_age_hours=max_age_hours)
     macro_calendar, cal_meta = load_macro_calendar_snapshot(max_age_hours=max_age_hours)
     tech_catalyst, tech_meta = load_tech_catalyst_snapshot(max_age_hours=max_age_hours)
+    policy_driver, policy_meta = load_policy_driver_snapshot(max_age_hours=max_age_hours)
     out = {
         "macro": macro,
         "market_sentiment": sentiment,
@@ -52,6 +54,7 @@ def load_market_context(*, max_age_hours: float = 36.0, use_cache: bool = True) 
         "concept_flow": concept_flow,
         "macro_calendar": macro_calendar,
         "tech_catalyst": tech_catalyst,
+        "policy_driver": policy_driver,
         "meta": {
             "macro": macro_meta,
             "market_sentiment": sentiment_meta,
@@ -60,6 +63,7 @@ def load_market_context(*, max_age_hours: float = 36.0, use_cache: bool = True) 
             "northbound": north_meta,
             "macro_calendar": cal_meta,
             "tech_catalyst": tech_meta,
+            "policy_driver": policy_meta,
         },
     }
     if use_cache:
@@ -162,6 +166,15 @@ def ingest_macro_calendar() -> Dict[str, Any]:
     return {"ok": bool(snap.get("success")), "path": path, "snapshot": snap}
 
 
+def ingest_policy_driver() -> Dict[str, Any]:
+    from adapters.macro.policy_driver import build_policy_driver_snapshot
+
+    snap = build_policy_driver_snapshot()
+    path = save_market_snapshot("policy_driver", snap, data_source="policy_driver_ingest")
+    invalidate_market_context_cache()
+    return {"ok": not bool(snap.get("degraded")), "path": path, "snapshot": snap}
+
+
 def ingest_tech_catalyst(*, tech_1d_pct: Optional[float] = None) -> Dict[str, Any]:
     from adapters.macro.tech_catalyst import build_tech_catalyst_snapshot
 
@@ -176,7 +189,7 @@ def ingest_tech_catalyst(*, tech_1d_pct: Optional[float] = None) -> Dict[str, An
 
 
 def ingest_pre_market_bundle(*, lookback: int = 30) -> Dict[str, Any]:
-    """盘前一键：macro + 情绪 + 公告 + 北向/概念流/日历/科技涨因。"""
+    """盘前一键：macro + 情绪 + 公告 + 北向/概念流/日历/科技涨因/政策驱动。"""
     macro_r = ingest_macro(lookback=lookback)
     sent_r = ingest_market_sentiment()
     ann_r = ingest_announcement()
@@ -184,6 +197,7 @@ def ingest_pre_market_bundle(*, lookback: int = 30) -> Dict[str, Any]:
     flow_r: Dict[str, Any] = {}
     cal_r: Dict[str, Any] = {}
     tech_r: Dict[str, Any] = {}
+    policy_r: Dict[str, Any] = {}
     try:
         north_r = ingest_northbound()
     except Exception:
@@ -208,6 +222,11 @@ def ingest_pre_market_bundle(*, lookback: int = 30) -> Dict[str, Any]:
     except Exception:
         logger.debug("tech catalyst ingest skipped", exc_info=True)
         tech_r = {"ok": False}
+    try:
+        policy_r = ingest_policy_driver()
+    except Exception:
+        logger.debug("policy driver ingest skipped", exc_info=True)
+        policy_r = {"ok": False}
     concept_r = None
     try:
         from core.signal.config import load_signal_config
@@ -240,6 +259,7 @@ def ingest_pre_market_bundle(*, lookback: int = 30) -> Dict[str, Any]:
         "concept_flow": flow_r,
         "macro_calendar": cal_r,
         "tech_catalyst": tech_r,
+        "policy_driver": policy_r,
         "concept_graph": concept_r,
         "minute_warmup": minute_r,
         "freshness": ctx.get("freshness"),
@@ -328,6 +348,27 @@ def summarize_market_context(
     macro = ctx.get("macro") or {}
     sentiment = ctx.get("market_sentiment") or {}
     announcement = ctx.get("announcement") or {}
+    policy = ctx.get("policy_driver") if isinstance(ctx.get("policy_driver"), dict) else {}
+    try:
+        from adapters.macro.policy_driver import build_headline
+
+        policy_headline = build_headline(list(policy.get("items") or [])) or policy.get("headline") or ""
+    except Exception:
+        logger.debug("policy headline skipped", exc_info=True)
+        policy_headline = policy.get("headline") or ""
+    policy_items = []
+    for item in list(policy.get("items") or [])[-3:]:
+        if not isinstance(item, dict):
+            continue
+        policy_items.append(
+            {
+                "time": item.get("time"),
+                "source": item.get("source"),
+                "category": item.get("category"),
+                "stance": item.get("stance"),
+                "title": item.get("title"),
+            }
+        )
     reg = announcement.get("regulatory") or {}
     ipo = announcement.get("ipo") or {}
     priors = build_market_priors(
@@ -359,6 +400,12 @@ def summarize_market_context(
             "extreme_ipo_day": bool(ipo.get("extreme_ipo_day")),
             "liquidity_drain_ratio": ipo.get("liquidity_drain_ratio")
             or ipo.get("liquidity_drain_ratio_proxy"),
+        },
+        "policy_driver": {
+            "headline": policy_headline,
+            "degraded": bool(policy.get("degraded")),
+            "items": policy_items,
+            "note": "只复述标题和时间；立场不是买卖建议；不改 ŷ。",
         },
         "prior_active": bool(priors.get("market_prior_active")),
         "prior_warnings": list(priors.get("market_prior_warnings") or [])[:8],

@@ -634,6 +634,16 @@ class AgentOpsService:
                     else "prior 未激活 → 本层不额外缩放；仍可能受 Regime 仓位上限影响"
                 ),
             },
+            {
+                "id": "policy_driver",
+                "ok": True,
+                "label": "政策驱动（只读）",
+                "detail": (
+                    str((summary.get("policy_driver") or {}).get("headline") or "").strip()
+                    or "当日无政策电报"
+                )
+                + "；只复述标题和时间，立场不是买卖建议，不改 ŷ",
+            },
         ]
 
         return {
@@ -647,6 +657,7 @@ class AgentOpsService:
             "sentiment": summary.get("sentiment") or {},
             "regulatory": summary.get("regulatory") or {},
             "ipo": summary.get("ipo") or {},
+            "policy_driver": summary.get("policy_driver") or {},
             "prior_active": prior_active,
             "prior_flags": flags,
             "prior_warnings": warnings,

@@ -192,6 +192,8 @@ def _iter_group_batches(
 
 # Holdout / val 的 NDCG@K；与卡片第三格同口径（训练损失已不用 ΛRank）。
 _NDCG_AT_K = 30
+# RankNet：每人约抽这么多对手（有放回有序对），日上限 n(n−1)。
+_DEFAULT_RANKNET_PAIR_MULT = 100
 
 
 def _uniq_days(dates_batch: Sequence[str]) -> List[str]:
@@ -220,12 +222,14 @@ def _regression_batch_loss(pred, yb):
     return torch.nn.functional.mse_loss(pred, yb, reduction="mean")
 
 
-def _ranknet_group_loss(pred, yb, *, pair_mult: int = 4):
+def _ranknet_group_loss(
+    pred, yb, *, pair_mult: int = _DEFAULT_RANKNET_PAIR_MULT
+):
     """一天一组的 RankNet：无权重 pairwise logistic。
 
     ``ℓ = softplus(−sign(y_i−y_j)·(ŷ_i−ŷ_j))``，对抽样 pair 取均值。
-    每名大约抽 ``pair_mult`` 个对手（``j≠i``），跳过 ``y`` 相等的对。
-    不按 ΔNDCG 加权，低信噪下比 LambdaRank 稳。
+    每名大约抽 ``pair_mult`` 个对手（``j≠i``，有放回，不去重）；
+    跳过 ``y`` 相等的对。不按 ΔNDCG 加权，低信噪下比 LambdaRank 稳。
     """
     torch = _require_torch()
     finite = torch.isfinite(pred) & torch.isfinite(yb)
@@ -339,7 +343,7 @@ def _ranknet_batch_loss(
     yb,
     dates_batch: Sequence[str],
     *,
-    pair_mult: int = 4,
+    pair_mult: int = _DEFAULT_RANKNET_PAIR_MULT,
 ):
     """排序头 RankNet：按日算再对日取均值。"""
     torch = _require_torch()
@@ -373,7 +377,7 @@ def _rank_fused_batch_loss(
     listnet_weight: float,
     tau_y: float = 1.5,
     tau_s: float = 1.5,
-    pair_mult: int = 4,
+    pair_mult: int = _DEFAULT_RANKNET_PAIR_MULT,
 ):
     """排序融合：``RankNet + α·ListNet``（按日）。
 
@@ -856,13 +860,15 @@ def train_arm_t(
         log_every = 0
     if log_every <= 0:
         log_every = 10
+    rank_pair_mult = int(_DEFAULT_RANKNET_PAIR_MULT) if rank_task else 0
     if rank_task:
         if rank_listnet_w > 0.0:
             loss_note = (
-                f"ranknet+listnetλ={rank_listnet_w:g} τ={listnet_tau:g}"
+                f"ranknet+listnetλ={rank_listnet_w:g} τ={listnet_tau:g} "
+                f"pair={rank_pair_mult}"
             )
         else:
-            loss_note = "ranknet"
+            loss_note = f"ranknet pair={rank_pair_mult}"
     elif listnet_w > 0.0:
         loss_note = f"mse+listnetλ={listnet_w:g}"
     else:
@@ -1346,6 +1352,7 @@ def train_arm_t(
         "listnet_weight": float(listnet_w) if not rank_task else None,
         "rank_listnet_weight": float(rank_listnet_w) if rank_task else None,
         "rank_listnet_tau": float(listnet_tau) if rank_task else None,
+        "ranknet_pair_mult": int(rank_pair_mult) if rank_task else None,
         "ndcg_k": int(_NDCG_AT_K) if rank_task else None,
         "global_step": int(global_step),
         "save": save_mode,

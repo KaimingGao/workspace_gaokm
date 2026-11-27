@@ -1,6 +1,7 @@
 """Arm·T 拟合曲线：步损失、val / Holdout epoch 点。
 
 选权看 val（回归 MSE / 排序 NDCG@30）；Holdout 只显示。
+``best_ep`` 跟训练同一条规则：主指标须比当前最好再好过 1e-5 才换。
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 CURVE_ENV = "YHAT_FIT_CURVE"
 _MAX_STEPS = 800
+# 与 train.py 选权同一门槛：score > best_score + 1e-5 才换 epoch。
+_BEST_EPS = 1e-5
 # 只留图上的轴。步损失、学习率和梯度在 fit.log 里。
 _STEP_FIELDS = ("step", "avg")
 _EPOCH_FIELDS = ("ep", "rank_ic", "ndcg30", "mse")
@@ -62,6 +65,7 @@ def load_fit_curve(path: str) -> Optional[Dict[str, Any]]:
         return None
     steps: List[Dict[str, Any]] = []
     epochs: List[Dict[str, Any]] = []
+    vals: List[Dict[str, Any]] = []
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
             for line in handle:
@@ -77,12 +81,20 @@ def load_fit_curve(path: str) -> Optional[Dict[str, Any]]:
                     point = _point(row, _EPOCH_FIELDS)
                     if point and "ep" in point:
                         epochs.append(point)
+                elif kind == "v":
+                    point = _point(row, _EPOCH_FIELDS)
+                    if point and "ep" in point:
+                        vals.append(point)
     except OSError:
         logger.debug("fit curve load failed path=%s", path, exc_info=True)
         return None
     if not steps and not epochs:
         return None
-    return {"steps": _thin(steps, _MAX_STEPS), "epochs": epochs}
+    out: Dict[str, Any] = {"steps": _thin(steps, _MAX_STEPS), "epochs": epochs}
+    best_ep = _best_epoch(vals)
+    if best_ep is not None:
+        out["best_ep"] = best_ep
+    return out
 
 
 def _parse_line(line: str) -> Optional[Dict[str, Any]]:
@@ -111,6 +123,27 @@ def _point(row: Dict[str, Any], fields: tuple) -> Optional[Dict[str, Any]]:
         if num is not None:
             out[key] = num
     return out or None
+
+
+def _best_epoch(vals: List[Dict[str, Any]]) -> Optional[int]:
+    """val 选出的 epoch。排序看 NDCG@30，回归看 MSE；算不出则不标。"""
+    if not vals:
+        return None
+    use_ndcg = any("ndcg30" in row for row in vals)
+    use_mse = any("mse" in row for row in vals)
+    if not use_ndcg and not use_mse:
+        return None
+    best_ep: Optional[int] = None
+    best_score = float("-inf")
+    for row in vals:
+        raw = row.get("ndcg30") if use_ndcg else row.get("mse")
+        if raw is None:
+            continue
+        score = float(raw) if use_ndcg else -float(raw)
+        if score > best_score + _BEST_EPS:
+            best_score = score
+            best_ep = int(row["ep"])
+    return best_ep
 
 
 def _thin(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:

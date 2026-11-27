@@ -71,6 +71,7 @@ def fold_horizon_enriched(
                     p.clear()
                 continue
             block.append_block(_project_to_names(arr[:n], x_names, names))
+            panel_code = str(p.get("code") or p.get("stock_code") or "").strip()
             for i in range(n):
                 try:
                     yf = float(ys[i])
@@ -78,8 +79,13 @@ def fold_horizon_enriched(
                     yf = float("nan")
                 ys_all.append(yf)
                 dates_all.append(str(dates[i] or "")[:10])
-                meta = metas[i]
-                metas_all.append(meta if isinstance(meta, dict) else {})
+                meta = metas[i] if isinstance(metas[i], dict) else {}
+                if panel_code and not (
+                    meta.get("stock_code") or meta.get("code")
+                ):
+                    meta = dict(meta)
+                    meta["stock_code"] = panel_code
+                metas_all.append(meta)
             n_stocks += 1
             if clear_panels:
                 p.clear()
@@ -91,6 +97,7 @@ def fold_horizon_enriched(
             continue
         rows = xs[:n]
         block.add_rows(rows)
+        panel_code = str(p.get("code") or p.get("stock_code") or "").strip()
         for i in range(n):
             try:
                 yf = float(ys[i])
@@ -98,8 +105,11 @@ def fold_horizon_enriched(
                 yf = float("nan")
             ys_all.append(yf)
             dates_all.append(str(dates[i] or "")[:10])
-            meta = metas[i]
-            metas_all.append(meta if isinstance(meta, dict) else {})
+            meta = metas[i] if isinstance(metas[i], dict) else {}
+            if panel_code and not (meta.get("stock_code") or meta.get("code")):
+                meta = dict(meta)
+                meta["stock_code"] = panel_code
+            metas_all.append(meta)
         n_stocks += 1
         if clear_panels:
             p.clear()

@@ -770,6 +770,56 @@ export function installStrategy(q) {
       }
     }
 
+    const policy = desk.policy_driver || {};
+    const policyMeta = document.getElementById("strategy-policy-meta");
+    const policyHost = document.getElementById("strategy-policy-events");
+    if (policyHost) {
+      const policyItems = policy.items || [];
+      const stanceLab = { risk_on: "偏暖", risk_off: "偏冷", neutral: "中性" };
+      const catLab = { stabilize: "稳市", liquidity: "流动性", regulator: "监管" };
+      const srcLab = { cls: "财联社", em: "东财" };
+      if (policyMeta) {
+        const head = policy.headline ? String(policy.headline) : "";
+        policyMeta.textContent = policy.degraded
+          ? head
+            ? `${head} · 快讯超时，保留已合并`
+            : "快讯超时，保留已合并"
+          : head || (policyItems.length ? `${policyItems.length} 条` : "当日无政策电报");
+      }
+      if (!policyItems.length) {
+        policyHost.innerHTML = `<p class="strategy-desk-empty">当日无政策电报</p>`;
+      } else {
+        policyHost.innerHTML = policyItems
+          .map((item) => {
+            const hm = String(item.time || "").match(/(\d{1,2}:\d{2})/);
+            const when = hm ? hm[1] : "";
+            const tags = [
+              srcLab[item.source] || item.source || "",
+              catLab[item.category] || "",
+              stanceLab[item.stance] || "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              `<article class="strategy-event-item">` +
+              `<div class="strategy-event-head">` +
+              (when
+                ? `<span class="strategy-event-code">${escapeHtml(when)}</span>`
+                : "") +
+              (tags
+                ? `<span class="strategy-event-tag">${escapeHtml(tags)}</span>`
+                : "") +
+              `</div>` +
+              `<div class="strategy-event-title">${escapeHtml(
+                String(item.title || "")
+              )}</div>` +
+              `</article>`
+            );
+          })
+          .join("");
+      }
+    }
+
     const exp = desk.exposure || {};
     paintKpiRow("strategy-exposure-kpi-body", [
       { label: "观察池", value: exp.watching_n ?? "—", sub: "名单只数" },

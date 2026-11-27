@@ -715,6 +715,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         import torch
 
         from core.research.yhat_transformer.train import (
+            _DEFAULT_RANKNET_PAIR_MULT,
             _listnet_batch_loss,
             _rank_fused_batch_loss,
             _ranknet_batch_loss,
@@ -749,6 +750,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertAlmostEqual(_resolve_rank_listnet_weight(None), 0.1)
         self.assertAlmostEqual(_resolve_rank_listnet_tau(None), 1.5)
         self.assertEqual(_resolve_rank_listnet_weight(0.0), 0.0)
+        self.assertEqual(_DEFAULT_RANKNET_PAIR_MULT, 100)
 
     def test_mean_daily_ndcg_perfect_order(self):
         from core.research.yhat_transformer.metrics import mean_daily_ndcg

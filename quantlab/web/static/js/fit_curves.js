@@ -1,4 +1,4 @@
-/** Arm·T 运行台曲线。训练画步均损失；Holdout 画 Rank IC，排序头再画 NDCG，回归头再画 MSE。左轴跟第一条线，右轴跟第二条，底轴是 step 或 epoch。 */
+/** Arm·T 运行台曲线。训练画步均损失；Holdout 画 Rank IC，排序头再画 NDCG，回归头再画 MSE。左轴跟第一条线，右轴跟第二条，底轴是 step 或 epoch。val 选出的 epoch 在 Holdout 图上标 best。 */
 
 function finite(raw) {
   const n = Number(raw);
@@ -76,7 +76,7 @@ function seriesScale(values) {
   return { lo, hi, span: hi - lo || 1 };
 }
 
-function paintCanvas(canvas, series, xs) {
+function paintCanvas(canvas, series, xs, bestIndex) {
   if (!canvas) return;
   const cssH = 128;
   const cssW = Math.round(canvas.clientWidth || canvas.parentElement?.clientWidth || 0);
@@ -200,6 +200,25 @@ function paintCanvas(canvas, series, xs) {
       ctx.fill();
     }
   }
+
+  if (Number.isInteger(bestIndex) && bestIndex >= 0 && bestIndex < count) {
+    const x = xOf(bestIndex);
+    ctx.save();
+    ctx.strokeStyle = "#b45309";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.moveTo(x, padT);
+    ctx.lineTo(x, padT + innerH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#b45309";
+    ctx.font = "10px ui-sans-serif, system-ui, sans-serif";
+    ctx.textBaseline = "top";
+    ctx.textAlign = x > padL + innerW - 28 ? "right" : x < padL + 28 ? "left" : "center";
+    ctx.fillText("best", x, padT + 2);
+    ctx.restore();
+  }
 }
 
 /** @param {ParentNode|null|undefined} root 含 `[data-fit-curves]` 的运行台。 */
@@ -214,6 +233,9 @@ export function paintFitCurves(root, curve) {
   const second = column(epochs, secondKey);
   const showLoss = hasFinite(avg);
   const showHoldout = hasFinite(rank) || hasFinite(second);
+  const bestEp = finite(curve?.best_ep);
+  const bestIndex =
+    bestEp == null ? -1 : epochs.findIndex((row) => Number(row?.ep) === bestEp);
   const lossFig = board.querySelector('[data-curve="loss"]')?.closest("figure");
   const holdFig = board.querySelector("[data-curve-holdout]");
   if (lossFig) lossFig.hidden = !showLoss;
@@ -237,10 +259,12 @@ export function paintFitCurves(root, curve) {
           : `MSE ${fmt(lastFinite(second), 3)}`
       );
     }
+    if (bestIndex >= 0) bits.push(`best ep ${bestEp}`);
     if (holdCap) holdCap.textContent = bits.join(" · ");
     if (holdCanvas) {
-      holdCanvas.title =
+      const lines =
         secondKey === "ndcg30" ? "蓝线 Rank IC，绿线 NDCG@30" : "蓝线 Rank IC，绿线 MSE";
+      holdCanvas.title = bestIndex >= 0 ? `${lines}。竖线是 val 选出的 best` : lines;
     }
   }
   const draw = () => {
@@ -254,7 +278,8 @@ export function paintFitCurves(root, curve) {
     paintCanvas(
       holdCanvas,
       holdSeries,
-      epochs.map((row) => row?.ep)
+      epochs.map((row) => row?.ep),
+      bestIndex
     );
   };
   watchBoard(board, draw);

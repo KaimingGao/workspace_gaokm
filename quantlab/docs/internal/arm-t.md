@@ -183,7 +183,7 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | **val** | 训练日历末尾切验证日，默认 **`val_frac=0.10`**，钳在 **5%–10%**；先切 val 再只抽训练日。日历太短则无 val、退回 `save=last` |
 | **保存** | 有 val 时存 `best`：回归看 **val MSE**（越小越好），排序看 **val NDCG@30**（越大越好）；日志打 `bestMSE=` / `bestNDCG30=`（真实指标，不是 −MSE）。无 val 时存最后一版 |
 | **eval** | 每个 epoch 在 val 与 Holdout 上各做一次 `no_grad` 测试。选权 / 早停只看上表 val 主指标；Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
-| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val |
+| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val。Holdout 图用竖线标出 val 选出的 epoch，旁注 `best` |
 | **optimizer** | AdamW，`weight_decay=1e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
 | **grad clip** | 1.0 |
@@ -198,9 +198,9 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | task | 训练损失（落地默认） | 说明 |
 |--|--|--|
 | regression（oo / tc） | ``MSE + λ·ListNet``，**λ=0.1** | 主损失 MSE（百分点逐点均方）；辅助 ListNet 按日，标签用日内 z。``TRANSFORMER_LISTNET_WEIGHT`` / `listnet_weight` 可改；**0** 退回纯 MSE |
-| rank（oo_rank / tc_rank） | ``RankNet + α·ListNet(τ)``，**α=0.1，τ=1.5** | RankNet 为主（无权重 pairwise logistic，按日抽 ``O(n)`` 对）；ListNet 辅助（收益日内 z→P，升温平滑）。``TRANSFORMER_RANK_LISTNET_WEIGHT`` / ``TRANSFORMER_RANK_LISTNET_TAU`` 可改；**α=0** 纯 RankNet。不再用稠密名次 MSE / 默认 ΛRank |
+| rank（oo_rank / tc_rank） | ``RankNet + α·ListNet(τ)``，**α=0.1，τ=1.5** | RankNet 为主（无权重 pairwise logistic，按日随机抽 ``min(100n, n(n−1))`` 有序对，有放回不去重，``pair_mult=100``）；ListNet 辅助（收益日内 z→P，升温平滑）。``TRANSFORMER_RANK_LISTNET_WEIGHT`` / ``TRANSFORMER_RANK_LISTNET_TAU`` 可改；**α=0** 纯 RankNet。不再用稠密名次 MSE / 默认 ΛRank |
 
-HeadSpec：回归锁 `mse`，排序锁 `ranknet`（语义看 `task_type=rank`；训练为 RankNet+α·ListNet）。启动日志形如 `mse+listnetλ=0.1`、`ranknet+listnetλ=0.1 τ=1.5`。权重 meta 记 `listnet_weight`（回归）或 `rank_listnet_weight` / `rank_listnet_tau`（排序）；排序头另记评测用 `ndcg_k=30`。
+HeadSpec：回归锁 `mse`，排序锁 `ranknet`（语义看 `task_type=rank`；训练为 RankNet+α·ListNet）。启动日志形如 `mse+listnetλ=0.1`、`ranknet+listnetλ=0.1 τ=1.5 pair=100`。权重 meta 记 `listnet_weight`（回归）或 `rank_listnet_weight` / `rank_listnet_tau` / `ranknet_pair_mult`（排序）；排序头另记评测用 `ndcg_k=30`。
 
 回归 MSE 对批取均值；排序 ListNet / RankNet 按日算再对日取均值。带 ListNet 或排序都按整日组 batch。`bias` 与 LayerNorm 的 weight 不衰减。
 
@@ -292,7 +292,7 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 | `core/research/yhat_tf_desk.py` | desk 参数、`build_holdout_argv`、子进程 env、ingest、晋级 |
 | `…/yhat_transformer/model.py` | `SeqTransformer` / `ArmTModel` |
 | `…/train.py` | 训练 / 推理 |
-| `…/fit_curve.py` | 拟合曲线 jsonl：步均损失、epoch Holdout |
+| `…/fit_curve.py` | 拟合曲线 jsonl：步均损失、epoch Holdout，并给出 val 选出的 `best_ep` |
 | `…/seq_dataset.py` | PIT 序列面板 |
 | `…/factor_panel.py` | 因子面板、`slice_arm_t_panel`、`align_seq_and_factor` |
 | `…/heads.py` / `metrics.py` | HeadSpec / 硬闸 |
@@ -397,3 +397,5 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 | 2026-11-22 | 训练步日志默认每 10 步一行。`TRANSFORMER_LOG_EVERY` 仍可覆盖 |
 | 2026-11-25 | 开盘 τc 截面 z：早于第一份带齐 τc 列的立方写 0。齐全日之后缺列仍整段失败。ŷ_oo 不改 |
 | 2026-11-26 | 大池→沪深300 链式：运行台在预训练出指标后显示「预训练完成」，微调开始后回到「训练中」，不再误标「完成」 |
+| 2026-11-27 | Holdout 曲线标出 val 选出的 epoch：回归取更小 MSE，排序取更大 NDCG@30，旁注 `best` |
+| 2026-11-27 | RankNet ``pair_mult`` 默认 **4→100**（日对 ``min(100n, n(n−1))``，有放回不去重）；常量 `_DEFAULT_RANKNET_PAIR_MULT`，meta 记 `ranknet_pair_mult` |

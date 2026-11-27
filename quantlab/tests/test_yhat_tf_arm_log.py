@@ -118,6 +118,11 @@ class TestYhatTfArmLog(unittest.TestCase):
         self.assertEqual(hub_html.count("data-fit-curves"), 4)
         self.assertEqual(html.count("data-fit-curves"), 4)
         self.assertIn("paintFitCurves(root, st?.fit_curve)", src)
+        fit_js = os.path.join(ROOT, "web", "static", "js", "fit_curves.js")
+        with open(fit_js, encoding="utf-8") as f:
+            fit_src = f.read()
+        self.assertIn("curve?.best_ep", fit_src)
+        self.assertIn('fillText("best"', fit_src)
 
     def test_epoch_holdout_lines_are_not_terminal(self):
         current = (

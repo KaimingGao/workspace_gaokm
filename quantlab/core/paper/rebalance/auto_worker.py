@@ -331,6 +331,7 @@ class RebalanceAutoWorker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._news_poll_lock = threading.Lock()
+        self._policy_poll_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._enabled = False
@@ -483,6 +484,23 @@ class RebalanceAutoWorker:
 
         threading.Thread(target=run, name="news-archive-poll", daemon=True).start()
 
+    def _kick_policy_driver_poll(self) -> None:
+        """盘中政策电报走旁路线程，不堵住开盘窗里的调仓。"""
+        if not self._policy_poll_lock.acquire(blocking=False):
+            return
+
+        def run() -> None:
+            try:
+                from core.market.policy_driver_poll import maybe_poll_policy_driver
+
+                maybe_poll_policy_driver()
+            except Exception:  # noqa: BLE001
+                logger.debug("policy driver poll skipped", exc_info=True)
+            finally:
+                self._policy_poll_lock.release()
+
+        threading.Thread(target=run, name="policy-driver-poll", daemon=True).start()
+
     def _tick(self) -> None:
         from core.paths import PAPER_PATH
         from core.ports.paper_cycle import get_paper_cycle
@@ -495,6 +513,7 @@ class RebalanceAutoWorker:
                 self._set_tick("执行中…")
                 return
         self._kick_news_archive_poll()
+        self._kick_policy_driver_poll()
 
         sess = resolve_session()
         paper = _load_paper_for_clock()

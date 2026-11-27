@@ -177,7 +177,8 @@ class TestAgentOpsContracts(unittest.TestCase):
         self.assertEqual(out["task"], "prior_brief")
         self.assertTrue(out["prior_active"])
         self.assertIn("checklist", out)
-        self.assertEqual(len(out["checklist"]), 4)
+        self.assertEqual(len(out["checklist"]), 5)
+        self.assertEqual(out["checklist"][4]["id"], "policy_driver")
         self.assertEqual(out["impact_note"], "不进 ŷ；仅纸面买/持仓缩放")
         self.assertIn("cross_market", out["prior_flags"])
 

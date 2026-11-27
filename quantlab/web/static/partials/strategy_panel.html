@@ -147,7 +147,7 @@
   >
     <header class="dashboard-section-head quant-section-head strategy-section-head">
       <h3 id="strategy-section-events-title" class="dashboard-section-title">事件与暴露</h3>
-      <p class="dashboard-section-desc quant-section-desc">监管 / IPO · 观察池与持仓交集 · 不改仓</p>
+      <p class="dashboard-section-desc quant-section-desc">监管 / IPO / 政策电报 · 观察池与持仓交集 · 不改仓</p>
       <div class="quant-pro-card-tools strategy-section-ai-tools">
         <button
           type="button"
@@ -185,6 +185,16 @@
               <p class="strategy-desk-empty">加载新股…</p>
             </div>
           </div>
+        </div>
+        <div class="strategy-desk-block">
+          <div class="strategy-desk-kicker-row">
+            <h4 class="strategy-desk-kicker">政策驱动</h4>
+            <p id="strategy-policy-meta" class="strategy-desk-inline-meta"></p>
+          </div>
+          <div id="strategy-policy-events" class="strategy-event-list" aria-live="polite">
+            <p class="strategy-desk-empty">加载政策电报…</p>
+          </div>
+          <p class="strategy-event-sub">盘中政策电报 · 财联社优先；非 PIT，不改 ŷ。</p>
         </div>
         <div
           class="dashboard-kpi-row quant-pro-overview-kpis strategy-exposure-kpi-row"

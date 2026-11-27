@@ -722,6 +722,56 @@ def _concept_heatmap_desk(concept_flow: Optional[dict]) -> Dict[str, Any]:
     }
 
 
+def _policy_driver_desk(snap: Optional[dict]) -> Dict[str, Any]:
+    """事件与暴露：盘中政策电报。只读，不进 ŷ。"""
+    raw = snap if isinstance(snap, dict) else {}
+    items = []
+    for it in list(raw.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or "").strip()
+        if not title:
+            continue
+        items.append(
+            {
+                "time": str(it.get("time") or "")[:19],
+                "source": str(it.get("source") or "")[:8],
+                "category": str(it.get("category") or "")[:16],
+                "stance": str(it.get("stance") or "neutral")[:16],
+                "title": title[:120],
+                "hits": [str(h) for h in list(it.get("hits") or [])[:6]],
+            }
+        )
+    # 稳市 / 流动性排在中性监管快讯前面，避免午间国常会被后面的点评挤出卡片。
+    drivers = [
+        row
+        for row in items
+        if not (row.get("category") == "regulator" and row.get("stance") == "neutral")
+    ]
+    filler = [
+        row
+        for row in items
+        if row.get("category") == "regulator" and row.get("stance") == "neutral"
+    ]
+    from adapters.macro.policy_driver import build_headline, is_primary_driver
+
+    lead = [row for row in drivers if is_primary_driver(row)]
+    lead.sort(key=lambda row: row.get("time") or "")
+    lead = lead[:1]
+    rest = [row for row in drivers if row not in lead]
+    rest.sort(key=lambda row: row.get("time") or "", reverse=True)
+    filler.sort(key=lambda row: row.get("time") or "", reverse=True)
+    headline = build_headline(items) or str(raw.get("headline") or "").strip() or None
+    return {
+        "headline": headline,
+        "degraded": bool(raw.get("degraded")),
+        "items": (lead + rest + filler)[:12],
+        "as_of": raw.get("as_of"),
+        "note": raw.get("note")
+        or "盘中政策电报·财联社优先；非 PIT，不改 ŷ。",
+    }
+
+
 def _tech_catalyst_desk(snap: Optional[dict]) -> Dict[str, Any]:
     """跨市场明细：海外科技涨因卡。"""
     cat = snap if isinstance(snap, dict) else {}
@@ -765,6 +815,7 @@ def _build_prior_desk(
     northbound: Optional[dict] = None,
     macro_calendar: Optional[dict] = None,
     tech_catalyst: Optional[dict] = None,
+    policy_driver: Optional[dict] = None,
 ) -> Dict[str, Any]:
     beta = 0.55
     try:
@@ -785,6 +836,7 @@ def _build_prior_desk(
             gap_today=macro.get("lead_lag_expected_gap_pct"),
         ),
         "tech_catalyst": _tech_catalyst_desk(tech_catalyst),
+        "policy_driver": _policy_driver_desk(policy_driver),
         "sentiment_desk": {
             "cycle_score": sentiment.get("sentiment_cycle_score"),
             "band": band.get("band"),
@@ -851,6 +903,7 @@ def _build_market_context_dashboard() -> Dict[str, Any]:
     concept_flow = ctx.get("concept_flow") or {}
     macro_calendar = ctx.get("macro_calendar") or {}
     tech_catalyst = ctx.get("tech_catalyst") or {}
+    policy_driver = ctx.get("policy_driver") or {}
     reg = announcement.get("regulatory") or {}
     priors = build_market_priors(ctx)
     macro_hist = None
@@ -951,6 +1004,7 @@ def _build_market_context_dashboard() -> Dict[str, Any]:
         northbound=northbound if isinstance(northbound, dict) else {},
         macro_calendar=macro_calendar if isinstance(macro_calendar, dict) else {},
         tech_catalyst=tech_catalyst if isinstance(tech_catalyst, dict) else {},
+        policy_driver=policy_driver if isinstance(policy_driver, dict) else {},
     )
     macro_payload = _macro_strip_payload(macro if isinstance(macro, dict) else {})
     session_clock: Dict[str, Any] = {}
@@ -974,6 +1028,7 @@ def _build_market_context_dashboard() -> Dict[str, Any]:
             session_clock=session_clock,
             northbound=northbound if isinstance(northbound, dict) else {},
             tech_catalyst=tech_catalyst if isinstance(tech_catalyst, dict) else {},
+            policy_driver=policy_driver if isinstance(policy_driver, dict) else {},
         )
     except Exception:
         logger.debug("overnight headline skipped", exc_info=True)
@@ -989,6 +1044,9 @@ def _build_market_context_dashboard() -> Dict[str, Any]:
         "session_clock": session_clock,
         "overnight_headline": overnight_headline,
         "tech_catalyst": tech_cat_payload,
+        "policy_driver": _policy_driver_desk(
+            policy_driver if isinstance(policy_driver, dict) else {}
+        ),
         "northbound": {
             "net_inflow_yi": (northbound or {}).get("net_inflow_yi"),
             "status": (northbound or {}).get("status"),

@@ -406,10 +406,19 @@ def share_str(value: Any) -> str:
     return hit
 
 
-def slim_price_meta(meta: Optional[dict], *, tau: str = "") -> Dict[str, Any]:
-    """矩阵路径的行元数据：只要钟点和价。训练用的主题列在广度阶段写进 X。"""
+def slim_price_meta(meta: Optional[dict], *, tau: str = "", code: str = "") -> Dict[str, Any]:
+    """矩阵路径的行元数据：票码 + 钟点 + 价。
+
+    须保留 ``stock_code``：Horizon·T ``build_day_sequences`` 按 ``(code, τ)`` 拼日序；
+    丢掉票码时每行会落到 ``__row_i``，序列长度永远不够 → ``n=0``。
+    """
     src = meta if isinstance(meta, dict) else {}
     out: Dict[str, Any] = {}
+    code_s = str(
+        code or src.get("stock_code") or src.get("code") or ""
+    ).strip()
+    if code_s:
+        out["stock_code"] = share_str(code_s)
     clock = str(tau or src.get("tau") or "").strip()
     if clock:
         out["tau"] = share_str(clock)
@@ -838,8 +847,8 @@ def try_stitch_horizon_l1_panel(
             src_meta = metas_clock[i] if i < len(metas_clock) else {}
             if as_matrix:
                 dates_all.append(share_str(str(dates_l[i])[:10]))
-                # 钟点以当前 family 为准；账本字段不进每行
-                metas_all.append(slim_price_meta(src_meta, tau=clk))
+                # 钟点以当前 family 为准；须带 stock_code 供 Horizon·T 拼日序
+                metas_all.append(slim_price_meta(src_meta, tau=clk, code=code))
             else:
                 dates_all.append(dates_l[i])
                 meta = dict(src_meta)
@@ -972,7 +981,7 @@ def try_load_horizon_head_panel(
     if n < 4:
         return None
     if as_matrix:
-        metas_out = [slim_price_meta(m) for m in metas[:n]]
+        metas_out = [slim_price_meta(m, code=code) for m in metas[:n]]
         dates_out = [share_str(str(dates[i])[:10]) for i in range(n)]
     else:
         metas_out = metas[:n]

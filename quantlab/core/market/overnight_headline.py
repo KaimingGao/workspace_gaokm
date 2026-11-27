@@ -72,6 +72,27 @@ def _seg(
     return out
 
 
+def _preopen_policy_snip(policy: Dict[str, Any]) -> str:
+    """盘前摘要只引用 09:25 前已经发布的政策条目。"""
+    try:
+        from adapters.macro.policy_driver import build_headline, preopen_items
+    except Exception:
+        return ""
+    items = preopen_items(list(policy.get("items") or []))
+    if not items:
+        return ""
+    text = build_headline(items)
+    if not text:
+        return ""
+    # 去掉钟点，芯片里只留短标题
+    parts = text.split(" ", 1)
+    title = parts[1] if len(parts) == 2 and ":" in parts[0] else text
+    title = title.strip()
+    if len(title) > 18:
+        title = title[:17].rstrip() + "…"
+    return title
+
+
 def build_overnight_headline(
     *,
     macro: Optional[dict] = None,
@@ -80,6 +101,7 @@ def build_overnight_headline(
     session_clock: Optional[dict] = None,
     northbound: Optional[dict] = None,
     tech_catalyst: Optional[dict] = None,
+    policy_driver: Optional[dict] = None,
 ) -> Dict[str, Any]:
     """由已有盘前字段拼一句可读摘要；segments 供 UI 芯片渲染。"""
     m = macro if isinstance(macro, dict) else {}
@@ -88,6 +110,7 @@ def build_overnight_headline(
     clock = session_clock if isinstance(session_clock, dict) else {}
     nb = northbound if isinstance(northbound, dict) else {}
     cat = tech_catalyst if isinstance(tech_catalyst, dict) else {}
+    policy = policy_driver if isinstance(policy_driver, dict) else {}
 
     segments: List[Dict[str, Any]] = []
     tone = "flat"
@@ -251,6 +274,12 @@ def build_overnight_headline(
             )
         )
         tone = "warn"
+
+    policy_snip = _preopen_policy_snip(policy)
+    if policy_snip:
+        segments.append(
+            _seg(kind="policy", text=f"政策·{policy_snip}", label="政策", value=policy_snip, tone="muted")
+        )
 
     reason = str(cat.get("reason") or "").strip()
     catalyst_snip = ""

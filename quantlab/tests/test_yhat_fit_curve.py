@@ -48,7 +48,35 @@ class TestFitCurveFile(unittest.TestCase):
         self.assertNotIn("loss", curve["steps"][0])
         self.assertEqual(curve["steps"][-1]["step"], 1001)
         self.assertEqual(curve["epochs"], [{"ep": 1, "rank_ic": 0.03, "mse": 1.25}])
+        self.assertNotIn("best_ep", curve)
         self.assertIsNone(load_fit_curve(os.path.join(td, "missing.curve.jsonl")))
+
+    def test_best_ep_follows_val_monitor(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "oo_fit.curve.jsonl")
+            reset_fit_curve(path)
+            append_fit_curve({"k": "s", "step": 10, "avg": 1.2}, path)
+            append_fit_curve({"k": "v", "ep": 1, "rank_ic": 0.03, "mse": 1.0}, path)
+            append_fit_curve({"k": "e", "ep": 1, "rank_ic": 0.01, "mse": 2.0}, path)
+            append_fit_curve({"k": "v", "ep": 2, "rank_ic": 0.08, "mse": 0.999995}, path)
+            append_fit_curve({"k": "e", "ep": 2, "rank_ic": 0.09, "mse": 0.4}, path)
+            append_fit_curve({"k": "v", "ep": 3, "rank_ic": 0.02, "mse": 0.99998}, path)
+            append_fit_curve({"k": "e", "ep": 3, "rank_ic": 0.02, "mse": 1.8}, path)
+            reg = load_fit_curve(path)
+            rank_path = os.path.join(td, "oo_rank_fit.curve.jsonl")
+            reset_fit_curve(rank_path)
+            append_fit_curve({"k": "v", "ep": 1, "rank_ic": 0.01, "ndcg30": 0.50}, rank_path)
+            append_fit_curve({"k": "e", "ep": 1, "rank_ic": 0.04, "ndcg30": 0.20}, rank_path)
+            append_fit_curve({"k": "v", "ep": 2, "rank_ic": 0.09, "ndcg30": 0.51}, rank_path)
+            append_fit_curve({"k": "e", "ep": 2, "rank_ic": 0.01, "ndcg30": 0.70}, rank_path)
+            append_fit_curve({"k": "v", "ep": 3, "rank_ic": 0.02, "ndcg30": 0.505}, rank_path)
+            append_fit_curve({"k": "e", "ep": 3, "rank_ic": 0.08, "ndcg30": 0.10}, rank_path)
+            rank = load_fit_curve(rank_path)
+        self.assertEqual(reg["best_ep"], 3)
+        self.assertEqual(len(reg["epochs"]), 3)
+        self.assertNotIn("ndcg30", reg["epochs"][0])
+        self.assertEqual(rank["best_ep"], 2)
+        self.assertEqual([row["ep"] for row in rank["epochs"]], [1, 2, 3])
 
     def test_append_without_path_is_quiet(self):
         with mock.patch.dict(os.environ, {"YHAT_FIT_CURVE": ""}, clear=False):

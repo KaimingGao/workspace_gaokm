@@ -13,6 +13,7 @@ KIND_NORTHBOUND = "northbound"
 KIND_CONCEPT_FLOW = "concept_flow"
 KIND_MACRO_CALENDAR = "macro_calendar"
 KIND_TECH_CATALYST = "tech_catalyst"
+KIND_POLICY_DRIVER = "policy_driver"
 SNAPSHOT_CODE = "latest"
 
 DEFAULT_MAX_AGE_HOURS = 36.0
@@ -88,6 +89,10 @@ def load_tech_catalyst_snapshot(**kw: Any) -> Tuple[Optional[Dict[str, Any]], Di
     return load_market_snapshot(KIND_TECH_CATALYST, **kw)
 
 
+def load_policy_driver_snapshot(**kw: Any) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+    return load_market_snapshot(KIND_POLICY_DRIVER, **kw)
+
+
 def market_context_dir(kind: str) -> str:
     import os
 
@@ -101,6 +106,7 @@ __all__ = [
     "KIND_MACRO_CALENDAR",
     "KIND_MARKET_SENTIMENT",
     "KIND_NORTHBOUND",
+    "KIND_POLICY_DRIVER",
     "KIND_TECH_CATALYST",
     "SNAPSHOT_CODE",
     "load_announcement_snapshot",
@@ -110,6 +116,7 @@ __all__ = [
     "load_market_sentiment_snapshot",
     "load_market_snapshot",
     "load_northbound_snapshot",
+    "load_policy_driver_snapshot",
     "load_tech_catalyst_snapshot",
     "market_context_dir",
     "save_market_snapshot",

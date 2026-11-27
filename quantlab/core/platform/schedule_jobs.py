@@ -983,4 +983,8 @@ def run_schedule(kind: str, **kwargs: Any) -> Dict[str, Any]:
             codes=kwargs.get("codes"),
             force=bool(kwargs.get("force")),
         )
+    if k == "policy_driver_poll":
+        from core.market.policy_driver_poll import maybe_poll_policy_driver
+
+        return maybe_poll_policy_driver(force=True)
     return {"ok": False, "error": f"unknown schedule kind: {kind}"}
