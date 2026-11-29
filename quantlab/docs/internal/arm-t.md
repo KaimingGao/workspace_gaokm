@@ -78,7 +78,7 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
                                             └── 末步 LayerNorm ── 拼 gap ── Linear ── ŷ
 ```
 
-标量头没有激活。回归 ``MSE + λ·ListNet``；排序 ``RankNet + α·ListNet``。网络本身不包 softmax / sigmoid。
+标量头没有激活。回归纯 ``MSE``；排序纯 ``LambdaRank``（截断 30）。网络本身不包 softmax / sigmoid。
 
 ### 3.1 编码器
 
@@ -179,16 +179,16 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | 项 | 行为 |
 |--|--|
 | **seed** | 固定 **42** |
-| **epochs** | 默认 **20**；`patience` 默认 **3**（val 主指标连续无提升则停；`0`=只选权不早停） |
+| **epochs** | 默认 **20**；`patience` 默认 **3**。回归：val MSE 连续无提升则停。排序：val NDCG@30 比历史最高差过 **0.01** 才计一次，回撤小于 0.01 留较新一轮并清零。`0`=只选权不早停 |
 | **val** | 训练日历末尾切验证日，默认 **`val_frac=0.10`**，钳在 **5%–10%**；先切 val 再只抽训练日。日历太短则无 val、退回 `save=last` |
-| **保存** | 有 val 时存 `best`：回归看 **val MSE**（越小越好），排序看 **val NDCG@30**（越大越好）；日志打 `bestMSE=` / `bestNDCG30=`（真实指标，不是 −MSE）。无 val 时存最后一版 |
+| **保存** | 有 val 时存 `best`：回归看 **val MSE**（越小越好，须再好过 1e-5）。排序看 **val NDCG@30**（越大越好）；回撤小于 **0.01** 改存较新一轮，日志 `tie(ndcg30)`，`bestNDCG30` 仍是历史最高。无 val 时存最后一版 |
 | **eval** | 每个 epoch 在 val 与 Holdout 上各做一次 `no_grad` 测试。选权 / 早停只看上表 val 主指标；Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
 | **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val。Holdout 图用竖线标出 val 选出的 epoch，旁注 `best` |
 | **optimizer** | AdamW，`weight_decay=1e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
 | **grad clip** | 1.0 |
 | **batch** | 默认 2048；范围 16–4096 |
-| **subsample** | `t_sample_frac` 默认 **1**（不截断）；小于 1 才抽训练日。排序头与带 ListNet 的回归融合都走 **整日组**，一组放不进剩余名额即停；仅纯 MSE 时行级抽样。抽样只作用在训练日，Holdout 不进训练 |
+| **subsample** | `t_sample_frac` 默认 **1**（不截断）；小于 1 才抽训练日。回归融合和排序头都按 **整日组** 取 batch，一组放不进剩余名额即停；仅纯 MSE 时行级抽样。抽样只作用在训练日，Holdout 不进训练 |
 | **序列预处理** | 因子列：开盘立方截面 z，缺测写 0；排序头再裁 ±`LAMBDARANK_Z_CLIP`。`age_td` 不做 z。gap 按 train 行 1%/99% clip。因子序列不展开成 `(N,L,F)` |
 | **线程** | `TORCH_NUM_THREADS` 默认 **4**；interop=1；BLAS/OMP 仍为 1 |
 | **取数** | numpy 切片再 `as_tensor`（避免大张量高级索引 OpenMP SIGSEGV） |
@@ -197,16 +197,16 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 
 | task | 训练损失（落地默认） | 说明 |
 |--|--|--|
-| regression（oo / tc） | ``MSE + λ·ListNet``，**λ=0.1** | 主损失 MSE（百分点逐点均方）；辅助 ListNet 按日，标签用日内 z。``TRANSFORMER_LISTNET_WEIGHT`` / `listnet_weight` 可改；**0** 退回纯 MSE |
-| rank（oo_rank / tc_rank） | ``RankNet + α·ListNet(τ)``，**α=0.1，τ=1.5** | RankNet 为主（无权重 pairwise logistic，按日随机抽 ``min(100n, n(n−1))`` 有序对，有放回不去重，``pair_mult=100``）；ListNet 辅助（收益日内 z→P，升温平滑）。``TRANSFORMER_RANK_LISTNET_WEIGHT`` / ``TRANSFORMER_RANK_LISTNET_TAU`` 可改；**α=0** 纯 RankNet。不再用稠密名次 MSE / 默认 ΛRank |
+| regression（oo / tc） | 纯 ``MSE`` | 百分点逐点均方。``TRANSFORMER_LISTNET_WEIGHT`` / `listnet_weight` >0 才加按日 ListNet（标签用日内 z）；默认 **λ=0** |
+| rank（oo_rank / tc_rank） | 纯 ``LambdaRank``，截断 **30** | 同一日按收益排成稠密名次。一对里至少有一个落在当前分数前 30 名；权重是 ``|Δrank|·|Δdiscount| / IDCG@30``，IDCG 只累加前 30。整天再乘 ``log2(1+S)/S``（LightGBM ``lambdarank_norm``）。不抽样、不减日内均值、不除 ``|分数差|``。``TRANSFORMER_RANK_LISTNET_WEIGHT`` >0 才加 ListNet（τ 默认 1.5）；默认 **α=0** |
 
-HeadSpec：回归锁 `mse`，排序锁 `ranknet`（语义看 `task_type=rank`；训练为 RankNet+α·ListNet）。启动日志形如 `mse+listnetλ=0.1`、`ranknet+listnetλ=0.1 τ=1.5 pair=100`。权重 meta 记 `listnet_weight`（回归）或 `rank_listnet_weight` / `rank_listnet_tau` / `ranknet_pair_mult`（排序）；排序头另记评测用 `ndcg_k=30`。
+HeadSpec：回归锁 `mse`，排序锁 `lambdarank`（`task_type=rank`；训练为纯 LambdaRank）。启动日志形如 `mse`、`lambdarank trunc=30`。权重 meta 记 `listnet_weight`（回归）或 `rank_listnet_weight` / `rank_listnet_tau` / `lambdarank_truncation`（排序）；排序头另记评测用 `ndcg_k=30`。
 
-回归 MSE 对批取均值；排序 ListNet / RankNet 按日算再对日取均值。带 ListNet 或排序都按整日组 batch。`bias` 与 LayerNorm 的 weight 不衰减。
+回归 MSE 对批取均值；排序 LambdaRank 按日算再对日取均值，日内不再除以 pair 数。显式加上的 ListNet 也按日算。带 ListNet 的回归或排序都按整日组 batch。`bias` 与 LayerNorm 的 weight 不衰减。
 
-排序头序列因子列仍裁 ±`LAMBDARANK_Z_CLIP`（与 Arm·L 同裁剪边界）。Holdout / val 卡片仍打 NDCG@30（`ndcg_k=30`），选权也仍看 val NDCG@30。
+排序头序列因子列裁 ±`LAMBDARANK_Z_CLIP`（与 Arm·L 同裁剪边界）。Holdout / val 卡片打 NDCG@30（`ndcg_k=30`）。选权看 val NDCG@30：回撤小于 0.01 留较新一轮，差过 0.01 才计入 patience。
 
-Arm·L 排序树：120 棵、`max_depth=5`、`num_leaves=32`、`subsample=0.85`、`colsample=0.9`、L2=1。
+Arm·L 排序树：截断 30、120 棵、`max_depth=5`、`num_leaves=32`、`subsample=0.85`、`colsample=0.9`、L2=1。
 
 排序（及回归融合）损失只在训练日反传。每个 epoch 在 val 上打主指标用于选权（回归 MSE、排序 NDCG@30），Holdout 另打一套截面指标只记日志。训练结束后用 **best** 权重再打一次 Holdout。
 
@@ -220,8 +220,8 @@ Arm·L 排序树：120 棵、`max_depth=5`、`num_leaves=32`、`subsample=0.85`�
 |--|--|--|--|--|
 | `oo` | regression | mse | `cs_rank_ic` | aoo_full |
 | `tc` | regression | mse | `cs_rank_ic` | atc_full |
-| `oo_rank` | rank | ranknet | `gate_lift` | aoo_full |
-| `tc_rank` | rank | ranknet | `gate_lift` | atc_full |
+| `oo_rank` | rank | lambdarank | `gate_lift` | aoo_full |
+| `tc_rank` | rank | lambdarank | `gate_lift` | atc_full |
 
 实际 T 列宽由 `seq_feat_set` 决定，默认 `seq_core`。`full_aoo` / `full_atc` 仍随拟合参数留下，harden 后写成 `aoo_core|aoo_full|atc_core|atc_full`，不进编码器。τc 仅支持 `--tau-end 09:30`。
 
@@ -267,7 +267,7 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 
 | 参数 | CLI / desk 默认。数在 `heads.py` |
 |--|--|
-| 截面 | 沪深300（成分数写入 `pool_n`） |
+| 截面 | 默认只勾沪深300（成分数写入 `pool_n`）。同时勾大池时先预训练再微调 |
 | lookback | 1000（四头相同） |
 | holdout_trading_days | 60 |
 | seq_len / seq_feat_set | 60 / seq_core |
@@ -292,7 +292,7 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 | `core/research/yhat_tf_desk.py` | desk 参数、`build_holdout_argv`、子进程 env、ingest、晋级 |
 | `…/yhat_transformer/model.py` | `SeqTransformer` / `ArmTModel` |
 | `…/train.py` | 训练 / 推理 |
-| `…/fit_curve.py` | 拟合曲线 jsonl：步均损失、epoch Holdout，并给出 val 选出的 `best_ep` |
+| `…/fit_curve.py` | 拟合曲线 jsonl：步均损失、epoch Holdout，并给出 val 选出的 `best_ep`。预训练接微调时两段各一个 best |
 | `…/seq_dataset.py` | PIT 序列面板 |
 | `…/factor_panel.py` | 因子面板、`slice_arm_t_panel`、`align_seq_and_factor` |
 | `…/heads.py` / `metrics.py` | HeadSpec / 硬闸 |
@@ -334,6 +334,11 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 | 日期 | 说明 |
 |--|--|
+| 2026-11-28 | LambdaRank 截断从 12 改回 30。截断 12 的 Arm·L 重拟合回测差于截断 30 |
+| 2026-11-28 | 排序头与 Arm·L 排序树的 LambdaRank 截断都改为 12（同一常量）。评测 NDCG 仍是 @30。已落盘权重仍按训练时的截断推理 |
+| 2026-11-28 | 回归头 ListNet 默认权重降为 0，损失只留 MSE。``TRANSFORMER_LISTNET_WEIGHT`` >0 才加回 |
+| 2026-11-28 | 排序头改为纯 LambdaRank，截断 100，与 Arm·L 对齐。val NDCG 回撤小于 0.01 留较新一轮，差过 0.01 才计入 patience。回归仍是 MSE + 0.1·ListNet |
+| 2026-11-28 | 排序头改回 11 月 25 日前的 LambdaRank（截断 30、``|ΔNDCG|`` 加权、``lambdarank_norm``，不抽样），并保留 ``α=0.1`` 的 ListNet（τ=1.5）。回归仍是 MSE + 0.1·ListNet |
 | 2026-11-26 | 排序头改为 ``RankNet + α·ListNet(τ)``（α=0.1，τ=1.5）：RankNet 为主、ListNet 辅助；同日早先试过 ``(1-α)·ListNet+α·RankNet`` 与名次 MSE+ListNet，后收回稠密名次 MSE / 默认 ΛRank |
 | 2026-11-25 | 恢复 train 尾 val 选权/早停：默认 `val_frac=0.10`（钳 5%–10%）、`patience=3`；回归监控 val MSE、排序监控 val NDCG@30；Holdout 仍只测不选。同日早：warmup 默认总步数 1/10；回归/排序融 ListNet；`weight_decay` 退回 `1e-3`；回归 λ / 排序 α 从 0.3 降到 **0.1** |
 | 2026-11-22 | 回归头版本名用 Holdout MSE。排序头仍是 RankIC。已有归档在快照里有 MSE 时，列表显示换成 MSE |

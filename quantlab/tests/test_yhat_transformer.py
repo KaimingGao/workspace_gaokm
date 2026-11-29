@@ -23,9 +23,9 @@ class TestHeadSpec(unittest.TestCase):
         oo_r = get_head("oo_rank")
         self.assertEqual(oo_r.task_type, "rank")
         self.assertEqual(oo_r.status, "holdout_ready")
-        self.assertEqual(oo_r.loss, "ranknet")
+        self.assertEqual(oo_r.loss, "lambdarank")
         tc_r = get_head("tc_rank")
-        self.assertEqual(tc_r.loss, "ranknet")
+        self.assertEqual(tc_r.loss, "lambdarank")
         self.assertEqual(tc_r.status, "holdout_ready")
         from core.research.yhat_transformer.heads import assert_trainable
         from core.research.yhat_tf_desk import build_holdout_cli
@@ -605,37 +605,47 @@ class TestYhatModelSmoke(unittest.TestCase):
         finally:
             torch.set_num_threads(max(1, int(prev)))
 
-    def test_resolve_loss_regression_mse_rank_ranknet(self):
+    def test_resolve_loss_regression_mse_rank_lambdarank(self):
         from core.research.yhat_transformer.train import _is_rank_task, _resolve_loss
 
         self.assertEqual(_resolve_loss("mse"), "mse")
-        self.assertEqual(_resolve_loss("lambdarank", task_type="rank"), "ranknet")
-        self.assertEqual(_resolve_loss("listnet", task_type="rank"), "ranknet")
-        self.assertEqual(_resolve_loss("mse", task_type="rank"), "ranknet")
-        self.assertEqual(_resolve_loss("lambdarank"), "ranknet")
-        self.assertEqual(_resolve_loss("ranknet"), "ranknet")
-        self.assertTrue(_is_rank_task(task_type="rank", loss="ranknet"))
+        self.assertEqual(_resolve_loss("lambdarank", task_type="rank"), "lambdarank")
+        self.assertEqual(_resolve_loss("mse", task_type="rank"), "lambdarank")
+        self.assertEqual(_resolve_loss("lambdarank"), "lambdarank")
+        self.assertEqual(_resolve_loss("ranknet"), "mse")
+        self.assertEqual(_resolve_loss("rank_mse"), "mse")
+        self.assertTrue(_is_rank_task(task_type="rank", loss="lambdarank"))
         self.assertTrue(_is_rank_task(task_type=None, loss="lambdarank"))
-        self.assertTrue(_is_rank_task(task_type=None, loss="listnet"))
+        self.assertFalse(_is_rank_task(task_type=None, loss="ranknet"))
+        self.assertFalse(_is_rank_task(task_type=None, loss="listnet"))
         self.assertFalse(_is_rank_task(task_type="regression", loss="mse"))
 
-    def test_ranknet_prefers_correct_order(self):
-        """RankNet：同序比逆序更小；逆序有梯度把高收益抬高。"""
+    def test_lambdarank_prefers_correct_order(self):
+        """LambdaRank：同序比逆序更小；逆序有梯度把高收益抬高。不采样。"""
         import torch
 
-        from core.research.yhat_transformer.train import _ranknet_group_loss
+        from core.research.oo_rank_lambdarank import LAMBDARANK_TRUNCATION_LEVEL
+        from core.research.yhat_transformer.train import (
+            _LAMBDARANK_TRUNCATION,
+            _lambdarank_group_loss,
+            _rank_batch_loss,
+        )
 
-        torch.manual_seed(0)
         y = torch.tensor([0.0, 1.0, 3.0, 8.0])
         aligned = torch.tensor([0.0, 1.0, 2.0, 3.0], requires_grad=True)
         flipped = torch.tensor([3.0, 2.0, 1.0, 0.0], requires_grad=True)
-        loss_ok = _ranknet_group_loss(aligned, y, pair_mult=8)
-        loss_bad = _ranknet_group_loss(flipped, y, pair_mult=8)
+        loss_ok = _lambdarank_group_loss(aligned, y)
+        loss_bad = _lambdarank_group_loss(flipped, y)
         self.assertLess(float(loss_ok.detach()), float(loss_bad.detach()))
         loss_bad.backward()
         self.assertIsNotNone(flipped.grad)
         self.assertLess(float(flipped.grad[-1]), 0.0)
         self.assertGreater(float(flipped.grad[0]), 0.0)
+        dates = ["2024-01-02"] * 4
+        batch = _rank_batch_loss(flipped.detach(), y, dates)
+        self.assertTrue(torch.allclose(batch, loss_bad.detach(), atol=1e-5))
+        self.assertIs(_LAMBDARANK_TRUNCATION, LAMBDARANK_TRUNCATION_LEVEL)
+        self.assertEqual(_LAMBDARANK_TRUNCATION, 30)
 
     def test_regression_loss_is_mse(self):
         """回归头是逐点 MSE。"""
@@ -652,7 +662,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertEqual(float(_regression_batch_loss(empty, empty)), 0.0)
 
     def test_listnet_shift_invariant_and_fuse(self):
-        """ListNet 对分数平移不变；融合损失 = MSE + λ·ListNet；默认 λ=0.1。"""
+        """ListNet 对分数平移不变；显式 λ 时融合 = MSE + λ·ListNet。默认 λ=0。"""
         import torch
 
         from core.research.yhat_transformer.train import (
@@ -675,7 +685,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
-        self.assertAlmostEqual(_resolve_listnet_weight("mse", None), 0.1)
+        self.assertAlmostEqual(_resolve_listnet_weight("mse", None), 0.0)
         self.assertEqual(_resolve_listnet_weight("mse", 0.0), 0.0)
 
     def test_bias_and_layernorm_skip_weight_decay(self):
@@ -710,15 +720,30 @@ class TestYhatModelSmoke(unittest.TestCase):
             self.assertEqual(id(param) in free, skip, msg=name)
             self.assertEqual(id(param) in decay, not skip, msg=name)
 
-    def test_rank_fused_listnet_ranknet_mix(self):
-        """排序融合：RankNet + α·ListNet；α=0 纯 RankNet。"""
+    def test_lambdarank_no_sampling_and_truncation_changes_pairs(self):
+        """不抽样：同一输入损失不变。截断只留当前前 k 名参与的对，和全对不是同一个数。"""
+        import torch
+
+        from core.research.yhat_transformer.train import _lambdarank_group_loss
+
+        y = torch.arange(40, dtype=torch.float32)
+        pred = torch.arange(39, -1, -1, dtype=torch.float32)
+        first = _lambdarank_group_loss(pred, y)
+        second = _lambdarank_group_loss(pred, y)
+        self.assertTrue(torch.equal(first, second))
+        full = _lambdarank_group_loss(pred, y, truncation=int(y.shape[0]))
+        self.assertFalse(torch.allclose(first, full))
+        head_only = _lambdarank_group_loss(pred, y, truncation=1)
+        self.assertFalse(torch.allclose(first, head_only))
+
+    def test_rank_fused_keeps_listnet(self):
+        """排序融合：默认 α=0 纯 LambdaRank；显式 α>0 才加 ListNet。τ 默认 1.5。"""
         import torch
 
         from core.research.yhat_transformer.train import (
-            _DEFAULT_RANKNET_PAIR_MULT,
             _listnet_batch_loss,
+            _rank_batch_loss,
             _rank_fused_batch_loss,
-            _ranknet_batch_loss,
             _resolve_rank_listnet_tau,
             _resolve_rank_listnet_weight,
         )
@@ -726,31 +751,21 @@ class TestYhatModelSmoke(unittest.TestCase):
         dates = ["2024-01-02"] * 5
         y = torch.tensor([-1.0, 0.0, 0.5, 1.5, 2.0])
         pred = torch.tensor([0.2, -0.3, 0.1, 0.8, -0.5], requires_grad=True)
-        torch.manual_seed(1)
-        rn = _ranknet_batch_loss(pred, y, dates)
-        torch.manual_seed(1)
-        self.assertTrue(
-            torch.allclose(
-                _rank_fused_batch_loss(
-                    pred, y, dates, listnet_weight=0.0, tau_y=1.5, tau_s=1.5
-                ),
-                rn,
-                atol=1e-5,
-            )
+        lr = _rank_batch_loss(pred, y, dates)
+        pure = _rank_fused_batch_loss(
+            pred, y, dates, listnet_weight=0.0, tau_y=1.5, tau_s=1.5
         )
+        self.assertTrue(torch.allclose(pure, lr, atol=1e-5))
         ln = _listnet_batch_loss(pred, y, dates, tau_y=1.5, tau_s=1.5)
-        torch.manual_seed(1)
         fused = _rank_fused_batch_loss(
             pred, y, dates, listnet_weight=0.1, tau_y=1.5, tau_s=1.5
         )
-        expect = rn + 0.1 * ln
-        self.assertTrue(torch.allclose(fused, expect, atol=1e-5))
+        self.assertTrue(torch.allclose(fused, lr + 0.1 * ln, atol=1e-5))
         fused.backward()
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
-        self.assertAlmostEqual(_resolve_rank_listnet_weight(None), 0.1)
+        self.assertAlmostEqual(_resolve_rank_listnet_weight(None), 0.0)
         self.assertAlmostEqual(_resolve_rank_listnet_tau(None), 1.5)
         self.assertEqual(_resolve_rank_listnet_weight(0.0), 0.0)
-        self.assertEqual(_DEFAULT_RANKNET_PAIR_MULT, 100)
 
     def test_mean_daily_ndcg_perfect_order(self):
         from core.research.yhat_transformer.metrics import mean_daily_ndcg

@@ -123,7 +123,7 @@
             <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
               <div class="yhat-tf-param-label">数据</div>
               <div class="yhat-tf-param-fields">
-                <label class="quant-inline-num" data-hub-fields="T"><span>池子（股）</span><input data-param="pool_n" type="number" min="50" max="2000" step="50" value="300" aria-label="ŷ_oo 池子" /></label>
+                <label class="quant-inline-num" data-hub-fields="T" title="大池是数据中心滑条上的观察池。沪深300是固定成分。只选沪深300时从头训练；两套都选时，先用大池预训练，再用沪深300微调。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="group" aria-label="ŷ_oo 池子"><label class="yhat-tf-seq-pick" title="当前大观察池"><input type="checkbox" data-hub-pool="pool" value="pool" /><span>大池</span></label><label class="yhat-tf-seq-pick" title="固定的沪深300成分。只选它时从头训练；与大池一起选时先预训练再微调"><input type="checkbox" data-hub-pool="hs300" value="hs300" checked /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" data-hub-fields="LR" hidden title="大池是观察池。沪深300是固定成分。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="radiogroup" aria-label="ŷ_oo 池子"><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_oo" data-hub-pool="pool" value="pool" checked /><span>大池</span></label><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_oo" data-hub-pool="hs300" value="hs300" /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" title="ŷ_oo 训练窗（交易日）。默认 1000。">
                   <span>训练窗（日）</span>
@@ -273,7 +273,7 @@
                   <option value="11" label="10:30"></option>
                   <option value="17" label="11:00"></option>
                 </datalist>
-                <label class="quant-inline-num" data-hub-fields="T"><span>池子（股）</span><input data-param="pool_n" type="number" min="50" max="2000" step="50" value="300" aria-label="ŷ_τc 池子" /></label>
+                <label class="quant-inline-num" data-hub-fields="T" title="大池是数据中心滑条上的观察池。沪深300是固定成分。只选沪深300时从头训练；两套都选时，先用大池预训练，再用沪深300微调。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="group" aria-label="ŷ_τc 池子"><label class="yhat-tf-seq-pick" title="当前大观察池"><input type="checkbox" data-hub-pool="pool" value="pool" /><span>大池</span></label><label class="yhat-tf-seq-pick" title="固定的沪深300成分。只选它时从头训练；与大池一起选时先预训练再微调"><input type="checkbox" data-hub-pool="hs300" value="hs300" checked /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" data-hub-fields="LR" hidden title="大池是观察池。沪深300是固定成分。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="radiogroup" aria-label="ŷ_τc 池子"><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_tau" data-hub-pool="pool" value="pool" checked /><span>大池</span></label><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_tau" data-hub-pool="hs300" value="hs300" /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" title="ŷ_τc 训练窗（交易日）。默认 1000。">
                   <span>训练窗（日）</span>
@@ -357,7 +357,7 @@
     </details>
   </section>
 
-  <!-- ŷ_oo_rank：布局对齐 ŷ_oo · 臂选 R/L/T（Ridge 名次 / ΛRank / T·RankNet+ListNet）· Holdout Gate lift；名次门槛在回测 -->
+  <!-- ŷ_oo_rank：布局对齐 ŷ_oo · 臂选 R/L/T（Ridge 名次 / ΛRank / T·LambdaRank）· Holdout Gate lift；名次门槛在回测 -->
   <section class="dashboard-section quant-section" id="quant-section-oo-rank" data-head-section="oo_rank" aria-labelledby="quant-section-oo-rank-title" hidden>
     <details class="quant-primary-fold" open data-head-panel="oo_rank">
       <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
@@ -404,7 +404,7 @@
             <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
               <div class="yhat-tf-param-label">数据</div>
               <div class="yhat-tf-param-fields">
-                <label class="quant-inline-num" data-hub-fields="T"><span>池子（股）</span><input data-param="pool_n" type="number" min="50" max="2000" step="50" value="300" aria-label="ŷ_oo_rank 池子" /></label>
+                <label class="quant-inline-num" data-hub-fields="T" title="大池是数据中心滑条上的观察池。沪深300是固定成分。只选沪深300时从头训练；两套都选时，先用大池预训练，再用沪深300微调。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="group" aria-label="ŷ_oo_rank 池子"><label class="yhat-tf-seq-pick" title="当前大观察池"><input type="checkbox" data-hub-pool="pool" value="pool" /><span>大池</span></label><label class="yhat-tf-seq-pick" title="固定的沪深300成分。只选它时从头训练；与大池一起选时先预训练再微调"><input type="checkbox" data-hub-pool="hs300" value="hs300" checked /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" data-hub-fields="LR" hidden title="大池是观察池。沪深300是固定成分。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="radiogroup" aria-label="ŷ_oo_rank 池子"><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_oo_rank" data-hub-pool="pool" value="pool" checked /><span>大池</span></label><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_oo_rank" data-hub-pool="hs300" value="hs300" /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" title="ŷ_oo_rank 训练窗（交易日）。默认 1000。">
                   <span>训练窗（日）</span>
@@ -429,7 +429,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>d_model</span><input data-param="d_model" type="number" min="16" step="8" value="128" aria-label="ŷ_oo_rank d_model" /></label>
                 <label class="quant-inline-num"><span>layers</span><input data-param="nlayers" type="number" min="1" max="6" step="1" value="2" aria-label="ŷ_oo_rank layers" /></label>
-                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_oo_rank loss" disabled><option value="ranknet" selected>ranknet</option></select></label>
+                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_oo_rank loss" disabled><option value="lambdarank" selected>lambdarank</option></select></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="R" hidden role="group" aria-label="Ridge">
@@ -530,7 +530,7 @@
             <div class="yhat-tf-param-group yhat-tf-param-group--data" role="group" aria-label="数据">
               <div class="yhat-tf-param-label">数据</div>
               <div class="yhat-tf-param-fields">
-                <label class="quant-inline-num" data-hub-fields="T"><span>池子（股）</span><input data-param="pool_n" type="number" min="50" max="2000" step="50" value="300" aria-label="ŷ_τc_rank 池子" /></label>
+                <label class="quant-inline-num" data-hub-fields="T" title="大池是数据中心滑条上的观察池。沪深300是固定成分。只选沪深300时从头训练；两套都选时，先用大池预训练，再用沪深300微调。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="group" aria-label="ŷ_τc_rank 池子"><label class="yhat-tf-seq-pick" title="当前大观察池"><input type="checkbox" data-hub-pool="pool" value="pool" /><span>大池</span></label><label class="yhat-tf-seq-pick" title="固定的沪深300成分。只选它时从头训练；与大池一起选时先预训练再微调"><input type="checkbox" data-hub-pool="hs300" value="hs300" checked /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" data-hub-fields="LR" hidden title="大池是观察池。沪深300是固定成分。"><span>池子</span><span class="yhat-tf-pool-picks yhat-tf-seg" role="radiogroup" aria-label="ŷ_τc_rank 池子"><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_tc_rank" data-hub-pool="pool" value="pool" checked /><span>大池</span></label><label class="yhat-tf-seq-pick"><input type="radio" name="hub_pool_tc_rank" data-hub-pool="hs300" value="hs300" /><span>沪深300</span></label></span></label>
                 <label class="quant-inline-num" title="ŷ_τc_rank 训练窗（交易日）。默认 1000。">
                   <span>训练窗（日）</span>
@@ -560,7 +560,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>d_model</span><input data-param="d_model" type="number" min="16" step="8" value="128" aria-label="ŷ_τc_rank d_model" /></label>
                 <label class="quant-inline-num"><span>layers</span><input data-param="nlayers" type="number" min="1" max="6" step="1" value="2" aria-label="ŷ_τc_rank layers" /></label>
-                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_τc_rank loss" disabled><option value="ranknet" selected>ranknet</option></select></label>
+                <label class="quant-inline-num"><span>loss</span><select data-param="loss" aria-label="ŷ_τc_rank loss" disabled><option value="lambdarank" selected>lambdarank</option></select></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="R" hidden role="group" aria-label="Ridge">
@@ -632,7 +632,7 @@
             <div class="quant-help-body quant-pro-help-body">
               <p>
                 定长 lookback <strong>900</strong> 交易日训练，holdout <strong>10</strong> 日 × 连续 <strong>3</strong> 折；
-                每折 embargo=1 后重训（非冻当前 research 权重）。宇宙 = <strong>沪深300</strong>。
+                每折 embargo=1 后重训（非冻当前 research 权重）。回归头与排序头跟研究枢纽当前臂，与调仓同一套模型。宇宙 = <strong>沪深300</strong>。
                 oo：<code>ŷ_oo &gt; 0.3%</code> ∧ 当天名次 <strong>&lt; 6</strong>（1=排序分最高），入选等权；
                 τc：开盘钟 <code>ŷ_τc &gt; 0.3%</code> ∧ 当天名次 <strong>&lt; 6</strong>，入选等权。
                 空仓/未过闸不进命中分母。基线 50%。不写模型、不入库。

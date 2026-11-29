@@ -222,6 +222,79 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertAlmostEqual(out["label"], (1.0 + 2.0 + 0.4) / 3)
         self.assertEqual(out["hit"], 1)
 
+    def test_arms_follow_rebalance_and_keep_gates(self):
+        from core.research.roll_gate import (
+            DEFAULT_RANK_MAX,
+            DEFAULT_Y_MIN,
+            _result_params,
+            unsupported_roll_arms,
+        )
+
+        self.assertEqual(DEFAULT_Y_MIN, 0.3)
+        self.assertEqual(DEFAULT_RANK_MAX, 6)
+        arms = {"oo": "R", "tc": "R", "oo_rank": "L", "tc_rank": "L"}
+        self.assertEqual(unsupported_roll_arms(arms), [])
+        params = _result_params(
+            lookback=900,
+            holdout=10,
+            folds=3,
+            y_min=DEFAULT_Y_MIN,
+            rank_max=DEFAULT_RANK_MAX,
+            top_n=10,
+            arms=arms,
+        )
+        self.assertEqual(params["y_min"], 0.3)
+        self.assertEqual(params["rank_max"], 6)
+        self.assertEqual(params["oo_backend"], "ridge")
+        self.assertEqual(params["tc_backend"], "ridge")
+        self.assertEqual(params["oo_rank_backend"], "lambdarank")
+        self.assertEqual(params["tc_rank_backend"], "lambdarank")
+        self.assertEqual(unsupported_roll_arms({**arms, "oo": "T"}), ["oo=T"])
+
+    def test_return_head_uses_ridge_when_rebalance_arm_is_r(self):
+        from core.research import roll_gate as rg
+
+        sentinel = object()
+        with mock.patch(
+            "core.research.oo_model_compact.fit_oo_ridge_matrix",
+            return_value=(sentinel, {"success": True}),
+        ) as fit_ridge, mock.patch.object(rg, "_fit_oo_lgb") as fit_lgb:
+            days = []
+            for i in range(20):
+                days.append(
+                    {
+                        "date": f"2026-01-{i+1:02d}",
+                        "names": ["f0", "f1"],
+                        "X": __import__("numpy").ones((5, 2), dtype="float32"),
+                        "ys": [0.1, 0.2, -0.1, 0.0, 0.3],
+                    }
+                )
+            backend, model = rg._fit_return_model(
+                days,
+                {d["date"] for d in days},
+                head="oo",
+                arm="R",
+                fit_end="2026-01-20",
+            )
+        self.assertEqual(backend, "ridge")
+        self.assertIs(model, sentinel)
+        self.assertTrue(fit_ridge.called)
+        self.assertFalse(fit_lgb.called)
+
+    def test_rank_head_stays_lambdarank_when_rebalance_arm_is_l(self):
+        from core.research import roll_gate as rg
+
+        sentinel = {"success": True, "backend": "lambdarank"}
+        with mock.patch.object(rg, "_fit_rank_lambda", return_value=sentinel) as fit:
+            backend, model = rg._fit_rank_model(
+                [{"date": "2026-01-01"}],
+                {"2026-01-01"},
+                arm="L",
+            )
+        self.assertEqual(backend, "lambdarank")
+        self.assertIs(model, sentinel)
+        self.assertTrue(fit.called)
+
 
 if __name__ == "__main__":
     unittest.main()

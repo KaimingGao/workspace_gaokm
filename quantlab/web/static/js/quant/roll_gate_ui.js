@@ -124,6 +124,9 @@ export function installRollGateUi(q) {
       } else if (/OO\s*Ridge|oo\s*ridge/i.test(msg)) {
         label = "拟合 ŷ_oo";
         step = 1;
+      } else if (/oo\s*名次\s*Ridge|oo\s*rank\s*ridge/i.test(msg)) {
+        label = "拟合 oo 名次";
+        step = 2;
       } else if (/OO\s*Lambda|oo\s*lambda/i.test(msg)) {
         label = "拟合 oo LambdaRank";
         step = 2;
@@ -134,6 +137,9 @@ export function installRollGateUi(q) {
       ) {
         label = "拟合 ŷ_τc";
         step = 3;
+      } else if (/τc\s*名次\s*Ridge|tc\s*名次\s*Ridge|tc\s*rank\s*ridge/i.test(msg)) {
+        label = "拟合 τc 名次";
+        step = 4;
       } else if (/τc\s*Lambda|tc\s*lambda/i.test(msg)) {
         label = "拟合 τc LambdaRank";
         step = 4;
@@ -246,7 +252,7 @@ export function installRollGateUi(q) {
 
     const hint =
       phase.stage === "fit"
-        ? "单折 Ridge×2 + LambdaRank×2，常 10–20 分钟；心跳在刷新即未卡死"
+        ? "单折按调仓当前臂重训四头；心跳在刷新即未卡死"
         : phase.stage === "prep"
           ? "准备阶段：拉沪深300日线并建面板"
           : "";

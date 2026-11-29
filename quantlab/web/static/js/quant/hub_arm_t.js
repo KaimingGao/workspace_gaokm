@@ -79,7 +79,7 @@ const HEADS = [
     holdoutId: "quant-holdout-days-oo_rank",
     lookbackId: "quant-fit-lookback-oo_rank",
     lookback: 1000,
-    loss: "ranknet",
+    loss: "lambdarank",
     fullAoo: true,
   },
   {
@@ -91,7 +91,7 @@ const HEADS = [
     holdoutId: "quant-holdout-days-tc_rank",
     lookbackId: "quant-fit-lookback-tc_rank",
     lookback: 1000,
-    loss: "ranknet",
+    loss: "lambdarank",
     fullAtc: true,
   },
 ];
@@ -348,17 +348,80 @@ function paintCardMessage(spec, text) {
   root.hidden = !next;
 }
 
+function hubPoolRoot(section, tag) {
+  const host = tag === "T" ? "T" : "LR";
+  return section?.querySelector(`[data-hub-fields="${host}"] .yhat-tf-pool-picks`) || null;
+}
+
+function readHubPool(section, tag) {
+  const boxes = [...(hubPoolRoot(section, tag)?.querySelectorAll("[data-hub-pool]") || [])];
+  if (tag === "T") {
+    const picked = boxes.filter((el) => el.checked).map((el) => el.value);
+    if (picked.includes("pool") && picked.includes("hs300")) {
+      return { feature_set: "pool", train_stage: "chain" };
+    }
+    if (picked.includes("pool")) return { feature_set: "pool", train_stage: "pretrain" };
+    return { feature_set: "hs300", train_stage: "" };
+  }
+  const on = boxes.find((el) => el.checked);
+  return { feature_set: on?.value || "pool", train_stage: "" };
+}
+
+function poolChip(params) {
+  const stage = String(params?.train_stage || "");
+  const fs = String(params?.feature_set || "");
+  if (stage === "chain") return "大池→沪深300";
+  if (stage === "finetune" || fs === "hs300") return "沪深300";
+  if (stage === "pretrain" || fs === "pool") return "大池";
+  const n = Number(params?.pool_n);
+  if (n === 300) return "沪深300";
+  if (Number.isFinite(n) && n > 0) return "大池";
+  return "";
+}
+
+function applyHubPool(section, tag, params) {
+  const stage = String(params?.train_stage || "");
+  const fs = String(params?.feature_set || "");
+  if (tag === "T") {
+    const root = hubPoolRoot(section, "T");
+    if (!root) return;
+    const want = new Set();
+    if (stage === "chain") {
+      want.add("pool");
+      want.add("hs300");
+    } else if (stage === "pretrain" || fs === "pool") {
+      want.add("pool");
+    } else if (fs === "hs300" || Number(params?.pool_n) === 300) {
+      want.add("hs300");
+    } else if (params?.pool_n != null && params.pool_n !== "") {
+      want.add("pool");
+    }
+    if (!want.size) return;
+    root.querySelectorAll("[data-hub-pool]").forEach((el) => {
+      el.checked = want.has(el.value);
+    });
+    return;
+  }
+  if (fs !== "pool" && fs !== "hs300") return;
+  const el = hubPoolRoot(section, tag)?.querySelector(`[data-hub-pool="${fs}"]`);
+  if (el) el.checked = true;
+}
+
 function recipeParams(spec, role) {
   const section = sectionOf(spec.ui);
   const tag = arm(spec);
   const preset = defaultsFor(tag, spec.api);
+  const pool = readHubPool(section, tag);
+  const hs300Only = pool.feature_set === "hs300" && !pool.train_stage;
   const params = {
-    pool_n: sectionNum(section, "pool_n", readWatchingPoolLimit()),
+    pool_n: hs300Only ? 300 : readWatchingPoolLimit(),
     lookback: sectionNum(section, "lookback", preset.lookback),
     holdout_trading_days: role === "live" ? 0 : sectionNum(section, "holdout_trading_days", preset.holdout),
     arms: tag,
+    feature_set: pool.feature_set,
   };
   if (tag === "T") {
+    params.train_stage = pool.train_stage;
     params.d_model = sectionNum(section, "d_model", 128);
     params.nlayers = sectionNum(section, "nlayers", 2);
     params.nhead = 4;
@@ -370,8 +433,7 @@ function recipeParams(spec, role) {
     params.seq_feat_set = sectionRadio(section, "seq_feat_set", "seq_core");
     params.seq_len = sectionNum(section, "seq_len", 60);
     params.loss = spec.loss;
-    if (params.pool_n === 300) params.feature_set = "hs300";
-    params.lr = params.feature_set === "hs300" ? 0.0001 : 0.001;
+    params.lr = hs300Only ? 0.0001 : 0.001;
     if (spec.fullAoo) {
       params.full_aoo = true;
       params.factor_pack = "aoo_full";
@@ -380,10 +442,8 @@ function recipeParams(spec, role) {
       params.full_atc = true;
       params.factor_pack = "atc_full";
     }
-  } else {
-    const pool = section?.querySelector("[data-hub-pool]:checked");
-    params.feature_set = pool?.value || "pool";
-    if (tag === "R") params.ridge_alpha = sectionNum(section, "ridge_alpha", 1);
+  } else if (tag === "R") {
+    params.ridge_alpha = sectionNum(section, "ridge_alpha", 1);
   }
   if (spec.fullAtc) params.tau_end = readPrefixHm();
   return params;
@@ -638,11 +698,7 @@ function applyRecipeParams(spec, params) {
     if (el) el.checked = true;
   };
   pick("seq_feat_set", seqFeatValue(params.seq_feat_set));
-  const pool = String(params.feature_set || "");
-  if (pool === "pool" || pool === "hs300") {
-    const el = section.querySelector(`[data-hub-pool="${pool}"]`);
-    if (el) el.checked = true;
-  }
+  applyHubPool(section, String(params.arms || "T").toUpperCase(), params);
   const prefix = params.tau_end || params.tau_end_hm;
   if (spec.fullAtc && prefix) paintPrefixHm(prefix);
 }
@@ -650,12 +706,7 @@ function applyRecipeParams(spec, params) {
 function replayChips(params) {
   if (!params || typeof params !== "object") return [];
   const tag = String(params.arms || "T").toUpperCase();
-  const pool =
-    params.feature_set === "hs300"
-      ? "沪深300"
-      : params.feature_set === "pool"
-        ? "大池"
-        : params.pool_n;
+  const pool = poolChip(params);
   if (tag === "R" || tag === "L") {
     return [
       ["池子", pool],
@@ -684,7 +735,7 @@ function replayChips(params) {
                 : "";
   const sample = params.t_sample_pct;
   return [
-    ["池子", params.pool_n],
+    ["池子", poolChip(params)],
     ["训练窗", params.lookback],
     ["Holdout", params.holdout_trading_days],
     ["序列", dim],
@@ -1272,6 +1323,16 @@ export function installHubArmT() {
     }
   }
   for (const head of HZ_HEADS) wireHzArm(head);
+  page.addEventListener("change", (ev) => {
+    const box = ev.target;
+    if (!box?.matches?.('input[type="checkbox"][data-hub-pool]') || box.checked) return;
+    const host = box.closest("[data-hub-fields]");
+    if (host?.getAttribute("data-hub-fields") !== "T") return;
+    const any = box.closest(".yhat-tf-pool-picks")?.querySelector(
+      'input[type="checkbox"][data-hub-pool]:checked'
+    );
+    if (!any) box.checked = true;
+  });
   wireVersionDismiss();
   loadArms()
     .catch(() => {})

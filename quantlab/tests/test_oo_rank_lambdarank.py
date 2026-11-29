@@ -410,7 +410,7 @@ class TestRankLabels(unittest.TestCase):
             _resolve_z_clip,
         )
 
-        self.assertEqual(LAMBDARANK_TRUNCATION_LEVEL, 100)
+        self.assertEqual(LAMBDARANK_TRUNCATION_LEVEL, 30)
         self.assertEqual(LAMBDARANK_Z_CLIP, 3.0)
         self.assertGreaterEqual(LAMBDARANK_MIN_CHILD_SAMPLES, 40)
         self.assertGreaterEqual(LAMBDARANK_L2, 3.0)
@@ -423,7 +423,10 @@ class TestRankLabels(unittest.TestCase):
 
     @unittest.skipUnless(_has_lightgbm(), "lightgbm 未安装")
     def test_fit_stamps_truncation_and_z_clip(self):
-        from core.research.oo_rank_lambdarank import fit_lambdarank
+        from core.research.oo_rank_lambdarank import (
+            LAMBDARANK_TRUNCATION_LEVEL,
+            fit_lambdarank,
+        )
 
         days = _synth_days(8, 24)
         with _patch_rank_l2_as_batch():
@@ -433,11 +436,10 @@ class TestRankLabels(unittest.TestCase):
                 max_depth=2,
                 min_child_samples=1,
                 subsample=1.0,
-                truncation_level=100,
                 z_clip=3.0,
             )
         self.assertTrue(fit.get("success"), fit)
-        self.assertEqual(fit.get("lambdarank_truncation_level"), 100)
+        self.assertEqual(fit.get("lambdarank_truncation_level"), LAMBDARANK_TRUNCATION_LEVEL)
         self.assertEqual(fit.get("z_clip"), 3.0)
 
 

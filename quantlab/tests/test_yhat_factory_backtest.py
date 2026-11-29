@@ -26,6 +26,8 @@ from core.research.yhat_factory_backtest import (
     normalize_backtest_rules,
     run_factory_backtest,
     save_factory_rules,
+    score_enabled_replay_heads,
+    score_open_window,
     simulate_scored_days,
     stamp_day_ranks,
     start_factory_backtest,
@@ -179,7 +181,7 @@ class TestFactoryBacktestSuite(unittest.TestCase):
         self.assertEqual(suite["backend"], "ridge")
         self.assertEqual(suite["lookback"], 1000)
 
-    def test_seq_len_mismatch_rejected(self):
+    def test_seq_len_mismatch_kept_per_head(self):
         specs = [
             _spec("oo", "aoo_core"),
             _spec("tc", "atc_core"),
@@ -187,8 +189,145 @@ class TestFactoryBacktestSuite(unittest.TestCase):
             _spec("tc_rank", "atc_core"),
         ]
         specs[1]["fit_params"]["seq_len"] = 40
-        with self.assertRaises(ValueError):
-            check_suite(specs)
+        specs[3]["fit_params"]["seq_len"] = 40
+        suite = check_suite(specs)
+        self.assertIsNone(suite["seq_len"])
+        self.assertEqual(suite["specs"]["oo"]["fit_params"]["seq_len"], 20)
+        self.assertEqual(suite["specs"]["tc"]["fit_params"]["seq_len"], 40)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run_factory_backtest(
+                "BT",
+                suite["versions"],
+                days=[_day("2024-01-02", 1.0, 1.0, 10.0)],
+                suite=suite,
+                cfg=_cfg(),
+            )
+        text = buf.getvalue()
+        self.assertIn("序列长度 oo=20 tc=40 oo_rank=20 tc_rank=40", text)
+        self.assertIn("并盖住最长序列", text)
+
+    def test_open_window_builds_each_head_at_its_seq_len(self):
+        specs = [
+            _spec("oo", "aoo_full"),
+            _spec("tc", "atc_full"),
+            _spec("oo_rank", "aoo_full"),
+            _spec("tc_rank", "atc_full"),
+        ]
+        for spec in specs:
+            spec["fit_params"]["lookback"] = 30
+        specs[0]["fit_params"]["seq_len"] = 20
+        specs[1]["fit_params"]["seq_len"] = 80
+        specs[2]["fit_params"]["seq_len"] = 32
+        specs[3]["fit_params"]["seq_len"] = 40
+        suite = check_suite(specs)
+        seen = []
+        loaded = {}
+
+        def _bars(codes, lookback):
+            loaded["lookback"] = int(lookback)
+            return {"600000": [{"date": "2024-01-02", "open": 1.0, "close": 1.0}]}
+
+        def _full(stock_bars, head):
+            return SimpleNamespace(feature_names=["f"], X=np.ones((1, 1)), dates=["2024-01-02"], codes=["600000"])
+
+        def _seq(stock_bars, head, feat_set, seq_len, full, with_age=False):
+            seen.append((head, int(seq_len)))
+            return SimpleNamespace(n=1)
+
+        def _align(seq, panel):
+            fac = SimpleNamespace(
+                dates=["2024-01-02"],
+                codes=["600000"],
+                feature_names=["f"],
+                X=np.ones((1, 1)),
+            )
+            return seq, fac
+
+        with mock.patch(
+            "core.research.yhat_factory_backtest._watching_pool_codes",
+            return_value=["600000"],
+        ), mock.patch(
+            "scripts.run_yhat_transformer_holdout._load_bars",
+            side_effect=_bars,
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._full_factor_panel",
+            side_effect=_full,
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._factor_seq_panel",
+            side_effect=_seq,
+        ), mock.patch(
+            "core.research.yhat_transformer.factor_panel.align_seq_and_factor",
+            side_effect=_align,
+        ), mock.patch(
+            "scripts.run_yhat_transformer_holdout._drop_aligned_rows_without_cube",
+            side_effect=lambda seq, fac: (seq, fac),
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._scores_for_head",
+            return_value={},
+        ):
+            with self.assertRaises(ValueError):
+                score_open_window("T", suite)
+        self.assertEqual(loaded["lookback"], 80)
+        self.assertEqual(seen, [("oo", 20), ("tc", 80), ("oo_rank", 32), ("tc_rank", 40)])
+
+    def test_replay_keeps_each_head_seq_len(self):
+        specs = [
+            _spec("oo", "aoo_full"),
+            _spec("tc", "atc_full"),
+            _spec("oo_rank", "aoo_full"),
+            _spec("tc_rank", "atc_full"),
+        ]
+        specs[0]["fit_params"]["seq_len"] = 20
+        specs[1]["fit_params"]["seq_len"] = 40
+        specs[2]["fit_params"]["seq_len"] = 32
+        specs[3]["fit_params"]["seq_len"] = 50
+        seen = []
+
+        def _full(stock_bars, head):
+            return SimpleNamespace(
+                feature_names=["f"],
+                X=np.ones((1, 1)),
+                dates=["2024-01-02"],
+                codes=["600000"],
+            )
+
+        def _seq(stock_bars, head, feat_set, seq_len, full, with_age=False):
+            seen.append((head, int(seq_len)))
+            return SimpleNamespace(n=1)
+
+        def _align(seq, panel):
+            fac = SimpleNamespace(
+                dates=["2024-01-02"],
+                codes=["600000"],
+                feature_names=["f"],
+                X=np.ones((1, 1)),
+            )
+            return seq, fac
+
+        bars = {"600000": [{"date": "2024-01-02", "open": 1.0, "close": 1.0}]}
+        with mock.patch(
+            "core.research.yhat_factory_backtest.enabled_replay_specs",
+            return_value=specs,
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._full_factor_panel",
+            side_effect=_full,
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._factor_seq_panel",
+            side_effect=_seq,
+        ), mock.patch(
+            "core.research.yhat_transformer.factor_panel.align_seq_and_factor",
+            side_effect=_align,
+        ), mock.patch(
+            "scripts.run_yhat_transformer_holdout._drop_aligned_rows_without_cube",
+            side_effect=lambda seq, fac: (seq, fac),
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._scores_for_head",
+            return_value={},
+        ):
+            table = score_enabled_replay_heads(bars)
+        self.assertEqual(seen, [("oo", 20), ("tc", 40), ("oo_rank", 32), ("tc_rank", 50)])
+        self.assertEqual(table["by_day"], {})
 
     def test_sample_mismatch_rejected(self):
         specs = [
@@ -993,10 +1132,13 @@ class TestMixBacktest(unittest.TestCase):
         specs[0]["fit_params"]["seq_len"] = 20
         suite = check_mix(specs)
         self.assertEqual(suite["rank_blend"], "raw")
+        self.assertEqual(suite["seq_len"], 20)
         specs[2] = _mix_spec("oo_rank", "aoo_full", "transformer", "T", sample=10.0)
         specs[2]["fit_params"]["seq_len"] = 32
-        with self.assertRaises(ValueError):
-            check_mix(specs)
+        suite = check_mix(specs)
+        self.assertIsNone(suite["seq_len"])
+        self.assertEqual(suite["specs"]["oo"]["fit_params"]["seq_len"], 20)
+        self.assertEqual(suite["specs"]["oo_rank"]["fit_params"]["seq_len"], 32)
 
     def test_factor_seq_width_follows_family(self):
         specs = [

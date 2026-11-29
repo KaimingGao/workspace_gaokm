@@ -185,8 +185,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertEqual(oo["loss"], "mse")
         self.assertTrue(any("loss:" in w and "mae→mse" in w for w in warns))
         oo_rank, rank_warns = harden_fit_params("oo_rank", {"loss": "mae"})
-        self.assertEqual(oo_rank["loss"], "ranknet")
-        self.assertTrue(any("mae→ranknet" in w for w in rank_warns))
+        self.assertEqual(oo_rank["loss"], "lambdarank")
+        self.assertTrue(any("mae→lambdarank" in w for w in rank_warns))
         from core.research.yhat_tf_desk import factory_scope
 
         with factory_scope("L"):
@@ -1310,8 +1310,8 @@ class TestYhatTfDesk(unittest.TestCase):
                     st0["scheme"]["per_head"]["oo_rank"]["script"] or "",
                 )
                 self.assertEqual(st0["scheme"]["per_head"]["oo"]["loss"], "mse")
-                self.assertEqual(st0["scheme"]["per_head"]["oo_rank"]["loss"], "ranknet")
-                self.assertEqual(st0["scheme"]["per_head"]["tc_rank"]["loss"], "ranknet")
+                self.assertEqual(st0["scheme"]["per_head"]["oo_rank"]["loss"], "lambdarank")
+                self.assertEqual(st0["scheme"]["per_head"]["tc_rank"]["loss"], "lambdarank")
                 st_l = desk_status(factory="L")
                 self.assertEqual(st_l["package"], "yhat_l")
                 self.assertEqual(st_l["scheme"]["per_head"]["oo"]["loss"], "l2")
@@ -2129,7 +2129,7 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertNotIn('data-arm="A"', html)
         self.assertIn('data-param="loss"', html)
         self.assertIn("<option value=\"mse\"", html)
-        self.assertNotIn("<option value=\"lambdarank\"", html_t)
+        self.assertIn("<option value=\"lambdarank\"", html_t)
         self.assertNotIn("<option value=\"smooth_l1\"", html)
         self.assertIn("open[T]→open[T+1] · mse", html)
         self.assertIn("price[τ]→close[T] · mse", html)
@@ -2223,7 +2223,7 @@ class TestYhatTfPageWiring(unittest.TestCase):
             hub_js_src,
         )
         self.assertEqual(hub_js_src.count('loss: "mse"'), 2)
-        self.assertEqual(hub_js_src.count('loss: "ranknet"'), 2)
+        self.assertEqual(hub_js_src.count('loss: "lambdarank"'), 2)
         # 四头字段对齐：模型 d_model/layers/loss · 训练 batch/epochs/T采样%；仅 τc* 多 tau_end
         # nhead/mlp/dropout/lr 不进页面（CLI/草稿可配）
         self.assertIn("T采样%", html)
@@ -2262,8 +2262,12 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertNotIn("function readArms", js_src)
         self.assertNotIn("function applyArms", js_src)
         self.assertNotIn("function parseArms", js_src)
-        self.assertIn("CS rank · RankNet+ListNet", html)
-        self.assertEqual(html.count('option value="ranknet" selected>ranknet</option>'), 2)
+        self.assertIn("CS rank · LambdaRank", html)
+        self.assertNotIn("LambdaRank+ListNet", html)
+        self.assertNotIn("vs Arm·L", html)
+        self.assertNotIn("Gate · Arm·L", html)
+        self.assertNotIn("Gate · Δcs_rank_ic", html)
+        self.assertEqual(html.count('option value="lambdarank" selected>lambdarank</option>'), 2)
         self.assertEqual(html.count('option value="mse" selected>mse</option>'), 2)
         for head in ("oo", "tc", "oo_rank", "tc_rank"):
             panel = html.split(f'data-head-panel="{head}"', 1)[1].split(
@@ -2281,7 +2285,7 @@ class TestYhatTfPageWiring(unittest.TestCase):
                 "seq_len",
             ):
                 self.assertIn(f'data-param="{key}"', panel, msg=f"{head}.{key}")
-            want_loss = "ranknet" if head.endswith("_rank") else "mse"
+            want_loss = "lambdarank" if head.endswith("_rank") else "mse"
             self.assertIn(
                 f'<option value="{want_loss}" selected>{want_loss}</option>',
                 panel,
@@ -2327,8 +2331,8 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertIn("再点一次展开全部四头", yhat_js)
         self.assertIn('viewMode = "all"', yhat_js)
         self.assertNotIn("yhat-tf-toggle-view", yhat_js)
-        self.assertIn("ranknet（+α·ListNet）", yhat_js)
-        self.assertIn('return "ranknet"', yhat_js)
+        self.assertIn("排序 lambdarank", yhat_js)
+        self.assertIn('return "lambdarank"', yhat_js)
         self.assertIn("function currentFitMetrics", yhat_js)
         self.assertIn("function setFitInfoNote", yhat_js)
         self.assertIn(

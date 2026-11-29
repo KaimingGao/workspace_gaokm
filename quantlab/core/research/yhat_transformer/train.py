@@ -11,7 +11,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from core.research.yhat_transformer.fit_curve import append_fit_curve, finite_num
+from core.research.oo_rank_lambdarank import LAMBDARANK_TRUNCATION_LEVEL
+from core.research.yhat_transformer.fit_curve import (
+    RANK_VAL_NDCG_TIE,
+    append_fit_curve,
+    finite_num,
+    val_score_mark,
+)
 from core.research.yhat_transformer.heads import (
     ARM_T_BATCH,
     ARM_T_BATCH_MAX,
@@ -190,10 +196,9 @@ def _iter_group_batches(
         yield bucket
 
 
-# Holdout / val 的 NDCG@K；与卡片第三格同口径（训练损失已不用 ΛRank）。
+# Holdout / val 的 NDCG@K；与卡片第三格同口径。训练截断与 Arm·L 同一常量。
 _NDCG_AT_K = 30
-# RankNet：每人约抽这么多对手（有放回有序对），日上限 n(n−1)。
-_DEFAULT_RANKNET_PAIR_MULT = 100
+_LAMBDARANK_TRUNCATION = LAMBDARANK_TRUNCATION_LEVEL
 
 
 def _uniq_days(dates_batch: Sequence[str]) -> List[str]:
@@ -222,14 +227,21 @@ def _regression_batch_loss(pred, yb):
     return torch.nn.functional.mse_loss(pred, yb, reduction="mean")
 
 
-def _ranknet_group_loss(
-    pred, yb, *, pair_mult: int = _DEFAULT_RANKNET_PAIR_MULT
-):
-    """一天一组的 RankNet：无权重 pairwise logistic。
+def _lambdarank_group_loss(pred, yb, *, truncation: int = _LAMBDARANK_TRUNCATION):
+    """一天一组的 LambdaRank 成对损失（返回整天归一化后的和）。
 
-    ``ℓ = softplus(−sign(y_i−y_j)·(ŷ_i−ŷ_j))``，对抽样 pair 取均值。
-    每名大约抽 ``pair_mult`` 个对手（``j≠i``，有放回，不去重）；
-    跳过 ``y`` 相等的对。不按 ΔNDCG 加权，低信噪下比 LambdaRank 稳。
+    标签按收益排成稠密名次 ``0..n-1``（收益高 = 名次高）。``w_ij`` 用当前分数的名次断开梯度，
+    只沿 ``ŷ_i - ŷ_j`` 反传。一对里至少有一个落在当前前 ``truncation`` 名才计入；
+    外层从高到低扫这些位置，只和更靠后的位置配对，每对只算一次。
+
+    鲁棒性对齐 LightGBM ``lambdarank_norm``（默认开）：整天 λ 质量乘
+    ``log2(1+S)/S``。IDCG 只用前 ``truncation`` 名，尾部不稀释头部。
+    反方向且分差已经很大时，softplus 的梯度停在满强度附近，不再用
+    ``|分数差|`` 把大错压没。
+
+    不再除以 pair 数。``S`` 已经随截面宽度涨，``log2(1+S)/S`` 把整天梯度压到
+    ``O(log S)``。A 股一日约 1500 只、截断 30 时 pair 约 4.4e4，再取平均会把
+    loss 和参数梯度压没。
     """
     torch = _require_torch()
     finite = torch.isfinite(pred) & torch.isfinite(yb)
@@ -239,22 +251,37 @@ def _ranknet_group_loss(
         pred = pred[finite]
         yb = yb[finite]
     n = int(pred.shape[0])
-    if n < 2:
-        return pred.sum() * 0.0
-    mult = max(1, int(pair_mult))
-    n_pairs = min(mult * n, n * (n - 1))
-    i = torch.randint(0, n, (n_pairs,), device=pred.device)
-    j = torch.randint(0, n - 1, (n_pairs,), device=pred.device)
-    j = j + (j >= i).to(dtype=j.dtype)
-    diff_y = yb.index_select(0, i) - yb.index_select(0, j)
-    keep = diff_y != 0
-    if int(keep.sum().item()) < 1:
-        return pred.sum() * 0.0
-    i = i[keep]
-    j = j[keep]
-    sign = torch.sign(yb.index_select(0, i) - yb.index_select(0, j))
-    oriented = sign * (pred.index_select(0, i) - pred.index_select(0, j))
-    return torch.nn.functional.softplus(-oriented).mean()
+    k = max(1, min(int(truncation), n))
+    # 稠密名次：argsort 升序，收益最高的名次是 n-1。平局按原序相邻排开，与 Arm·L 一致。
+    order_y = torch.argsort(yb.detach(), stable=True)
+    ranks = torch.empty(n, dtype=pred.dtype, device=pred.device)
+    ranks[order_y] = torch.arange(n, dtype=pred.dtype, device=pred.device)
+    order = torch.argsort(pred.detach(), descending=True, stable=True)
+    pos = torch.arange(n, dtype=pred.dtype, device=pred.device)
+    discount = 1.0 / torch.log2(pos + 2.0)
+    # LightGBM CalMaxDCGAtK(truncation)：理想名次只累加前 k 个位置。
+    ideal_gain = torch.arange(n - 1, n - 1 - k, -1, dtype=pred.dtype, device=pred.device)
+    idcg = (ideal_gain * discount[:k]).sum().clamp_min(1e-6)
+    s_i = pred[order[:k]].unsqueeze(1)
+    s_j = pred[order].unsqueeze(0)
+    r_i = ranks[order[:k]].unsqueeze(1)
+    r_j = ranks[order].unsqueeze(0)
+    d_i = discount[:k].unsqueeze(1)
+    d_j = discount.unsqueeze(0)
+    sign = torch.sign(r_i - r_j)
+    oriented = sign * (s_i - s_j)
+    weight = ((r_i - r_j).abs() * (d_i - d_j).abs() / idcg).detach()
+    pair = torch.nn.functional.softplus(-oriented) * weight
+    j_pos = pos.unsqueeze(0)
+    i_pos = pos[:k].unsqueeze(1)
+    keep = j_pos > i_pos
+    pair = pair.masked_fill(~keep, 0.0)
+    # sum |λ| 的对数压缩。分母断开，不把归一化本身再求导。
+    sig = torch.sigmoid(-oriented.detach())
+    mass = (weight * sig).masked_fill(~keep, 0.0).sum() * 2.0
+    if float(mass.detach()) > 0.0:
+        pair = pair * (torch.log2(1.0 + mass) / mass).detach()
+    return pair.sum()
 
 
 def _listnet_group_loss(
@@ -338,30 +365,22 @@ def _regression_fused_batch_loss(
     return mse + w * ln
 
 
-def _ranknet_batch_loss(
-    pred,
-    yb,
-    dates_batch: Sequence[str],
-    *,
-    pair_mult: int = _DEFAULT_RANKNET_PAIR_MULT,
-):
-    """排序头 RankNet：按日算再对日取均值。"""
+def _rank_batch_loss(pred, yb, dates_batch: Sequence[str]):
+    """排序头的 LambdaRank 项。只比较名次，不拟合分数数值，也不减日内均值。"""
     torch = _require_torch()
     if pred.numel() <= 1:
         return pred.sum() * 0.0
     uniq = _uniq_days(dates_batch)
     if len(uniq) <= 1:
-        return _ranknet_group_loss(pred, yb, pair_mult=pair_mult)
+        return _lambdarank_group_loss(pred, yb)
     losses = []
     for d in uniq:
         idx = _day_row_index(dates_batch, d).to(device=pred.device)
         if int(idx.numel()) < 2:
             continue
         losses.append(
-            _ranknet_group_loss(
-                pred.index_select(0, idx),
-                yb.index_select(0, idx),
-                pair_mult=pair_mult,
+            _lambdarank_group_loss(
+                pred.index_select(0, idx), yb.index_select(0, idx)
             )
         )
     if not losses:
@@ -377,49 +396,38 @@ def _rank_fused_batch_loss(
     listnet_weight: float,
     tau_y: float = 1.5,
     tau_s: float = 1.5,
-    pair_mult: int = _DEFAULT_RANKNET_PAIR_MULT,
 ):
-    """排序融合：``RankNet + α·ListNet``（按日）。
+    """排序融合：``LambdaRank + α·ListNet``（按日）。
 
-    RankNet 为主；ListNet 辅助（默认 α=0.1）。``α=0`` 纯 RankNet。
-    不再用稠密名次 MSE / 凸组合 (1-α)·ListNet+α·RankNet。
+    默认 α=0，只留 LambdaRank。α>0 才加 ListNet（τ 默认 1.5）。
     """
-    rn = _ranknet_batch_loss(
-        pred, yb, dates_batch, pair_mult=pair_mult
-    )
+    lr = _rank_batch_loss(pred, yb, dates_batch)
     w = float(listnet_weight)
     if w != w or w <= 0.0:
-        return rn
+        return lr
     ln = _listnet_batch_loss(
         pred, yb, dates_batch, tau_y=tau_y, tau_s=tau_s
     )
-    return rn + w * ln
+    return lr + w * ln
 
 
 def _resolve_loss(
     loss: Optional[str], *, task_type: Optional[str] = None
 ) -> str:
-    """Arm·T：回归锁 ``mse``；排序锁 ``ranknet``（旧 listnet/lambdarank/rank_mse 收回）。"""
+    """Arm·T：回归锁 ``mse``；排序锁 ``lambdarank``。"""
     name = str(loss or "mse").strip().lower()
-    if str(task_type or "").strip().lower() == "rank":
-        return "ranknet"
-    if name in ("listnet", "ranknet", "lambdarank", "rank_mse"):
-        return "ranknet"
+    if str(task_type or "").strip().lower() == "rank" or name == "lambdarank":
+        return "lambdarank"
     return "mse"
 
 
 def _is_rank_task(
     *, task_type: Optional[str] = None, loss: Optional[str] = None
 ) -> bool:
-    """排序语义：优先 ``task_type=rank``；兼容旧 ``listnet`` / ``lambdarank`` / ``rank_mse``。"""
+    """排序语义：``task_type=rank`` 或 ``loss=lambdarank``。"""
     if str(task_type or "").strip().lower() == "rank":
         return True
-    return str(loss or "").strip().lower() in (
-        "lambdarank",
-        "rank_mse",
-        "listnet",
-        "ranknet",
-    )
+    return str(loss or "").strip().lower() == "lambdarank"
 
 
 def _parse_nonneg_float(raw: Any, default: float = 0.0) -> float:
@@ -432,9 +440,9 @@ def _parse_nonneg_float(raw: Any, default: float = 0.0) -> float:
     return max(0.0, w)
 
 
-# 回归：MSE + 0.1·ListNet。排序：RankNet + 0.1·ListNet（升温 τ=1.5）。
-_DEFAULT_LISTNET_WEIGHT = 0.1
-_DEFAULT_RANK_LISTNET_WEIGHT = 0.1
+# 回归：纯 MSE。排序：纯 LambdaRank（截断 30）。显式权重大于 0 才加 ListNet。
+_DEFAULT_LISTNET_WEIGHT = 0.0
+_DEFAULT_RANK_LISTNET_WEIGHT = 0.0
 _DEFAULT_RANK_LISTNET_TAU = 1.5
 
 
@@ -444,7 +452,7 @@ def _resolve_listnet_weight(
     """回归头 ListNet 辅助权重 λ≥0。
 
     优先函数入参；否则 ``TRANSFORMER_LISTNET_WEIGHT``；
-    再否则默认 ``0.1``。显式 ``0`` 可退回纯 MSE。
+    再否则默认 ``0``（纯 MSE）。显式大于 0 才加 ListNet。
     """
     if listnet_weight is not None:
         return _parse_nonneg_float(listnet_weight, _DEFAULT_LISTNET_WEIGHT)
@@ -457,10 +465,9 @@ def _resolve_listnet_weight(
 def _resolve_rank_listnet_weight(
     rank_listnet_weight: Optional[float] = None,
 ) -> float:
-    """排序融合里 ListNet 辅助权重 α≥0；默认 0.1。
+    """排序融合里 ListNet 辅助权重 α≥0；默认 0（纯 LambdaRank）。
 
-    ``L = RankNet + α·ListNet``。``TRANSFORMER_RANK_LISTNET_WEIGHT`` 可覆盖；
-    显式 ``0`` 退回纯 RankNet。
+    ``L = LambdaRank + α·ListNet``。``TRANSFORMER_RANK_LISTNET_WEIGHT`` 可覆盖。
     """
     if rank_listnet_weight is not None:
         return _parse_nonneg_float(
@@ -670,13 +677,16 @@ def train_arm_t(
     """Arm·T 训练（固定调用方 seed，默认 42）。
 
     默认从训练日历末尾切 val（``val_frac`` 钳 5%–10%）。选权：回归头看 val
-    ``mse``（越小越好），排序头看 val ``NDCG@30``（越大越好）；``patience>0``
-    时早停。``holdout_idx`` 每个 epoch ``no_grad`` 打指标，不反传、不选权重。
-    无 val 时退回 ``save=last``。
-    回归：``MSE + λ·ListNet``（λ=0.1）。排序：``RankNet + α·ListNet(τ)``
-    （α=0.1，τ=1.5；可用 ``rank_listnet_weight`` / ``rank_listnet_tau`` /
-    环境变量覆盖）。带 ListNet 或排序都按整日组 batch。``bias`` 与
-    LayerNorm 的 weight 不进权重衰减。
+    ``mse``（越小越好），排序头看 val ``NDCG@30``（越大越好）。排序回撤小于
+    ``RANK_VAL_NDCG_TIE`` 仍留下较新一轮，历史最高不往下调；差过该值才计入
+    ``patience``。``patience>0`` 时早停。``holdout_idx`` 每个 epoch
+    ``no_grad`` 打指标，不反传、不选权重。无 val 时退回 ``save=last``。
+    回归：纯 MSE。``listnet_weight`` / ``TRANSFORMER_LISTNET_WEIGHT`` >0
+    时才加 ListNet。排序：纯 LambdaRank（截断前 30，
+    ``|ΔNDCG|`` 加权，不采样）。``rank_listnet_weight`` /
+    ``TRANSFORMER_RANK_LISTNET_WEIGHT`` >0 时才加 ListNet（τ 默认 1.5）。
+    带 ListNet 或排序都按整日组 batch。``bias`` 与 LayerNorm 的 weight
+    不进权重衰减。
     """
     torch = _require_torch()
     from core.research.yhat_transformer.model import (
@@ -860,15 +870,14 @@ def train_arm_t(
         log_every = 0
     if log_every <= 0:
         log_every = 10
-    rank_pair_mult = int(_DEFAULT_RANKNET_PAIR_MULT) if rank_task else 0
     if rank_task:
         if rank_listnet_w > 0.0:
             loss_note = (
-                f"ranknet+listnetλ={rank_listnet_w:g} τ={listnet_tau:g} "
-                f"pair={rank_pair_mult}"
+                f"lambdarank+listnetλ={rank_listnet_w:g} τ={listnet_tau:g} "
+                f"trunc={_LAMBDARANK_TRUNCATION}"
             )
         else:
-            loss_note = f"ranknet pair={rank_pair_mult}"
+            loss_note = f"lambdarank trunc={_LAMBDARANK_TRUNCATION}"
     elif listnet_w > 0.0:
         loss_note = f"mse+listnetλ={listnet_w:g}"
     else:
@@ -1215,21 +1224,24 @@ def train_arm_t(
             score_src = "none"
         tag = "save=last"
         if select_on_val:
-            if math.isfinite(score) and score > best_score + 1e-5:
-                best_score = float(score)
+            tie = float(RANK_VAL_NDCG_TIE) if score_src == "ndcg30" else 0.0
+            mark = val_score_mark(score, best_score, tie=tie)
+            if mark in ("best", "tie"):
+                if mark == "best":
+                    best_score = float(score)
+                    best_mse = float(mse_score) if math.isfinite(mse_score) else None
+                    best_ndcg30 = (
+                        float(ndcg_score) if math.isfinite(ndcg_score) else None
+                    )
                 best_epoch = int(ep)
                 best_rank_ic = (
                     float(rank_ic_score) if math.isfinite(rank_ic_score) else None
-                )
-                best_mse = float(mse_score) if math.isfinite(mse_score) else None
-                best_ndcg30 = (
-                    float(ndcg_score) if math.isfinite(ndcg_score) else None
                 )
                 bad = 0
                 best_state = {
                     k: v.detach().cpu().clone() for k, v in model.state_dict().items()
                 }
-                tag = f"*best({score_src})"
+                tag = f"*best({score_src})" if mark == "best" else f"tie({score_src})"
             else:
                 bad += 1
                 tag = (
@@ -1352,7 +1364,7 @@ def train_arm_t(
         "listnet_weight": float(listnet_w) if not rank_task else None,
         "rank_listnet_weight": float(rank_listnet_w) if rank_task else None,
         "rank_listnet_tau": float(listnet_tau) if rank_task else None,
-        "ranknet_pair_mult": int(rank_pair_mult) if rank_task else None,
+        "lambdarank_truncation": int(_LAMBDARANK_TRUNCATION) if rank_task else None,
         "ndcg_k": int(_NDCG_AT_K) if rank_task else None,
         "global_step": int(global_step),
         "save": save_mode,

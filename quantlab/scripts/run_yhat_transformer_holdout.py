@@ -32,14 +32,16 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-# 排序 Arm·L：truncation=30，120 棵，深度 5，叶子 32，subsample=0.85，colsample=0.9，L2=1。
+# 排序 Arm·L：截断用 LAMBDARANK_TRUNCATION_LEVEL，120 棵，深度 5，叶子 32，
+# subsample=0.85，colsample=0.9，L2=1。
+from core.research.oo_rank_lambdarank import LAMBDARANK_TRUNCATION_LEVEL as _ARM_L_RANK_TRUNCATION
+
 _ARM_L_RANK_N_ESTIMATORS = 120
 _ARM_L_RANK_MAX_DEPTH = 5
 _ARM_L_RANK_NUM_LEAVES = 32
 _ARM_L_RANK_SUBSAMPLE = 0.85
 _ARM_L_RANK_COLSAMPLE = 0.9
 _ARM_L_RANK_L2 = 1.0
-_ARM_L_RANK_TRUNCATION = 30
 
 
 def _parse_codes(raw: Optional[str]) -> Optional[List[str]]:
@@ -1734,6 +1736,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         "listnet_weight": report.get("listnet_weight"),
         "rank_listnet_weight": report.get("rank_listnet_weight"),
         "rank_listnet_tau": report.get("rank_listnet_tau"),
+        "lambdarank_truncation": report.get("lambdarank_truncation"),
         **span,
     }
     if report.get("ndcg_k") is not None:
@@ -2107,7 +2110,7 @@ def main() -> int:
         "--head",
         type=str,
         default="oo",
-        help="oo|tc|oo_rank|tc_rank；Arm·T 回归/排序默认再融 ListNet（见 train.py）",
+        help="oo|tc|oo_rank|tc_rank",
     )
     p.add_argument(
         "--tau-end",
@@ -2238,7 +2241,7 @@ def _run_holdout(args: argparse.Namespace) -> int:
     args.factory = factory
     from core.research.yhat_tf_desk import loss_for_factory
 
-    # 日志和 Arm·T 训练都读这一份。L=l2/lambdarank，R=ridge；T 回归 mse、排序 RankNet+α·ListNet。
+    # 日志和 Arm·T 训练都读这一份。L=l2/lambdarank，R=ridge；T 回归 mse、排序 lambdarank。
     args.loss = loss_for_factory(head_spec, "T" if factory == "LT" else factory)
     if "T" in arms:
         from core.research.yhat_tf_desk import resolve_arm_t_lr

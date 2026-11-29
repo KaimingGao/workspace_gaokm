@@ -1,8 +1,11 @@
 """滚动验证（研究枢纽）：沪深300 walk-forward 相对分闸门，不写模型。
 
 宇宙 = 沪深300成分，不用大池（股票分档已下线，不再切 A 档）。
-OO：ŷ_oo>y_min 且 oo 当天名次 < rank_max，按名次最多取 top_n
-τc：ŷ_τc>y_min 且 τc 当天名次 < rank_max（开盘钟），按名次最多取 top_n
+模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
+``fit_oo_ridge_matrix``，ŷ_τc 同 ``fit_keepall_ridge_matrix``），Arm·L 用 LightGBM。
+排序头 Arm·L 用 LambdaRank，Arm·R 用日内稠密名次的 Ridge。每折在 fit_end 前重训。
+门槛不跟 fuse：OO 看 ŷ_oo>y_min 且 oo 当天名次 < rank_max；τc 看 ŷ_τc>y_min
+且 τc 当天名次 < rank_max（开盘钟）。按名次最多取 top_n。
 名次 1 = 排序分最高。有仓日收益 = 入选等权均值；命中 = 等权收益 > 0。
 
 默认 lookback=900、holdout=10、folds=3、y_min=0.3、rank_max=6、top_n=10。
@@ -19,7 +22,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -241,13 +244,112 @@ def _stack_days(
     return np.vstack(xs), np.asarray(ys, dtype=np.float64), names, dates
 
 
+def _rebalance_arms() -> Dict[str, str]:
+    """调仓四头当前臂。滚动验证每折按这套重训，不读已经落盘的权重。"""
+    from core.research.yhat_hub_arms import HEADS, read_hub_arms
+
+    raw = read_hub_arms()
+    return {h: str(raw.get(h) or "") for h in HEADS}
+
+
+def _return_backend(arm: str) -> str:
+    a = str(arm or "").strip().upper()
+    if a == "R":
+        return "ridge"
+    if a == "L":
+        return "lightgbm"
+    return ""
+
+
+def _rank_backend(arm: str) -> str:
+    a = str(arm or "").strip().upper()
+    if a == "L":
+        return "lambdarank"
+    if a == "R":
+        return "ridge"
+    return ""
+
+
+def unsupported_roll_arms(arms: Mapping[str, Any]) -> List[str]:
+    """Arm·T 不在这条 walk-forward 里拟合。返回 ``head=arm``。"""
+    bad: List[str] = []
+    for head in ("oo", "tc"):
+        if not _return_backend(str(arms.get(head) or "")):
+            bad.append(f"{head}={arms.get(head)}")
+    for head in ("oo_rank", "tc_rank"):
+        if not _rank_backend(str(arms.get(head) or "")):
+            bad.append(f"{head}={arms.get(head)}")
+    return bad
+
+
+def _result_params(
+    *,
+    lookback: int,
+    holdout: int,
+    folds: int,
+    y_min: float,
+    rank_max: int,
+    top_n: int,
+    arms: Mapping[str, str],
+) -> Dict[str, Any]:
+    return {
+        "lookback": lookback,
+        "holdout": holdout,
+        "folds": folds,
+        "y_min": y_min,
+        "rank_max": rank_max,
+        "top_n": top_n,
+        "universe": "hs300",
+        "embargo": 1,
+        "arms": {h: arms.get(h) for h in ("oo", "tc", "oo_rank", "tc_rank")},
+        "oo_backend": _return_backend(arms.get("oo") or ""),
+        "tc_backend": _return_backend(arms.get("tc") or ""),
+        "oo_rank_backend": _rank_backend(arms.get("oo_rank") or ""),
+        "tc_rank_backend": _rank_backend(arms.get("tc_rank") or ""),
+        "tc_clock": "open",
+    }
+
+
+def _return_fit_label(head: str, backend: str) -> str:
+    name = "oo" if head == "oo" else "τc"
+    if backend == "ridge":
+        return f"{name} Ridge"
+    return f"{name} LightGBM"
+
+
+def _rank_fit_label(head: str, backend: str) -> str:
+    name = "oo" if head == "oo" else "τc"
+    if backend == "ridge":
+        return f"{name} 名次 Ridge"
+    return f"{name} LambdaRank"
+
+
+def _theme_day_weights(x: np.ndarray, names: Sequence[str]) -> Optional[np.ndarray]:
+    """ŷ_τc Ridge 的主题日权重。没有 ``z_τc_theme_day`` 列则等权。"""
+    arr = np.asarray(x)
+    index = {str(n): i for i, n in enumerate(names)}
+    col_j = index.get("z_τc_theme_day")
+    if (
+        col_j is None
+        or arr.ndim != 2
+        or int(arr.shape[0]) == 0
+        or int(arr.shape[1]) != len(index)
+    ):
+        return None
+    col = np.asarray(arr[:, col_j], dtype=np.float64)
+    theme = np.isfinite(col) & (np.rint(col) == 1.0)
+    if not bool(theme.any()):
+        return None
+    return np.where(theme, 1.5, 1.0).astype(np.float64, copy=False)
+
+
 def _fit_tc_lgb(
     days: Sequence[dict],
     train_dates: Set[str],
     *,
     fit_end: str,
 ) -> Optional[Any]:
-    """ŷ_τc 收益头：内存 LightGBM（与生产同 backend；滚动闸不写盘）。"""
+    """ŷ_τc 收益头：Arm·L 时的内存 LightGBM。滚动闸不写盘。"""
     from core.research.tc_lgb import fit_tc_lgb_matrix
 
     use = [d for d in days if str(d.get("date") or "")[:10] in train_dates]
@@ -277,7 +379,7 @@ def _fit_oo_lgb(
     *,
     fit_end: str,
 ) -> Optional[Any]:
-    """ŷ_oo 收益头：内存 LightGBM（与生产同 backend）。"""
+    """ŷ_oo 收益头：Arm·L 时的内存 LightGBM。"""
     from core.research.oo_lgb import fit_oo_lgb_matrix
 
     use = [d for d in days if str(d.get("date") or "")[:10] in train_dates]
@@ -322,6 +424,150 @@ def _fit_rank_lambda(
     if not isinstance(fit, dict) or not fit.get("success"):
         return None
     return fit
+
+
+def _fit_return_model(
+    days: Sequence[dict],
+    train_dates: Set[str],
+    *,
+    head: str,
+    arm: str,
+    fit_end: str,
+) -> Tuple[str, Any]:
+    """按调仓臂拟合回归头。返回 ``(backend, model)``；失败时 backend 为空。"""
+    backend = _return_backend(arm)
+    if backend == "lightgbm":
+        model = (
+            _fit_tc_lgb(days, train_dates, fit_end=fit_end)
+            if head == "tc"
+            else _fit_oo_lgb(days, train_dates, fit_end=fit_end)
+        )
+        return ("lightgbm", model) if model is not None else ("", None)
+    if backend != "ridge":
+        return "", None
+    use = [d for d in days if str(d.get("date") or "")[:10] in train_dates]
+    if len(use) < 20:
+        return "", None
+    x, y, names, dates = _stack_days(use)
+    if x.shape[0] < 80 or not names:
+        return "", None
+    if head == "oo":
+        from core.research.oo_model_compact import fit_oo_ridge_matrix
+
+        model, report = fit_oo_ridge_matrix(
+            x,
+            y,
+            names,
+            horizon_days=1,
+            ridge_lambda=1.0,
+            min_samples=80,
+            fitted_as_of=fit_end,
+            row_dates=dates,
+            cross_section_zscore=True,
+        )
+        if model is None or not (isinstance(report, dict) and report.get("success")):
+            return "", None
+        return "ridge", model
+    from core.research.panel_matrix import fit_keepall_ridge_matrix
+
+    weights = _theme_day_weights(x, names)
+    fit = fit_keepall_ridge_matrix(
+        np.asarray(x, dtype=np.float64),
+        y,
+        names,
+        ridge_lambda=1.0,
+        sample_weights=None if weights is None else [float(v) for v in weights.tolist()],
+        row_dates=dates,
+        cross_section_zscore=True,
+    )
+    if not isinstance(fit, dict) or not fit.get("success"):
+        return "", None
+    return "ridge", fit
+
+
+def _predict_return(
+    backend: str,
+    head: str,
+    model: Any,
+    x: np.ndarray,
+    names: Sequence[str],
+    date: str,
+) -> List[Any]:
+    n = int(np.asarray(x).shape[0])
+    dates = [date] * n
+    idx = list(range(n))
+    if backend == "lightgbm":
+        if head == "oo":
+            from core.research.oo_lgb import predict_oo_lgb_matrix
+
+            return predict_oo_lgb_matrix(model, x, names, idx, row_dates=dates)
+        from core.research.tc_lgb import predict_tc_lgb_matrix
+
+        return predict_tc_lgb_matrix(model, x, names, idx, row_dates=dates)
+    if head == "oo":
+        from core.research.oo_model_compact import predict_oo_matrix
+
+        return predict_oo_matrix(model, x, names, idx, row_dates=dates)
+    from core.research.panel_matrix import predict_ridge_matrix
+
+    return predict_ridge_matrix(model, x, names, row_dates=dates)
+
+
+def _fit_rank_model(
+    days: Sequence[dict],
+    train_dates: Set[str],
+    *,
+    arm: str,
+) -> Tuple[str, Any]:
+    """按调仓臂拟合排序头。Ridge 包可直接交给 ``_predict_oo_rank_matrix``。"""
+    backend = _rank_backend(arm)
+    if backend == "lambdarank":
+        fit = _fit_rank_lambda(days, train_dates)
+        return ("lambdarank", fit) if fit is not None else ("", None)
+    if backend != "ridge":
+        return "", None
+    use = [d for d in days if str(d.get("date") or "")[:10] in train_dates]
+    if len(use) < 20:
+        return "", None
+    x, y, names, dates = _stack_days(use)
+    if x.shape[0] < 80 or not names:
+        return "", None
+    from core.research.materialize.cube_z import cs_z_matrix_prefer_cube
+    from core.research.oo_rank_lambdarank import LAMBDARANK_Z_CLIP
+    from core.research.yhat_ridge import dense_rank_targets, fit_ridge
+
+    xz = cs_z_matrix_prefer_cube(
+        np.asarray(x, dtype=np.float64), names, dates, clock="open"
+    )
+    clip = float(LAMBDARANK_Z_CLIP)
+    if clip > 0:
+        xz = np.clip(xz, -clip, clip)
+    xz = np.where(np.isfinite(xz), xz, 0.0)
+    local = list(range(int(y.shape[0])))
+    y_fit, fit_rows = dense_rank_targets(y, dates, local, min_names=8)
+    if len(fit_rows) < 24:
+        return "", None
+    ii = np.asarray(fit_rows, dtype=np.int64)
+    solved = fit_ridge(xz[ii], y_fit[ii], 1.0)
+    if solved is None:
+        return "", None
+    intercept, coef = solved
+    coef_map = {
+        names[j]: float(coef[j]) for j in range(len(names)) if np.isfinite(coef[j])
+    }
+    if not coef_map:
+        return "", None
+    return "ridge", {
+        "success": True,
+        "backend": "ridge",
+        "solver": "ridge",
+        "target": "rank",
+        "intercept": float(intercept),
+        "coefficients": coef_map,
+        "active_features": list(coef_map.keys()),
+        "feature_zscore": True,
+        "zscore_scope": "cross_section",
+    }
 
 
 def _pick_gated_top_n(
@@ -502,10 +748,8 @@ def _run_roll_gate(
     persist: bool = True,
     job_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    from core.research.oo_lgb import predict_oo_lgb_matrix
     from core.research.oo_rank_lambdarank import _predict_oo_rank_matrix
     from core.research.rank_day_panels import build_rank_day_panels
-    from core.research.tc_lgb import predict_tc_lgb_matrix
 
     from core.data.policy import BARS_DAILY_LOOKBACK
 
@@ -529,6 +773,37 @@ def _run_roll_gate(
         top_n = int(DEFAULT_TOP_N)
     top_n = max(1, min(100, top_n))
     run_id = str(job_id or "").strip() or None
+    arms = _rebalance_arms()
+    bad_arms = unsupported_roll_arms(arms)
+    if bad_arms:
+        err = "滚动验证只接调仓的 Ridge / LightGBM，当前臂无法拟合：" + ", ".join(bad_arms)
+        out = {"success": False, "error": err, "params": _result_params(
+            lookback=lb,
+            holdout=hold_n,
+            folds=n_folds,
+            y_min=y_min,
+            rank_max=rank_max,
+            top_n=top_n,
+            arms=arms,
+        )}
+        if run_id:
+            out["job_id"] = run_id
+        _set_progress(status="failed", message=err)
+        if persist:
+            try:
+                persist_last(out)
+            except Exception:  # noqa: BLE001
+                logger.debug("roll_gate arm persist failed", exc_info=True)
+        return out
+    params = _result_params(
+        lookback=lb,
+        holdout=hold_n,
+        folds=n_folds,
+        y_min=y_min,
+        rank_max=rank_max,
+        top_n=top_n,
+        arms=arms,
+    )
     need = lb + hold_n * n_folds + 40
 
     def _emit(cur: int, tot: int, msg: str) -> None:
@@ -624,31 +899,43 @@ def _run_roll_gate(
             continue
 
         t0 = time.time()
+        oo_be = _return_backend(arms.get("oo") or "")
+        tc_be = _return_backend(arms.get("tc") or "")
+        oo_rk_be = _rank_backend(arms.get("oo_rank") or "")
+        tc_rk_be = _rank_backend(arms.get("tc_rank") or "")
         _emit(
             fi + 1,
             n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 oo LightGBM fit_end={fit_end}…",
+            f"fold {fi + 1}/{n_folds} 拟合 {_return_fit_label('oo', oo_be)} fit_end={fit_end}…",
         )
-        oo_m = _fit_oo_lgb(oo_days, train_dates, fit_end=fit_end)
+        oo_be_fit, oo_m = _fit_return_model(
+            oo_days, train_dates, head="oo", arm=arms.get("oo") or "", fit_end=fit_end
+        )
         _emit(
             fi + 1,
             n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 oo LambdaRank…",
+            f"fold {fi + 1}/{n_folds} 拟合 {_rank_fit_label('oo', oo_rk_be)}…",
         )
-        oo_rk = _fit_rank_lambda(oo_days, train_dates)
+        oo_rk_fit, oo_rk = _fit_rank_model(
+            oo_days, train_dates, arm=arms.get("oo_rank") or ""
+        )
         _emit(
             fi + 1,
             n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 τc LightGBM…",
+            f"fold {fi + 1}/{n_folds} 拟合 {_return_fit_label('tc', tc_be)}…",
         )
-        tc_m = _fit_tc_lgb(tc_days, train_dates, fit_end=fit_end)
+        tc_be_fit, tc_m = _fit_return_model(
+            tc_days, train_dates, head="tc", arm=arms.get("tc") or "", fit_end=fit_end
+        )
         _emit(
             fi + 1,
             n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 τc LambdaRank…",
+            f"fold {fi + 1}/{n_folds} 拟合 {_rank_fit_label('tc', tc_rk_be)}…",
         )
-        tc_rk = _fit_rank_lambda(tc_days, train_dates)
-        if oo_m is None or oo_rk is None or tc_m is None or tc_rk is None:
+        tc_rk_fit, tc_rk = _fit_rank_model(
+            tc_days, train_dates, arm=arms.get("tc_rank") or ""
+        )
+        if not oo_be_fit or not oo_rk_fit or not tc_be_fit or not tc_rk_fit:
             fold_rows.append(
                 {
                     "fold": fi + 1,
@@ -679,9 +966,7 @@ def _run_roll_gate(
                 if n <= 0:
                     oo_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                 else:
-                    y_preds = predict_oo_lgb_matrix(
-                        oo_m, xx, names, list(range(n)), row_dates=[date] * n
-                    )
+                    y_preds = _predict_return(oo_be_fit, "oo", oo_m, xx, names, date)
                     rk_preds = _predict_oo_rank_matrix(oo_rk, od)
                     pick = _pick_gated_top_n(
                         od,
@@ -702,9 +987,7 @@ def _run_roll_gate(
                 if n <= 0:
                     tc_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                 else:
-                    y_preds = predict_tc_lgb_matrix(
-                        tc_m, xx, names, list(range(n)), row_dates=[date] * n
-                    )
+                    y_preds = _predict_return(tc_be_fit, "tc", tc_m, xx, names, date)
                     rk_preds = _predict_oo_rank_matrix(tc_rk, td)
                     pick = _pick_gated_top_n(
                         td,
@@ -730,15 +1013,7 @@ def _run_roll_gate(
         partial: Dict[str, Any] = {
             "success": False,
             "partial": True,
-            "params": {
-                "lookback": lb,
-                "holdout": hold_n,
-                "folds": n_folds,
-                "y_min": y_min,
-                "rank_max": rank_max,
-                "top_n": top_n,
-                "universe": "hs300",
-            },
+            "params": params,
             "window": {
                 "start": test_days[0],
                 "end": test_days[-1],
@@ -771,15 +1046,7 @@ def _run_roll_gate(
             "success": False,
             "error": err,
             "partial": bool(fold_rows),
-            "params": {
-                "lookback": lb,
-                "holdout": hold_n,
-                "folds": n_folds,
-                "y_min": y_min,
-                "rank_max": rank_max,
-                "top_n": top_n,
-                "universe": "hs300",
-            },
+            "params": params,
             "window": {
                 "n_pool": len(stock_bars),
                 "n_candidates": len(pool_codes),
@@ -807,19 +1074,7 @@ def _run_roll_gate(
     doc: Dict[str, Any] = {
         "success": True,
         "partial": False,
-        "params": {
-            "lookback": lb,
-            "holdout": hold_n,
-            "folds": n_folds,
-            "y_min": y_min,
-            "rank_max": rank_max,
-            "top_n": top_n,
-            "universe": "hs300",
-            "embargo": 1,
-            "oo_rank_backend": "lambdarank",
-            "tc_rank_backend": "lambdarank",
-            "tc_clock": "open",
-        },
+        "params": params,
         "window": {
             "start": test_days[0] if test_days else None,
             "end": test_days[-1] if test_days else None,
@@ -830,7 +1085,7 @@ def _run_roll_gate(
         "folds": fold_rows,
         "summary": summary,
         "finished_at": datetime.now(timezone.utc).isoformat(),
-        "note": "沪深300宇宙；每折重训；空仓不计命中分母；不写模型/不入库",
+        "note": "沪深300宇宙；每折按调仓当前臂重训；门槛 ŷ>0.3% ∧ 名次<6；空仓不计命中分母；不写模型/不入库",
     }
     if run_id:
         doc["job_id"] = run_id

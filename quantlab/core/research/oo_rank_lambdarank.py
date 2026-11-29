@@ -1,7 +1,7 @@
 """ŷ_oo_rank：单头 LambdaRank（无 Ridge 对照）。
 
 训练：LambdaRank；标签为日截面收益稠密名次 ``0..n-1``（高收益 = 高 label）。
-鲁棒默认：``lambdarank_truncation_level`` 盯前 100、截面 z 裁 ±``LAMBDARANK_Z_CLIP``、
+鲁棒默认：``lambdarank_truncation_level`` 盯前 30、截面 z 裁 ±``LAMBDARANK_Z_CLIP``、
 更高 ``min_child`` / L2、略浅树，减轻换池/极端 z 切歪。
 推理：相对分 → 当日截面 1..n 名次（1=最高）。
 启用研究/执行：落盘 LambdaRank（``backend=auto`` / ``lambdarank`` 同义；``ridge`` 拒）。
@@ -48,8 +48,8 @@ DEFAULT_GATE_STRONG_N = 100
 DEFAULT_GATE_MIN_DAYS = 3
 DEFAULT_GATE_WINSOR = 0.1
 DEFAULT_HOLDOUT_TRADING_DAYS_OO_RANK = 20
-# 损失 truncation：对齐强档闸量级，默认 30 太短、尾部噪声仍易进梯度
-LAMBDARANK_TRUNCATION_LEVEL = 100
+# 损失 truncation：前 30 名。短于 30 时名次闸外的票缺少被换上来的梯度。
+LAMBDARANK_TRUNCATION_LEVEL = 30
 # 截面 z 软裁剪：少切 GAP / 波动极端叶子；旧包无 z_clip 字段则推理不裁
 LAMBDARANK_Z_CLIP = 3.0
 # 比 Ridge 更钝的树：叶子更大、L2 更强、略浅

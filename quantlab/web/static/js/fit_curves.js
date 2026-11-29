@@ -39,6 +39,28 @@ function lastFinite(values) {
   return null;
 }
 
+function bestMarks(curve, epochs) {
+  const raw = Array.isArray(curve?.bests) ? curve.bests : [];
+  const marks = raw
+    .map((mark) => ({
+      index: Number(mark?.index),
+      ep: finite(mark?.ep),
+      stage: String(mark?.stage || ""),
+    }))
+    .filter(
+      (mark) =>
+        Number.isInteger(mark.index) &&
+        mark.index >= 0 &&
+        mark.index < epochs.length &&
+        mark.ep != null
+    );
+  if (marks.length) return marks;
+  const bestEp = finite(curve?.best_ep);
+  if (bestEp == null) return [];
+  const index = epochs.findIndex((row) => Number(row?.ep) === bestEp);
+  return index >= 0 ? [{ index, ep: bestEp, stage: "" }] : [];
+}
+
 function fmt(n, digits) {
   return n == null ? "" : Number(n).toFixed(digits);
 }
@@ -76,7 +98,7 @@ function seriesScale(values) {
   return { lo, hi, span: hi - lo || 1 };
 }
 
-function paintCanvas(canvas, series, xs, bestIndex) {
+function paintCanvas(canvas, series, xs, bests) {
   if (!canvas) return;
   const cssH = 128;
   const cssW = Math.round(canvas.clientWidth || canvas.parentElement?.clientWidth || 0);
@@ -201,8 +223,12 @@ function paintCanvas(canvas, series, xs, bestIndex) {
     }
   }
 
-  if (Number.isInteger(bestIndex) && bestIndex >= 0 && bestIndex < count) {
-    const x = xOf(bestIndex);
+  const marks = (bests || []).filter(
+    (mark) => Number.isInteger(mark.index) && mark.index >= 0 && mark.index < count
+  );
+  marks.forEach((mark) => {
+    const x = xOf(mark.index);
+    const label = mark.stage === "pre" || mark.stage === "ft" ? mark.stage : "best";
     ctx.save();
     ctx.strokeStyle = "#b45309";
     ctx.lineWidth = 1;
@@ -216,9 +242,9 @@ function paintCanvas(canvas, series, xs, bestIndex) {
     ctx.font = "10px ui-sans-serif, system-ui, sans-serif";
     ctx.textBaseline = "top";
     ctx.textAlign = x > padL + innerW - 28 ? "right" : x < padL + 28 ? "left" : "center";
-    ctx.fillText("best", x, padT + 2);
+    ctx.fillText(label, x, padT + 2);
     ctx.restore();
-  }
+  });
 }
 
 /** @param {ParentNode|null|undefined} root 含 `[data-fit-curves]` 的运行台。 */
@@ -239,9 +265,7 @@ export function paintFitCurves(root, curve) {
   const second = column(epochs, secondKey);
   const showLoss = hasFinite(avg);
   const showHoldout = hasFinite(rank) || hasFinite(second);
-  const bestEp = finite(curve?.best_ep);
-  const bestIndex =
-    bestEp == null ? -1 : epochs.findIndex((row) => Number(row?.ep) === bestEp);
+  const bests = bestMarks(curve, epochs);
   const lossFig = board.querySelector('[data-curve="loss"]')?.closest("figure");
   const holdFig = board.querySelector("[data-curve-holdout]");
   if (lossFig) lossFig.hidden = !showLoss;
@@ -269,7 +293,10 @@ export function paintFitCurves(root, curve) {
             : `MSE ${fmt(lastFinite(second), 3)}`
       );
     }
-    if (bestIndex >= 0) bits.push(`best ep ${bestEp}`);
+    if (bests.length === 1) bits.push(`best ep ${bests[0].ep}`);
+    else if (bests.length > 1) {
+      bits.push(bests.map((mark) => `${mark.stage || "best"} ep ${mark.ep}`).join(" · "));
+    }
     if (holdCap) holdCap.textContent = bits.join(" · ");
     if (holdCanvas) {
       const lines = htMode
@@ -277,9 +304,11 @@ export function paintFitCurves(root, curve) {
         : secondKey === "ndcg30"
           ? "蓝线 Rank IC，绿线 NDCG@30"
           : "蓝线 Rank IC，绿线 MSE";
-      holdCanvas.title = bestIndex >= 0
-        ? `${lines}。竖线是 best epoch`
-        : lines;
+      holdCanvas.title = bests.length > 1
+        ? `${lines}。竖线是预训练和微调各自的 best`
+        : bests.length === 1
+          ? `${lines}。竖线是 best epoch`
+          : lines;
     }
   }
   const draw = () => {
@@ -294,7 +323,7 @@ export function paintFitCurves(root, curve) {
       holdCanvas,
       holdSeries,
       epochs.map((row) => row?.ep),
-      bestIndex
+      bests
     );
   };
   watchBoard(board, draw);

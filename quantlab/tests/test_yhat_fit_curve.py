@@ -51,6 +51,17 @@ class TestFitCurveFile(unittest.TestCase):
         self.assertNotIn("best_ep", curve)
         self.assertIsNone(load_fit_curve(os.path.join(td, "missing.curve.jsonl")))
 
+    def test_rank_ndcg_tie_keeps_later_epoch(self):
+        from core.research.yhat_transformer.fit_curve import RANK_VAL_NDCG_TIE, val_score_mark
+
+        self.assertEqual(RANK_VAL_NDCG_TIE, 0.01)
+        self.assertEqual(val_score_mark(0.532, float("-inf"), tie=0.01), "best")
+        self.assertEqual(val_score_mark(0.540, 0.532, tie=0.01), "best")
+        self.assertEqual(val_score_mark(0.527, 0.532, tie=0.01), "tie")
+        self.assertEqual(val_score_mark(0.522, 0.532, tie=0.01), "worse")
+        self.assertEqual(val_score_mark(0.522, 0.532, tie=0.0), "worse")
+        self.assertEqual(val_score_mark(float("nan"), 0.532, tie=0.01), "worse")
+
     def test_best_ep_follows_val_monitor(self):
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "oo_fit.curve.jsonl")
@@ -71,12 +82,44 @@ class TestFitCurveFile(unittest.TestCase):
             append_fit_curve({"k": "e", "ep": 2, "rank_ic": 0.01, "ndcg30": 0.70}, rank_path)
             append_fit_curve({"k": "v", "ep": 3, "rank_ic": 0.02, "ndcg30": 0.505}, rank_path)
             append_fit_curve({"k": "e", "ep": 3, "rank_ic": 0.08, "ndcg30": 0.10}, rank_path)
+            append_fit_curve({"k": "v", "ep": 4, "rank_ic": 0.02, "ndcg30": 0.49}, rank_path)
+            append_fit_curve({"k": "e", "ep": 4, "rank_ic": 0.08, "ndcg30": 0.10}, rank_path)
             rank = load_fit_curve(rank_path)
         self.assertEqual(reg["best_ep"], 3)
         self.assertEqual(len(reg["epochs"]), 3)
         self.assertNotIn("ndcg30", reg["epochs"][0])
-        self.assertEqual(rank["best_ep"], 2)
-        self.assertEqual([row["ep"] for row in rank["epochs"]], [1, 2, 3])
+        # 0.505 距历史最高 0.51 不到 0.01，留下第 3 轮；0.49 差过 0.01，停在第 3 轮。
+        self.assertEqual(rank["best_ep"], 3)
+        self.assertEqual([row["ep"] for row in rank["epochs"]], [1, 2, 3, 4])
+
+    def test_chain_marks_each_stage(self):
+        """epoch 从 1 重数时，预训练和微调各留一个 best，下标落在各自那一段。"""
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "oo_rank_fit.curve.jsonl")
+            reset_fit_curve(path)
+            rows = [
+                {"k": "v", "ep": 1, "ndcg30": 0.40},
+                {"k": "e", "ep": 1, "ndcg30": 0.10},
+                {"k": "v", "ep": 2, "ndcg30": 0.55},
+                {"k": "e", "ep": 2, "ndcg30": 0.20},
+                {"k": "v", "ep": 1, "ndcg30": 0.20},
+                {"k": "e", "ep": 1, "ndcg30": 0.30},
+                {"k": "v", "ep": 2, "ndcg30": 0.48},
+                {"k": "e", "ep": 2, "ndcg30": 0.40},
+                {"k": "v", "ep": 3, "ndcg30": 0.475},
+                {"k": "e", "ep": 3, "ndcg30": 0.41},
+            ]
+            for row in rows:
+                append_fit_curve(row, path)
+            curve = load_fit_curve(path)
+        self.assertEqual(
+            curve["bests"],
+            [
+                {"ep": 2, "index": 1, "stage": "pre"},
+                {"ep": 3, "index": 4, "stage": "ft"},
+            ],
+        )
+        self.assertEqual(curve["best_ep"], 3)
 
     def test_append_without_path_is_quiet(self):
         with mock.patch.dict(os.environ, {"YHAT_FIT_CURVE": ""}, clear=False):

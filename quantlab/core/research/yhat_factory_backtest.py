@@ -138,6 +138,45 @@ def _fit_param(spec: Mapping[str, Any], *keys: str) -> Any:
     return None
 
 
+def _cover_seq_len(
+    lookback: int,
+    specs: Sequence[Mapping[str, Any]],
+    *,
+    suite_backend: str = "",
+) -> int:
+    """日线根数至少盖住最长回看，也盖住 Transformer 头里最长的序列。"""
+    seq_need = 0
+    for spec in specs:
+        if str(spec.get("backend") or suite_backend) != "transformer":
+            continue
+        seq_need = max(seq_need, _spec_seq_len(spec))
+    return max(int(lookback), seq_need)
+
+
+def _spec_seq_len(spec: Mapping[str, Any]) -> int:
+    """这一头进编码器的步数，含决策日。没写时用 Arm·T 缺省。"""
+    raw = _fit_param(spec, "seq_len")
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return int(ARM_T_SEQ_LEN)
+    if n <= 0:
+        return int(ARM_T_SEQ_LEN)
+    return n
+
+
+def _shared_seq_len(specs: Sequence[Mapping[str, Any]]) -> Optional[int]:
+    """Transformer 头的序列长度全相同才留下这一个数。不同则 None，打分仍各用各的。"""
+    vals = [
+        _spec_seq_len(spec)
+        for spec in specs
+        if str(spec.get("backend") or "") == "transformer"
+    ]
+    if not vals or len(set(vals)) != 1:
+        return None
+    return vals[0]
+
+
 def _agree(specs: Sequence[Mapping[str, Any]], key: str, label: str) -> None:
     present: List[Any] = []
     missing = False
@@ -172,15 +211,18 @@ def _max_lookback(specs: Sequence[Mapping[str, Any]]) -> Optional[int]:
 
 
 def _fit_span_note(specs: Mapping[str, Any]) -> str:
-    """池子或回看不同时写明各头数值。不因此拒绝这次回测。"""
+    """池子、回看或序列长度不同时写明各头数值。不因此拒绝这次回测。"""
     pools: List[str] = []
     looks: List[str] = []
+    seqs: List[str] = []
     pool_vals = set()
     look_vals = set()
+    seq_vals = set()
     for head in HEADS:
         spec = specs.get(head) if isinstance(specs.get(head), Mapping) else {}
         pool = _fit_param(spec, "pool_n", "watching_limit")
         look = _fit_param(spec, "lookback")
+        seq = _fit_param(spec, "seq_len")
         if pool is not None:
             token = _norm_token(pool)
             pools.append(f"{head}={token}")
@@ -189,14 +231,20 @@ def _fit_span_note(specs: Mapping[str, Any]) -> str:
             token = _norm_token(look)
             looks.append(f"{head}={token}")
             look_vals.add(token)
+        if str(spec.get("backend") or "") == "transformer" and seq is not None:
+            token = _norm_token(seq)
+            seqs.append(f"{head}={token}")
+            seq_vals.add(token)
     bits: List[str] = []
     if len(pool_vals) > 1:
         bits.append("拟合池 " + " ".join(pools))
     if len(look_vals) > 1:
         bits.append("回看 " + " ".join(looks))
+    if len(seq_vals) > 1:
+        bits.append("序列长度 " + " ".join(seqs))
     if not bits:
         return ""
-    return "；".join(bits) + "。截面按当前观察池，日线按最长回看"
+    return "；".join(bits) + "。截面按当前观察池，日线按最长回看，并盖住最长序列"
 
 
 def _version_stamp(spec: Mapping[str, Any], vid: str) -> str:
@@ -341,7 +389,8 @@ def check_suite(specs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     """四头同一后端、因子包成对。不读行情。
 
     写了 Holdout 时起止等日线读完再定。没写才要求评测窗有交集。
-    拟合池和回看不要求相同。打分截面用当前观察池，日线按最长回看加载。
+    拟合池、回看和序列长度不要求相同。打分截面用当前观察池。
+    日线按最长回看加载，并盖住最长序列。序列各头用自己的长度建 ``[T−(L−1) … T]``。
     """
     by_head = {str(s.get("head") or ""): s for s in specs}
     missing = [h for h in HEADS if h not in by_head]
@@ -360,7 +409,6 @@ def check_suite(specs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         raise ValueError("ŷ_τc 与 τc_rank 因子包须同为 atc")
     for key, label in (
         ("t_sample_pct", "采样比例"),
-        ("seq_len", "序列长度"),
         ("seq_feat_set", "序列特征集"),
     ):
         _agree(ordered, key, label)
@@ -377,7 +425,7 @@ def check_suite(specs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         "specs": {h: by_head[h] for h in HEADS},
         "pool_n": _fit_param(ordered[0], "pool_n", "watching_limit"),
         "lookback": lookback if lookback is not None else params.get("lookback"),
-        "seq_len": params.get("seq_len"),
+        "seq_len": _shared_seq_len(ordered),
         "seq_feat_set": _resolved_seq_feat(params.get("seq_feat_set")),
     }
     if holdout_days is not None:
@@ -459,7 +507,7 @@ def _agree_arch(specs: Sequence[Mapping[str, Any]], *, message: str) -> None:
 def check_mix(specs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     """四头可以来自不同工厂。因子族成对，core / full 可以不同。
 
-    序列长度、采样比例和 d_model / nhead / nlayers 只在选中的 Transformer 头之间要求一致。seq_core / seq_full 的序列宽按因子族比较，oo 与 τc 可以不同。
+    采样比例和 d_model / nhead / nlayers 只在选中的 Transformer 头之间要求一致。序列长度各头按自己的拟合值建窗口，可以不同。seq_core / seq_full 的序列宽按因子族比较，oo 与 τc 可以不同。
     两条排序头后端相同时买序用原始分；不同时用当日名次。
     """
     by_head = {str(s.get("head") or ""): s for s in specs}
@@ -486,7 +534,6 @@ def check_mix(specs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     if tf:
         for key, label in (
             ("t_sample_pct", "采样比例"),
-            ("seq_len", "序列长度"),
             ("seq_feat_set", "序列特征集"),
         ):
             _agree(tf, key, label)
@@ -514,7 +561,7 @@ def check_mix(specs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         },
         "specs": {h: by_head[h] for h in HEADS},
         "lookback": lookback,
-        "seq_len": seq_params.get("seq_len") if tf else None,
+        "seq_len": _shared_seq_len(ordered),
         "seq_feat_set": _resolved_seq_feat(seq_params.get("seq_feat_set")) if tf else None,
     }
     if holdout_days is not None:
@@ -1760,6 +1807,7 @@ def score_open_window(
     """重建因子（Arm·T 再加序列），按权重预估，合成每日分数。
 
     截面 z 与打分都用观察池全池。组合回测按每头自己的后端决定要不要对齐序列。
+    Transformer 头各自用拟合时的序列长度建窗口，不共用一个 L。
     """
     from scripts.run_yhat_transformer_holdout import (
         _drop_aligned_rows_without_cube,
@@ -1774,10 +1822,8 @@ def score_open_window(
         lookback = int(suite.get("lookback") or 120)
     except (TypeError, ValueError):
         lookback = 120
-    try:
-        seq_len = int(suite.get("seq_len") or ARM_T_SEQ_LEN)
-    except (TypeError, ValueError):
-        seq_len = ARM_T_SEQ_LEN
+    backend = str(suite.get("backend") or "")
+    lookback = _cover_seq_len(lookback, [specs.get(head) or {} for head in HEADS], suite_backend=backend)
     feat_set = _resolved_seq_feat(suite.get("seq_feat_set"))
     codes = _watching_pool_codes()
     if not codes:
@@ -1802,7 +1848,6 @@ def score_open_window(
         if isinstance(suite, dict):
             suite["window_start"] = start
             suite["window_end"] = end
-    backend = str(suite.get("backend") or "")
     head_backends = {
         head: _spec_backend(specs.get(head) or {}, backend) for head in HEADS
     }
@@ -1813,7 +1858,7 @@ def score_open_window(
     full_by_family: Dict[str, Any] = {}
     if any(b == "transformer" for b in head_backends.values()) and not factor_seq:
         raise ValueError("价量序列已下线，只用 seq_core / seq_full")
-    panels: Dict[Tuple[str, bool, str, bool], Any] = {}
+    panels: Dict[tuple, Any] = {}
     scores: Dict[str, Dict[Tuple[str, str], float]] = {}
     for head in HEADS:
         spec = specs.get(head) or {}
@@ -1823,6 +1868,7 @@ def score_open_window(
         aligned = head_backend == "transformer"
         with_age = aligned
         through_decision = bool(meta.get("seq_through_decision"))
+        head_seq = _spec_seq_len(spec) if aligned else 0
         seq_z_key = (
             (bool(meta.get("seq_cs_z")), meta.get("z_clip") if meta.get("seq_cs_z") else None)
             if aligned and factor_seq
@@ -1835,6 +1881,7 @@ def score_open_window(
             with_age,
             through_decision,
             seq_z_key,
+            head_seq if aligned and factor_seq else 0,
         )
         if key not in panels:
             if aligned and factor_seq:
@@ -1858,7 +1905,7 @@ def score_open_window(
                     stock_bars,
                     head,
                     feat_set,
-                    seq_len,
+                    head_seq,
                     full,
                     with_age=with_age,
                 )
@@ -2204,7 +2251,6 @@ def score_enabled_replay_heads(
         lookback = max(_fit_int(s.get("fit_params"), "lookback", 120) for s in specs)
     except ValueError:
         lookback = 120
-    seq_len = max(_fit_int(s.get("fit_params"), "seq_len", ARM_T_SEQ_LEN) for s in specs)
     feat_set = "seq_core"
     for spec in specs:
         raw = str((spec.get("fit_params") or {}).get("seq_feat_set") or "").strip()
@@ -2233,12 +2279,13 @@ def score_enabled_replay_heads(
             transformer = str(spec.get("backend") or "") == "transformer"
             with_age = transformer
             through_decision = bool(meta.get("seq_through_decision"))
+            head_seq = _spec_seq_len(spec) if transformer else 0
             z_bit = ""
             if transformer and factor_seq and meta.get("seq_cs_z"):
                 z_bit = f"|csz={meta.get('z_clip')}"
             key = (
                 f"{pack or head}|{feat_set}|{_head_family(head)}|age={int(with_age)}"
-                f"|tday={int(through_decision)}{z_bit}"
+                f"|tday={int(through_decision)}|L={head_seq}{z_bit}"
                 if transformer and factor_seq
                 else (pack or head)
             )
@@ -2267,7 +2314,7 @@ def score_enabled_replay_heads(
                         seq_bars,
                         head,
                         feat_set,
-                        seq_len,
+                        head_seq,
                         full,
                         with_age=with_age,
                     )
