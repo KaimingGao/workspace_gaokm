@@ -75,18 +75,18 @@ body[data-page="strategy"] .quant-head.dashboard-head .quant-desk-badge {
   white-space: nowrap;
 }
 
-/* L1 区段壳 — 与 .quant-body.quant-page > .dashboard-section 同构 */
+/* L1 区段壳 — 与交易执行 / 历史回测同构 */
 body[data-page="strategy"] .strategy-page .dashboard-section.quant-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   margin: 0;
-  padding: 10px 12px 12px;
-  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
-  border-left: 3px solid color-mix(in srgb, var(--accent, #2563eb) 55%, transparent);
+  padding: 8px 10px 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+  border-left: 3px solid color-mix(in srgb, var(--accent, #2563eb) 72%, transparent);
   border-radius: 2px;
-  background: color-mix(in srgb, var(--bg-elevated, var(--surface)) 97%, var(--line));
+  background: var(--surface);
   box-shadow: none;
   box-sizing: border-box;
   /* sticky 页头约 94px + 余量；72 会让分项表顶进「市场先验」头 */
@@ -95,11 +95,37 @@ body[data-page="strategy"] .strategy-page .dashboard-section.quant-section {
 
 body[data-page="strategy"] .strategy-page .dashboard-section-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px 12px;
   margin: 0;
   padding: 0 0 2px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+body[data-page="strategy"] .strategy-overview-head .strategy-overview-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+body[data-page="strategy"] .strategy-overview-note {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--sys-fs-micro);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 body[data-page="strategy"] .strategy-page .strategy-section-ai-tools {
@@ -177,14 +203,8 @@ body[data-page="strategy"] .strategy-overview-band {
   box-shadow: none;
 }
 
-body[data-page="strategy"] .strategy-overview-tools {
-  box-sizing: border-box;
-  min-height: 40px;
-  margin: 0;
-  border: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--ink) 2.5%, var(--surface));
+body[data-page="strategy"] .strategy-overview-head .dashboard-section-desc {
+  flex: 0 1 auto;
 }
 
 body[data-page="strategy"] .strategy-mctx-tools {
@@ -255,96 +275,44 @@ body[data-page="strategy"] .strategy-mctx-panel .quant-pro-card-body {
   padding: 0;
 }
 
-.strategy-mctx-live {
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-}
-
-
-.strategy-mctx-pane {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sys-gap-block);
-  min-width: 0;
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-}
-
-
 .strategy-mctx-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: auto;
-  gap: 0;
+  gap: 8px;
   border: none;
-  border-bottom: 1px solid var(--line);
   border-radius: 0;
-  background: var(--bg-card, var(--surface));
-  overflow: hidden;
+  background: transparent;
+  overflow: visible;
   flex: 1;
   min-height: 0;
 }
 
 .strategy-mctx-cell {
-  display: grid;
-  grid-template-rows: auto minmax(20px, 1fr) auto;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
   box-sizing: border-box;
-  gap: var(--spacing-xs);
+  gap: 1px;
   min-width: 0;
-  min-height: 5rem;
-  padding: var(--sys-gap-block) var(--sys-gap-section);
-  border-right: 1px solid var(--line);
-  background: transparent;
+  min-height: 64px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 1.2%, var(--surface));
   cursor: help;
-}
-
-.strategy-mctx-strip .strategy-mctx-cell {
-  border-bottom: none;
-}
-
-.strategy-mctx-strip .strategy-mctx-cell:last-child {
-  border-right: none;
 }
 
 @media (max-width: 900px) {
   .strategy-mctx-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto;
-  }
-
-  .strategy-mctx-strip .strategy-mctx-cell {
-    border-bottom: 1px solid var(--line);
-  }
-
-  .strategy-mctx-strip .strategy-mctx-cell:nth-child(2n) {
-    border-right: none;
-  }
-
-  .strategy-mctx-strip .strategy-mctx-cell:nth-last-child(-n + 2) {
-    border-bottom: none;
   }
 }
 
 @media (max-width: 560px) {
   .strategy-mctx-strip {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
-  }
-
-  .strategy-mctx-strip .strategy-mctx-cell,
-  .strategy-mctx-strip .strategy-mctx-cell:nth-child(2n),
-  .strategy-mctx-strip .strategy-mctx-cell:nth-last-child(-n + 2) {
-    border-right: none;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .strategy-mctx-strip .strategy-mctx-cell:last-child {
-    border-bottom: none;
   }
 }
 
@@ -791,26 +759,6 @@ body[data-page="strategy"] .strategy-kpi-card .dashboard-kpi-sub {
   }
 }
 
-.strategy-desk-pad {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-gap-block, 8px);
-}
-
-body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
-  padding: 10px 12px 12px;
-}
-
-.strategy-desk-block {
-  min-width: 0;
-}
-
-.strategy-desk-split .strategy-desk-block,
-.strategy-desk-block--wide {
-  padding-top: var(--sys-gap-section);
-  border-top: 1px solid var(--line);
-}
-
 .strategy-desk-empty {
   grid-column: 1 / -1;
   box-sizing: border-box;
@@ -843,16 +791,6 @@ body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
   line-height: var(--sys-lh-snug);
 }
 
-.strategy-desk-kicker-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--sys-gap-inline) var(--sys-gap-block);
-  min-width: 0;
-  margin-bottom: var(--sys-gap-block);
-}
-
 .strategy-desk-inline-meta {
   min-width: 0;
   margin: 0;
@@ -863,31 +801,37 @@ body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
   overflow-wrap: anywhere;
 }
 
-.strategy-desk-split {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: var(--sys-gap-page);
+/* 事件 / 跨市场 / 仓位缩放：每块独立白卡，标题在卡头 */
+body[data-page="strategy"] .strategy-event-card .dashboard-card-head {
+  min-height: 36px;
+  padding: 6px 12px;
 }
 
-/* 跨市场：分项 → Lead-Lag 上下排，避免窄列挤表头/源列 */
-.strategy-desk-split--cross {
-  grid-template-columns: minmax(0, 1fr);
+body[data-page="strategy"] .strategy-event-card .strategy-desk-kicker {
+  flex: 0 0 auto;
+  color: var(--ink);
+  font-size: var(--sys-fs-section);
+  font-weight: var(--sys-fw-display);
+  letter-spacing: 0.04em;
 }
 
-/* 事件：监管命中 → IPO / 虹吸 上下排 */
-.strategy-desk-split--events {
-  grid-template-columns: minmax(0, 1fr);
+body[data-page="strategy"] .strategy-event-card .strategy-desk-inline-meta {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.strategy-desk-split--cross > .strategy-desk-block {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+body[data-page="strategy"] .strategy-event-card .quant-pro-card-body {
+  gap: 6px;
+  padding: 8px 12px 10px;
 }
 
-.strategy-desk-split--cross > .strategy-desk-block > .strategy-desk-kicker-row {
-  flex-shrink: 0;
+body[data-page="strategy"] .strategy-event-card .strategy-desk-empty {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
 }
 
 .strategy-tech-catalyst {
@@ -923,12 +867,6 @@ body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@media (max-width: 900px) {
-  .strategy-desk-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .strategy-desk-table-wrap {
@@ -1175,6 +1113,13 @@ body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
   min-height: 0;
 }
 
+body[data-page="strategy"] .strategy-chip-row .strategy-desk-empty {
+  width: auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
 .strategy-chip {
   display: inline-flex;
   align-items: center;
@@ -1200,10 +1145,6 @@ body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
 
 .strategy-chip.is-reg {
   border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
-}
-
-.strategy-heatmap-block {
-  margin-top: 10px;
 }
 
 .strategy-heatmap {
@@ -1353,11 +1294,6 @@ body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
   overflow-wrap: anywhere;
 }
 
-.strategy-regime-limits-pad {
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--line);
-}
-
 .strategy-regime-scale-row {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1438,9 +1374,7 @@ body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad {
     padding: 8px 10px 10px;
   }
 
-  body[data-page="strategy"] .strategy-page .quant-pro-card-body,
-  body[data-page="strategy"] .strategy-ops-card-body.strategy-desk-pad,
-  body[data-page="strategy"] .strategy-regime-limits-pad {
+  body[data-page="strategy"] .strategy-page .quant-pro-card-body {
     padding: 8px 10px 10px;
   }
 

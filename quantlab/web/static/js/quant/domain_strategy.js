@@ -10,15 +10,6 @@ import {
 export function installStrategy(q) {
   const { els, state, escapeHtml, apiFetch } = q;
 
-  async function loadSignalConfigPanel() {
-    try {
-      await loadMarketContextPanel();
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
-
   function regimeLabel(code) {
     const m = {
       bear: "熊市",
@@ -266,7 +257,7 @@ export function installStrategy(q) {
     return `${(h / 24).toFixed(1)}d`;
   }
 
-  /** 操作态写在概览工具条，不进页头大标题栏。 */
+  /** 操作态写在概览区段标题行，不进页头大标题栏。 */
   function setMctxStatus(text, { busy = false, tone = "" } = {}) {
     const el = document.getElementById("strategy-mctx-status");
     if (!el) return;
@@ -328,8 +319,9 @@ export function installStrategy(q) {
     const boundary = document.getElementById("strategy-desk-boundary");
     if (boundary) {
       const b = desk.boundary || {};
-      boundary.textContent =
-        b.note || "非 PIT · 不进 ŷ · 未接调仓；仅盘前人看。";
+      const note = b.note || "非 PIT · 不进 ŷ · 未接调仓；仅盘前人看。";
+      boundary.textContent = note;
+      boundary.title = note;
     }
 
     const statusLabel = (s) =>
@@ -1048,7 +1040,6 @@ export function installStrategy(q) {
   }
 
   return {
-    loadSignalConfigPanel,
     loadStrategyList,
     renderStrategyList,
     loadMarketContextPanel,

@@ -22,45 +22,45 @@
 
 <div class="quant-body strategy-page">
   <section
-    class="dashboard-section quant-section strategy-section strategy-section-primary"
+    class="dashboard-section quant-section strategy-section"
     id="strategy-section-overview"
     aria-labelledby="strategy-section-overview-title"
   >
-    <header class="dashboard-section-head quant-section-head strategy-section-head">
+    <header class="dashboard-section-head quant-section-head strategy-section-head strategy-overview-head">
       <h3 id="strategy-section-overview-title" class="dashboard-section-title">概览</h3>
-      <p class="dashboard-section-desc quant-section-desc">M 环境 · 可信度 · 刷新 ingest</p>
-    </header>
-    <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools strategy-overview-tools">
-      <p id="strategy-desk-boundary" class="quant-fingerprint quant-card-head-status">非 PIT · 不进 ŷ · 未接调仓</p>
-      <div class="quant-pro-card-tools strategy-mctx-tools">
+      <p class="dashboard-section-desc quant-section-desc">M 环境 · 可信度</p>
+      <p id="strategy-desk-boundary" class="quant-fingerprint strategy-overview-note">非 PIT · 不进 ŷ · 未接调仓</p>
+      <div class="strategy-overview-tools">
         <p id="strategy-mctx-status" class="strategy-mctx-status" aria-live="polite"></p>
-        <button
-          type="button"
-          id="strategy-prior-brief"
-          class="dialog-btn primary dialog-raise"
-          title="打开 AI 并发送：ops(task=prior_brief) 盘前简报（只读）"
-        >盘前简报</button>
-        <button
-          type="button"
-          id="strategy-prior-draft"
-          class="dialog-btn secondary"
-          title="打开 AI 并发送：ops(task=feedback_draft, scope=market_prior) 仅草稿不写盘"
-        >建议 prior 草稿</button>
-        <button
-          type="button"
-          id="strategy-prior-exposure"
-          class="dialog-btn secondary"
-          title="打开 AI 并发送：ops(task=prior_exposure) 观察池/持仓暴露交集"
-        >暴露交集</button>
-        <button
-          type="button"
-          id="strategy-prior-vs-regime"
-          class="dialog-btn secondary"
-          title="打开 AI 并发送：ops(task=prior_vs_regime, include_preview=true)"
-        >Prior×Regime</button>
-        <button type="button" id="strategy-mctx-refresh" class="dialog-btn primary dialog-raise">刷新 ingest</button>
+        <div class="quant-pro-card-tools strategy-mctx-tools">
+          <button
+            type="button"
+            id="strategy-prior-brief"
+            class="dialog-btn primary dialog-raise"
+            title="打开 AI 并发送：ops(task=prior_brief) 盘前简报（只读）"
+          >盘前简报</button>
+          <button
+            type="button"
+            id="strategy-prior-draft"
+            class="dialog-btn secondary"
+            title="打开 AI 并发送：ops(task=feedback_draft, scope=market_prior) 仅草稿不写盘"
+          >建议 prior 草稿</button>
+          <button
+            type="button"
+            id="strategy-prior-exposure"
+            class="dialog-btn secondary"
+            title="打开 AI 并发送：ops(task=prior_exposure) 观察池/持仓暴露交集"
+          >暴露交集</button>
+          <button
+            type="button"
+            id="strategy-prior-vs-regime"
+            class="dialog-btn secondary"
+            title="打开 AI 并发送：ops(task=prior_vs_regime, include_preview=true)"
+          >Prior×Regime</button>
+          <button type="button" id="strategy-mctx-refresh" class="dialog-btn primary dialog-raise">刷新 ingest</button>
+        </div>
       </div>
-    </div>
+    </header>
     <div id="quant-macro-context-strip" class="quant-macro-context-strip" aria-live="polite"></div>
     <div class="dashboard-overview-band quant-pro-desk-top strategy-overview-band">
       <div
@@ -76,7 +76,7 @@
   </section>
 
   <section
-    class="dashboard-section quant-section strategy-section strategy-section-primary"
+    class="dashboard-section quant-section strategy-section"
     id="strategy-section-events"
     aria-labelledby="strategy-section-events-title"
   >
@@ -92,79 +92,87 @@
         >事件旗标</button>
       </div>
     </header>
-    <div class="dashboard-card quant-pro-card strategy-ops-card">
-      <div class="quant-pro-card-body strategy-ops-card-body strategy-desk-pad">
-        <div
-          class="dashboard-kpi-row quant-pro-overview-kpis strategy-events-kpi-row"
-          id="strategy-events-summary"
-          aria-label="事件 KPI"
-        >
-          <div class="dashboard-kpi-row-body" id="strategy-events-kpi-body"></div>
+    <div
+      class="dashboard-kpi-row quant-pro-overview-kpis strategy-events-kpi-row"
+      id="strategy-events-summary"
+      aria-label="事件 KPI"
+    >
+      <div class="dashboard-kpi-row-body" id="strategy-events-kpi-body"></div>
+    </div>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-policy-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-policy-title" class="strategy-desk-kicker">政策驱动</h4>
+        <p id="strategy-policy-meta" class="strategy-desk-inline-meta"></p>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-policy-events" class="strategy-event-list" aria-live="polite">
+          <p class="strategy-desk-empty">加载政策电报…</p>
         </div>
-        <div class="strategy-desk-block">
-          <div class="strategy-desk-kicker-row">
-            <h4 class="strategy-desk-kicker">政策驱动</h4>
-            <p id="strategy-policy-meta" class="strategy-desk-inline-meta"></p>
-          </div>
-          <div id="strategy-policy-events" class="strategy-event-list" aria-live="polite">
-            <p class="strategy-desk-empty">加载政策电报…</p>
-          </div>
-          <p class="strategy-event-sub">盘中政策电报 · 财联社优先；非 PIT，不改 ŷ。</p>
-        </div>
-        <div class="strategy-desk-split strategy-desk-split--events">
-          <div class="strategy-desk-block">
-            <div class="strategy-desk-kicker-row">
-              <h4 class="strategy-desk-kicker">监管命中</h4>
-              <p id="strategy-reg-meta" class="strategy-desk-inline-meta"></p>
-            </div>
-            <div id="strategy-reg-events" class="strategy-event-list" aria-live="polite">
-              <p class="strategy-desk-empty">加载公告…</p>
-            </div>
-          </div>
-          <div class="strategy-desk-block">
-            <div class="strategy-desk-kicker-row">
-              <h4 class="strategy-desk-kicker">IPO / 虹吸</h4>
-              <p id="strategy-ipo-meta" class="strategy-desk-inline-meta"></p>
-            </div>
-            <div id="strategy-ipo-events" class="strategy-event-list" aria-live="polite">
-              <p class="strategy-desk-empty">加载新股…</p>
-            </div>
-          </div>
-        </div>
-        <div
-          class="dashboard-kpi-row quant-pro-overview-kpis strategy-exposure-kpi-row"
-          id="strategy-exposure-kpis"
-          aria-label="暴露 KPI"
-        >
-          <div class="dashboard-kpi-row-body" id="strategy-exposure-kpi-body"></div>
-        </div>
-        <div id="strategy-exposure-chips" class="strategy-chip-row" aria-live="polite"></div>
-        <p id="strategy-exposure-meta" class="strategy-desk-meta" hidden></p>
-        <div class="strategy-desk-block strategy-heatmap-block">
-          <div class="strategy-desk-kicker-row">
-            <h4 class="strategy-desk-kicker">概念资金热力</h4>
-            <p id="strategy-heatmap-meta" class="strategy-desk-inline-meta"></p>
-          </div>
-          <div id="strategy-concept-heatmap" class="strategy-heatmap" aria-live="polite">
-            <p class="strategy-desk-empty">加载概念流…</p>
-          </div>
-        </div>
-        <div class="strategy-desk-split">
-          <div class="strategy-desk-block">
-            <h4 class="strategy-desk-kicker">观察池命中</h4>
-            <div id="strategy-exposure-watching" class="strategy-event-list" aria-live="polite"></div>
-          </div>
-          <div class="strategy-desk-block">
-            <h4 class="strategy-desk-kicker">持仓命中</h4>
-            <div id="strategy-exposure-holdings" class="strategy-event-list" aria-live="polite"></div>
-          </div>
+        <p class="strategy-event-sub">盘中政策电报 · 财联社优先；非 PIT，不改 ŷ。</p>
+      </div>
+    </article>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-reg-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-reg-title" class="strategy-desk-kicker">监管命中</h4>
+        <p id="strategy-reg-meta" class="strategy-desk-inline-meta"></p>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-reg-events" class="strategy-event-list" aria-live="polite">
+          <p class="strategy-desk-empty">加载公告…</p>
         </div>
       </div>
+    </article>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-ipo-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-ipo-title" class="strategy-desk-kicker">IPO / 虹吸</h4>
+        <p id="strategy-ipo-meta" class="strategy-desk-inline-meta"></p>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-ipo-events" class="strategy-event-list" aria-live="polite">
+          <p class="strategy-desk-empty">加载新股…</p>
+        </div>
+      </div>
+    </article>
+    <div
+      class="dashboard-kpi-row quant-pro-overview-kpis strategy-exposure-kpi-row"
+      id="strategy-exposure-kpis"
+      aria-label="暴露 KPI"
+    >
+      <div class="dashboard-kpi-row-body" id="strategy-exposure-kpi-body"></div>
     </div>
+    <div id="strategy-exposure-chips" class="strategy-chip-row" aria-live="polite"></div>
+    <p id="strategy-exposure-meta" class="strategy-desk-meta" hidden></p>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-heatmap-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-heatmap-title" class="strategy-desk-kicker">概念资金热力</h4>
+        <p id="strategy-heatmap-meta" class="strategy-desk-inline-meta"></p>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-concept-heatmap" class="strategy-heatmap" aria-live="polite">
+          <p class="strategy-desk-empty">加载概念流…</p>
+        </div>
+      </div>
+    </article>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-watching-hit-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-watching-hit-title" class="strategy-desk-kicker">观察池命中</h4>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-exposure-watching" class="strategy-event-list" aria-live="polite"></div>
+      </div>
+    </article>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-holdings-hit-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-holdings-hit-title" class="strategy-desk-kicker">持仓命中</h4>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-exposure-holdings" class="strategy-event-list" aria-live="polite"></div>
+      </div>
+    </article>
   </section>
 
   <section
-    class="dashboard-section quant-section strategy-section strategy-section-primary"
+    class="dashboard-section quant-section strategy-section"
     id="strategy-section-cross"
     aria-labelledby="strategy-section-cross-title"
   >
@@ -180,56 +188,58 @@
         >跨市场解读</button>
       </div>
     </header>
-    <div class="dashboard-card quant-pro-card strategy-ops-card">
-      <div class="quant-pro-card-body strategy-ops-card-body strategy-desk-pad">
-        <div class="strategy-desk-split strategy-desk-split--cross">
-          <div class="strategy-desk-block strategy-desk-block--series">
-            <div class="strategy-desk-kicker-row">
-              <h4 class="strategy-desk-kicker">分项</h4>
-              <p id="strategy-series-meta" class="strategy-desk-inline-meta"></p>
-            </div>
-            <div id="strategy-series-table" class="strategy-desk-table-wrap" aria-live="polite">
-              <p class="strategy-desk-empty">加载分项…</p>
-            </div>
-          </div>
-          <div class="strategy-desk-block strategy-desk-block--catalyst">
-            <div class="strategy-desk-kicker-row">
-              <h4 class="strategy-desk-kicker">隔夜涨因</h4>
-              <p id="strategy-tech-catalyst-meta" class="strategy-desk-inline-meta"></p>
-            </div>
-            <div id="strategy-tech-catalyst" class="strategy-tech-catalyst" aria-live="polite">
-              <p class="strategy-desk-empty">加载涨因…</p>
-            </div>
-          </div>
-          <div class="strategy-desk-block strategy-desk-block--leadlag">
-            <div class="strategy-desk-kicker-row">
-              <h4 class="strategy-desk-kicker">Lead-Lag</h4>
-            </div>
-            <div id="strategy-leadlag-card" class="strategy-leadlag-card" aria-live="polite">
-              <p class="strategy-desk-empty">加载校准…</p>
-            </div>
-          </div>
-        </div>
-        <div class="strategy-desk-block strategy-desk-block--wide">
-          <div class="strategy-macro-history-wrap">
-            <div class="strategy-desk-kicker-row">
-              <h4 class="strategy-desk-kicker">近30日累计 · 海外科技 / A50</h4>
-              <div id="strategy-macro-history-legend" class="strategy-macro-history-legend"></div>
-            </div>
-            <div
-              id="strategy-macro-history"
-              class="strategy-macro-history"
-              role="img"
-              aria-label="海外科技与A50近30日"
-            ></div>
-          </div>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-series-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-series-title" class="strategy-desk-kicker">分项</h4>
+        <p id="strategy-series-meta" class="strategy-desk-inline-meta"></p>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-series-table" class="strategy-desk-table-wrap" aria-live="polite">
+          <p class="strategy-desk-empty">加载分项…</p>
         </div>
       </div>
-    </div>
+    </article>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-catalyst-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-catalyst-title" class="strategy-desk-kicker">隔夜涨因</h4>
+        <p id="strategy-tech-catalyst-meta" class="strategy-desk-inline-meta"></p>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-tech-catalyst" class="strategy-tech-catalyst" aria-live="polite">
+          <p class="strategy-desk-empty">加载涨因…</p>
+        </div>
+      </div>
+    </article>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-leadlag-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-leadlag-title" class="strategy-desk-kicker">Lead-Lag</h4>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-leadlag-card" class="strategy-leadlag-card" aria-live="polite">
+          <p class="strategy-desk-empty">加载校准…</p>
+        </div>
+      </div>
+    </article>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-history-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-history-title" class="strategy-desk-kicker">近30日累计 · 海外科技 / A50</h4>
+        <div id="strategy-macro-history-legend" class="strategy-macro-history-legend"></div>
+      </header>
+      <div class="quant-pro-card-body">
+        <div class="strategy-macro-history-wrap">
+          <div
+            id="strategy-macro-history"
+            class="strategy-macro-history"
+            role="img"
+            aria-label="海外科技与A50近30日"
+          ></div>
+        </div>
+      </div>
+    </article>
   </section>
 
   <section
-    class="dashboard-section quant-section strategy-section strategy-section-primary strategy-regime-board"
+    class="dashboard-section quant-section strategy-section strategy-regime-board"
     id="strategy-regime-board"
     aria-labelledby="strategy-regime-title"
   >
@@ -245,26 +255,24 @@
         >调仓 prior 归因</button>
       </div>
     </header>
-    <div class="dashboard-card quant-pro-card strategy-ops-card strategy-mctx-panel strategy-regime-panel">
+    <div class="dashboard-card quant-pro-card strategy-ops-card strategy-mctx-panel">
       <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools">
         <p id="strategy-mctx-regime-pill" class="quant-fingerprint quant-card-head-status">Regime —</p>
       </div>
       <div class="quant-pro-card-body strategy-ops-card-body">
-        <div class="strategy-mctx-live">
-          <section class="strategy-mctx-pane" aria-label="Regime 分档">
-            <div class="strategy-regime-body" id="strategy-regime-body" aria-live="polite">
-              <div class="strategy-regime-empty">加载 Regime…</div>
-            </div>
-          </section>
-        </div>
-        <div class="strategy-desk-pad strategy-regime-limits-pad">
-          <div class="strategy-desk-kicker-row">
-            <h4 class="strategy-desk-kicker">仓位缩放对照</h4>
-            <p id="strategy-regime-limits-meta" class="strategy-desk-inline-meta"></p>
-          </div>
-          <div id="strategy-regime-limits" class="strategy-regime-scale-row" aria-live="polite"></div>
+        <div class="strategy-regime-body" id="strategy-regime-body" aria-live="polite" aria-label="Regime 分档">
+          <div class="strategy-regime-empty">加载 Regime…</div>
         </div>
       </div>
     </div>
+    <article class="dashboard-card quant-pro-card strategy-event-card" aria-labelledby="strategy-regime-limits-title">
+      <header class="dashboard-card-head quant-pro-card-head">
+        <h4 id="strategy-regime-limits-title" class="strategy-desk-kicker">仓位缩放对照</h4>
+        <p id="strategy-regime-limits-meta" class="strategy-desk-inline-meta"></p>
+      </header>
+      <div class="quant-pro-card-body">
+        <div id="strategy-regime-limits" class="strategy-regime-scale-row" aria-live="polite"></div>
+      </div>
+    </article>
   </section>
 </div>

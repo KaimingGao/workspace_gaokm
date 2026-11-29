@@ -455,13 +455,6 @@ export function renderMacroContextStrip(ctx, escapeHtml) {
       : reg.macro_overlay_applied
         ? " 已叠加海外科技拖累。"
         : " 不改 ŷ。");
-  const stateCls = [
-    stale || macroDegraded || techLag || liqOn ? "is-stale" : "",
-    priorOn ? "is-active" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
   const techSub = techLag
     ? `缺 ${lagNames}`
     : techMeta.session
@@ -724,7 +717,7 @@ export function renderMacroContextStrip(ctx, escapeHtml) {
 
   // 隔夜一句话摘要与下方 strip 格子重复，概览不再渲染该行（API 仍可带字段）
   return (
-    `<div class="quant-macro-strip ${stateCls} no-side" role="group" aria-label="盘前 M 环境">` +
+    `<div class="quant-macro-strip" role="group" aria-label="盘前 M 环境">` +
     `<div class="quant-macro-strip-brand">` +
     `<span class="quant-macro-strip-k" title="盘前 macro / Regime / M prior 快照。不预测当日大盘收盘，不改 ŷ。">M 环境</span>` +
     statusPill +

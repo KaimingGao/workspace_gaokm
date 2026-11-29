@@ -4050,7 +4050,7 @@ export function initQuant(ctx) {
           .catch(() => {});
       }
       if (hasStrategy) {
-        foreground.push(strategy.loadSignalConfigPanel().catch(() => {}));
+        foreground.push(strategy.loadMarketContextPanel().catch(() => {}));
         foreground.push(strategy.loadStrategyList().catch(() => {}));
       }
       // 前台只等名单/策略骨架，超时也放行，避免右侧一直「加载观察…」
@@ -6573,13 +6573,6 @@ export function initQuant(ctx) {
   } else if (page === "watching") {
     watching.loadWatchingDataQuality().catch(() => {});
   }
-  if (
-    document.getElementById("strategy-section-overview") ||
-    document.getElementById("strategy-regime-board")
-  ) {
-    strategy.loadStrategyList().catch(() => {});
-  }
-
   const mctxRefreshBtn = document.getElementById("strategy-mctx-refresh");
   if (mctxRefreshBtn) {
     mctxRefreshBtn.addEventListener("click", (e) => {

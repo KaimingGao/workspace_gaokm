@@ -10104,8 +10104,10 @@ body[data-page="strategy"] .quant-macro-strip-k {
 body[data-page="strategy"] .quant-macro-strip-pill {
   display: inline-flex;
   align-items: center;
+  box-sizing: border-box;
   width: fit-content;
-  padding: 2px 7px;
+  height: var(--sys-desk-chip-h);
+  padding: 0 8px;
   font-size: var(--sys-fs-micro);
   font-weight: 650;
   letter-spacing: 0.03em;
@@ -10236,10 +10238,7 @@ body[data-page="strategy"] .quant-macro-context-strip {
   overflow: visible;
 }
 
-body[data-page="strategy"] .quant-macro-strip,
-body[data-page="strategy"] .quant-macro-strip.no-side,
-body[data-page="strategy"] .quant-macro-strip.is-active:not(.is-stale),
-body[data-page="strategy"] .quant-macro-strip.is-stale {
+body[data-page="strategy"] .quant-macro-strip {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -10253,7 +10252,7 @@ body[data-page="strategy"] .quant-macro-strip-brand {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px 8px;
+  gap: 6px;
   padding: 0;
   border: none;
   background: transparent;
@@ -10266,18 +10265,17 @@ body[data-page="strategy"] .quant-macro-strip-grid {
   min-width: 0;
 }
 
-body[data-page="strategy"] .quant-macro-strip-cell,
-body[data-page="strategy"] .quant-macro-strip-cell:last-child,
-body[data-page="strategy"] .quant-macro-strip-cell:nth-child(2n),
-body[data-page="strategy"] .quant-macro-strip-cell:nth-child(-n + 2) {
+body[data-page="strategy"] .quant-macro-strip-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  justify-content: center;
+  gap: 1px;
   min-width: 0;
+  min-height: 64px;
   cursor: help;
   border: 1px solid var(--line);
   border-radius: 2px;
-  padding: 8px 12px 10px;
+  padding: 8px 12px;
   background: color-mix(in srgb, var(--ink) 1.2%, var(--surface));
 }
 
@@ -10312,11 +10310,6 @@ body[data-page="strategy"] .quant-macro-strip-sub {
 }
 
 @media (max-width: 720px) {
-  body[data-page="strategy"] .quant-macro-strip,
-  body[data-page="strategy"] .quant-macro-strip.no-side {
-    display: flex;
-  }
-
   body[data-page="strategy"] .quant-macro-strip-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
