@@ -32,21 +32,21 @@ class TestHorizonTree(unittest.TestCase):
         """启用槽 backend=tree 时走包内 backend，不另读 backends.tree。"""
         from core.t0.score_policy import _predict_horizon_hat
 
-        def load_ridge():
+        def load_model():
             return {
                 "backend": "tree",
                 "return_model": {"feature_names": ["gap_pct"], "booster": {}},
             }
 
-        def predict_ridge(feats, model_doc=None):
-            # 真实路径里 predict_ridge_from_features 会按 backend 分发
+        def predict_model(feats, model_doc=None):
+            # 真实路径里 predict_lgb_from_features 会按 backend 分发
             return 0.71
 
         y, doc, src = _predict_horizon_hat(
             "t30",
             {"gap_pct": 1.0},
-            load_ridge=load_ridge,
-            predict_ridge=predict_ridge,
+            load_model=load_model,
+            predict_model=predict_model,
         )
         self.assertAlmostEqual(float(y), 0.71)
         self.assertEqual(src, "tree")
@@ -63,7 +63,7 @@ class TestHorizonTree(unittest.TestCase):
             model={"return_model": {"feature_names": ["gap_pct"]}},
             y_hat=0.62,
             keys=("formula_terms_t30", "score_formula_terms_t30"),
-            explain_ridge=lambda *a, **k: {"model_role": "ridge", "terms": [{"key": "ridge_only"}]},
+            explain_model=lambda *a, **k: {"model_role": "ridge", "terms": [{"key": "ridge_only"}]},
         )
         self.assertEqual(item["formula_terms_t30"].get("model_role"), "tree")
         self.assertAlmostEqual(float(item["formula_terms_t30"]["total"]), 0.62, places=6)
@@ -129,6 +129,13 @@ class TestHorizonTree(unittest.TestCase):
             "lightgbm",
         )
         self.assertIsNone(resolve_tree_engine({"backend": "xgboost"}))
+        self.assertEqual(
+            resolve_tree_engine({"backend": "ridge", "booster": {"format": "x"}}),
+            "lightgbm",
+        )
+        self.assertIsNone(
+            resolve_tree_engine({"backend": "ridge", "coefficients": {"a": 1.0}})
+        )
 
     def test_horizon_gain_pct_and_stamp_on_tip_terms(self):
         from core.research.horizon_tree import (

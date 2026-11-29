@@ -267,41 +267,77 @@ class TestHoldoutSplit(unittest.TestCase):
         )
         self.assertIsNotNone(rejected)
 
-    def test_horizon_ridge_persist_keeps_fitted_at(self):
+    def test_horizon_lgb_persist_keeps_fitted_at(self):
         import json
         from unittest.mock import patch
 
-        from core.research.horizon_ridge import persist_ridge_model, save_ridge_last_report
+        from core.research.horizon_lgb_desk import persist_lgb_model, save_lgb_last_report
 
-        beta = {"coefficients": {"gap_pct": 0.05}, "intercept": 0.0}
+        booster = {
+            "feature_names": ["gap_pct"],
+            "booster": {"model": "stub"},
+            "backend": "lightgbm",
+        }
         report = {
             "success": True,
             "fitted_at": "2026-10-04T09:35:00Z",
-            "return_model": dict(beta),
-            "return_model_research": dict(beta),
+            "return_model": dict(booster),
+            "return_model_research": dict(booster),
             "oos": {"n_train": 10, "n_test": 2},
         }
         with tempfile.TemporaryDirectory() as tmp:
             live = os.path.join(tmp, "live")
             os.makedirs(live, exist_ok=True)
             with patch("core.paths.LIVE_DIR", live):
-                save_ridge_last_report("t30", report)
-                last_path = os.path.join(live, "t30_ridge_last_report.json")
+                save_lgb_last_report("t30", report)
+                last_path = os.path.join(live, "t30_lgb_last_report.json")
                 with open(last_path, encoding="utf-8") as f:
                     last = json.load(f)
                 self.assertEqual(last["fitted_at"], "2026-10-04T09:35:00Z")
-                saved = persist_ridge_model(
+                saved = persist_lgb_model(
                     "t30", report, role="research", force=True, note="test"
                 )
                 self.assertTrue(saved.get("success"), saved)
                 self.assertEqual(saved.get("fitted_at"), "2026-10-04T09:35:00Z")
                 self.assertTrue(saved.get("promoted_at"))
                 self.assertNotEqual(saved.get("promoted_at"), saved.get("fitted_at"))
-                flags = research_sidecar_flags(os.path.join(live, "t30_ridge_model.json"))
+                flags = research_sidecar_flags(os.path.join(live, "t30_lgb_model.json"))
                 self.assertEqual(flags.get("research_fitted_at"), "2026-10-04T09:35:00Z")
                 self.assertEqual(
                     flags.get("research_promoted_at"), saved.get("promoted_at")
                 )
+
+    def test_horizon_disk_flags_ignore_legacy_ridge_filenames(self):
+        import json
+        from unittest.mock import patch
+
+        from quant.services.quant_service_factors import QuantFactorMixin
+
+        booster = {
+            "feature_names": ["gap_pct"],
+            "booster": {"model": "stub"},
+            "backend": "lightgbm",
+        }
+        doc = {
+            "success": True,
+            "fitted_at": "2026-10-30T17:36:22Z",
+            "promoted_at": "2026-10-30T18:00:00Z",
+            "backend": "tree",
+            "recommended_backend": "tree",
+            "return_model": booster,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            live = os.path.join(tmp, "live")
+            os.makedirs(live, exist_ok=True)
+            for name in ("t30_ridge_model.json", "t30_ridge_model_research.json"):
+                with open(os.path.join(live, name), "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+            with patch("core.paths.LIVE_DIR", live):
+                out = QuantFactorMixin._get_horizon_lgb_model(None, "t30")
+        self.assertFalse(out.get("exists"))
+        self.assertFalse(out.get("live_model_present"))
+        self.assertFalse(out.get("research_exists"))
+        self.assertTrue(str(out.get("path") or "").endswith("t30_lgb_model.json"))
 
     def test_attach_ridge_role_flags_fitted_at_from_last_report(self):
         import json

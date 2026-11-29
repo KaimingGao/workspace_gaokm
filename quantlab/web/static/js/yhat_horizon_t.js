@@ -745,11 +745,14 @@ async function onVersionDelete(head, runId) {
     `/api/quant/yhat-ht/versions?${q.toString()}`,
     { method: "DELETE" }
   );
-  if (!ok) {
+  if (!ok || data?.success === false || data?.ok === false) {
     paintStatus(head, {
       state: "warn",
       chip: "删除失败",
-      message: formatApiDetail(error || data?.error || data?.detail, "删除失败"),
+      message: formatApiDetail(
+        error || data?.error || data?.detail,
+        "删除失败"
+      ),
     });
     return;
   }

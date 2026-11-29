@@ -506,6 +506,7 @@ def run_t0_backtest_for_code(
     skip_quote: bool = False,
     progress_cb: Optional[Callable[..., None]] = None,
     score_model_role: Optional[str] = None,
+    feature_set: Optional[str] = None,
 ) -> Dict[str, Any]:
     from core.research.holdout import (
         current_scoring_model_role,
@@ -530,6 +531,7 @@ def run_t0_backtest_for_code(
                 skip_quote=skip_quote,
                 progress_cb=progress_cb,
                 score_model_role=requested,
+                feature_set=feature_set,
             )
 
     from core.data.facade import bars_and_source as fetch_daily_bars
@@ -627,7 +629,9 @@ def run_t0_backtest_for_code(
 
     # ŷ_τ 截面：与盯盘同池（纸面持仓 ∪ 本票）；调用方已传入则复用
     tau_pool = tau_pool_by_date if isinstance(tau_pool_by_date, dict) else None
-    pool_codes = t0_cs_universe_codes(str(sym), paper=paper)
+    pool_codes = t0_cs_universe_codes(
+        str(sym), paper=paper, feature_set=feature_set
+    )
     set_t0_cs_universe_codes(pool_codes)
     if not tau_pool_given:
         gap = _t0_coverage_gap(pool_codes, eval_lb, bt_rules)
@@ -939,6 +943,7 @@ def run_t0_backtest_for_holdings(
     cancel_cb: Optional[Callable[[], bool]] = None,
     score_model_role: Optional[str] = None,
     manual_pool: bool = False,
+    feature_set: Optional[str] = None,
 ) -> Dict[str, Any]:
     """对名单逐票回测并汇总（研究用，不改账本）。
 
@@ -982,6 +987,7 @@ def run_t0_backtest_for_holdings(
                 cancel_cb=cancel_cb,
                 score_model_role=requested,
                 manual_pool=manual_pool,
+                feature_set=feature_set,
             )
 
     from core.execution import resolve_t0_rules, strip_execution_meta
@@ -1038,7 +1044,9 @@ def run_t0_backtest_for_holdings(
         t0_cs_universe_codes,
     )
 
-    pool_codes = t0_cs_universe_codes(holdings=holdings, paper=paper)
+    pool_codes = t0_cs_universe_codes(
+        holdings=holdings, paper=paper, feature_set=feature_set
+    )
     set_t0_cs_universe_codes(pool_codes)
     gap = _t0_coverage_gap(pool_codes, int(lookback or 30), cfg)
     if gap is not None:
@@ -1170,6 +1178,7 @@ def run_t0_backtest_for_holdings(
             skip_quote=True,
             progress_cb=_one_progress,
             score_model_role=requested,
+            feature_set=feature_set,
         )
         logger.debug(
             "t0 holdings bt %s ok=%s elapsed=%.1fs remain=%.1fs",

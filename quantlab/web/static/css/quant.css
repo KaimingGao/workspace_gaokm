@@ -83,95 +83,6 @@
   font-weight: 650;
   background: rgba(245, 34, 45, 0.07);
 }
-.quant-oos-board {
-  --oos-tree: #0f766e;
-  --oos-ridge: #64748b;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin: 0 0 8px;
-  align-items: stretch;
-}
-.quant-oos-board-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--line, #e8e8e8);
-  border-radius: var(--sys-r-tier2);
-  background: var(--rank-rg-bg);
-  box-shadow: inset 2px 0 0 0 color-mix(in srgb, var(--oos-head, var(--ink-3)) 70%, transparent);
-  min-width: 0;
-}
-.quant-oos-board-card.is-tree {
-  --oos-head: var(--oos-tree);
-}
-.quant-oos-board-card.is-ridge {
-  --oos-head: var(--oos-ridge);
-}
-.quant-oos-board-card.is-tree.is-landed {
-  background: var(--rank-lr-bg);
-  border-color: var(--rank-lr-line);
-}
-.quant-oos-board-card.is-ridge.is-landed {
-  border-color: var(--rank-rg-line);
-}
-.quant-oos-board-card.is-lead {
-  border-color: color-mix(in srgb, var(--oos-head) 35%, var(--line, #e8e8e8));
-  box-shadow: inset 2px 0 0 0 var(--oos-head);
-}
-/* ŷ_τ* 双训对照板：树侧浅蓝，Ridge 浅黄（排序头已无对照板） */
-.quant-page #quant-t30-result .quant-oos-board-card.is-tree,
-.quant-page #quant-t45-result .quant-oos-board-card.is-tree,
-.quant-page #quant-t60-result .quant-oos-board-card.is-tree,
-.quant-page #quant-t75-result .quant-oos-board-card.is-tree,
-.quant-page #quant-t90-result .quant-oos-board-card.is-tree {
-  background: var(--rank-lr-bg, #e6f4ff);
-  border-color: var(--rank-lr-line, #91caff);
-}
-.quant-page #quant-t30-result .quant-oos-board-card.is-ridge,
-.quant-page #quant-t45-result .quant-oos-board-card.is-ridge,
-.quant-page #quant-t60-result .quant-oos-board-card.is-ridge,
-.quant-page #quant-t75-result .quant-oos-board-card.is-ridge,
-.quant-page #quant-t90-result .quant-oos-board-card.is-ridge {
-  background: var(--rank-rg-bg, #fffbe6);
-  border-color: var(--rank-rg-line, #ffe58f);
-}
-.quant-oos-board-kicker {
-  font-size: var(--sys-fs-micro);
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  color: var(--ink-3);
-}
-.quant-oos-board-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-.quant-oos-board-name {
-  font-size: var(--sys-fs-body);
-  font-weight: 700;
-  color: var(--ink);
-  line-height: 1.2;
-  min-width: 0;
-}
-.quant-oos-board-wins {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--sys-fs-section);
-  font-weight: 700;
-  line-height: 1;
-  color: var(--ink);
-  flex: 0 0 auto;
-}
-.quant-oos-board-wins small {
-  margin-left: 1px;
-  font-size: var(--sys-fs-micro);
-  font-weight: 500;
-  color: var(--ink-3);
-}
 .quant-oos-compare-table tbody th {
   font-weight: 600;
   color: var(--ink-2);
@@ -5388,6 +5299,11 @@ body[data-page="quant"] .quant-page .quant-card-head--fit.is-suite-live .quant-f
   display: none;
 }
 
+/* 执行套拟合没有 Holdout，运行台不画 Holdout 曲线。指标格留空，行本身与四头一致 */
+body[data-page="quant"] .quant-recipe-console[data-hz-suite="live"] [data-curve-holdout] {
+  display: none;
+}
+
 /* 研究/执行「拟合」叠同一格：切套只换色，不改布局宽度（仅 suite 双钮，包在 .quant-fit-tools 内） */
 body[data-page="quant"] .quant-page .quant-card-head--fit .quant-fit-tools .quant-fit-actions {
   display: inline-grid;
@@ -5651,6 +5567,17 @@ body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card
   border-bottom: 1px solid var(--line);
 }
 
+/* ŷ_τ30…90 只有数据一组，独占整行。工厂四头的数据组留在右列。 */
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card-head--fit.yhat-tf-run .quant-fit-params[data-hub-layout="H"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card-head--fit.yhat-tf-run .quant-fit-params[data-hub-layout="H"] .yhat-tf-hparams > .yhat-tf-param-group--data {
+  grid-area: 1 / 1;
+  border-right: 0;
+  border-bottom: 0;
+}
+
 body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card-head--fit.yhat-tf-run .yhat-tf-run-bar {
   flex-wrap: wrap;
   align-items: center;
@@ -5658,7 +5585,7 @@ body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card
 }
 
 body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card-head--fit.yhat-tf-run .yhat-tf-run-bar > .quant-card-head-status[hidden] {
-  display: none;
+  display: none !important;
 }
 
 body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card-head--fit.yhat-tf-run .yhat-tf-run-side {
@@ -5701,6 +5628,11 @@ body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card
   width: 100%;
   min-width: 0;
   max-width: 100%;
+}
+
+/* 打开时抬到参数区上面，否则删除点落在下面的格子上。 */
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .yhat-tf-version:has(.yhat-tf-version-menu:not([hidden])) {
+  z-index: 60;
 }
 
 body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .quant-card-head--fit.yhat-tf-run .yhat-tf-version-enable {
@@ -5787,7 +5719,17 @@ body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-oo-r
 body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-tc-rank-coef-table,
 body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-oo-result,
 body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-oo-rank-result,
-body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-tc-rank-result {
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-tc-rank-result,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t30-result,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t45-result,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t60-result,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t75-result,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t90-result,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t30-coef-table,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t45-coef-table,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t60-coef-table,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t75-coef-table,
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] #quant-t90-coef-table {
   display: none;
 }
 
@@ -8156,12 +8098,6 @@ body[data-page="quant"] .quant-page .quant-bars-mat-card > .quant-bars-mat-body:
 
 .quant-page .quant-expr-kpis .dashboard-kpi-card.is-bad .dashboard-kpi-value {
   color: var(--color-down, #52c41a);
-}
-
-.quant-page .quant-experiments-empty {
-  margin: 0;
-  font-size: var(--sys-fs-caption);
-  color: var(--ink-3);
 }
 
 @media (max-width: 900px) {
@@ -13513,6 +13449,11 @@ body[data-page="yhat_bt"] .dashboard-head.quant-head.yhat-tf-head.is-compact::be
   gap: 8px;
 }
 
+.quant-page .quant-desk-head-grid.quant-desk-hz-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-top: 8px;
+}
+
 .yhat-tf-head-card,
 .quant-page .quant-desk-head-card {
   appearance: none;
@@ -13662,7 +13603,8 @@ body[data-page="quant"] .quant-page [data-head-section] {
 }
 
 @media (max-width: 960px) {
-  .quant-page .quant-desk-head-grid {
+  .quant-page .quant-desk-head-grid,
+  .quant-page .quant-desk-head-grid.quant-desk-hz-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -13998,6 +13940,19 @@ body[data-page="yhat_bt"] {
 
 .yhat-tf-version-menu[hidden] {
   display: none;
+}
+
+/* 枢纽上按钮被两套版本挤窄，下拉仍要放下指标和删除。 */
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .yhat-tf-version-menu {
+  right: auto;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(40rem, calc(100vw - 40px));
+}
+
+body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .yhat-tf-version-menu .yhat-tf-version-item {
+  width: max-content;
+  min-width: 100%;
 }
 
 .yhat-tf-version-item {

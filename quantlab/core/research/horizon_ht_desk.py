@@ -725,15 +725,19 @@ def _train_bce_transformer(
 
     if best_state is not None:
         model.load_state_dict(best_state)
-    model.eval()
-    with torch.no_grad():
-        logits_te = (
-            model(x_te_t.to(device), None)
-            .detach()
-            .cpu()
-            .numpy()
-            .astype(np.float64)
-        )
+    if n_te > 0:
+        model.eval()
+        with torch.no_grad():
+            logits_te = (
+                model(x_te_t.to(device), None)
+                .detach()
+                .cpu()
+                .numpy()
+                .astype(np.float64)
+            )
+    else:
+        # Holdout=0：全样本训练，没有评测窗
+        logits_te = np.zeros((0,), dtype=np.float64)
     fit_curve: Dict[str, Any] = {
         "steps": curve_steps,
         "epochs": curve_epochs,
@@ -773,6 +777,52 @@ def _train_bce_transformer(
     }
 
 
+def apply_ht_cross_section_z(compact: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+    """按 ``日期|钟`` 把紧凑矩阵做成截面 z，再交给序列。
+
+    与推理同一套立方 μ/σ。同一钟上 ``SESSION_REMAIN`` 这类常数 σ 为空，记 0。
+    立方缺失时用矩阵内同组 μ/σ，常数列仍然是 0，不把原始分钟数送进网络。
+    """
+    from core.research.feature_standardize import (
+        cross_section_zscore_matrix,
+        cs_group_key,
+    )
+
+    out = dict(compact or {})
+    X = np.asarray(out.get("X"), dtype=np.float64)
+    names = [str(n) for n in (out.get("names") or [])]
+    dates = list(out.get("dates") or [])
+    metas = list(out.get("metas") or [])
+    n = int(X.shape[0]) if getattr(X, "ndim", 0) == 2 else 0
+    if n <= 0 or X.ndim != 2 or int(X.shape[1]) != len(names) or len(dates) < n:
+        return out, "skip"
+    groups: List[str] = []
+    for i in range(n):
+        meta = metas[i] if i < len(metas) and isinstance(metas[i], dict) else {}
+        tau = str(meta.get("tau") or meta.get("tau_hm") or "").strip()[:5]
+        groups.append(cs_group_key(dates[i], tau))
+    from core.research.materialize.consumer import MaterializeRequired
+
+    source = "panel"
+    z = None
+    try:
+        from core.research.materialize.cube_z import cs_z_matrix_prefer_cube
+
+        z = cs_z_matrix_prefer_cube(np.array(X, copy=True), names, groups)
+        source = "cube"
+    except MaterializeRequired:
+        logger.info("horizon ht cube z miss, using in-panel date|tau z")
+        z = None
+    except Exception:  # noqa: BLE001
+        logger.warning("horizon ht cube z failed, using in-panel date|tau z", exc_info=True)
+        z = None
+    if z is None:
+        z = cross_section_zscore_matrix(X, groups)
+        source = "panel"
+    out["X"] = np.ascontiguousarray(z, dtype=np.float64)
+    return out, source
+
+
 def fit_horizon_ht_report(
     head: str,
     stock_bars: Sequence[Dict[str, Any]],
@@ -809,7 +859,7 @@ def fit_horizon_ht_report(
         attach_holdout_meta,
         calendar_dates_from_stock_bars,
         refuse_insufficient_holdout,
-        resolve_ridge_split,
+        resolve_holdout_split,
     )
     from core.research.horizon_prob import (
         acc_at_50,
@@ -817,13 +867,26 @@ def fit_horizon_ht_report(
         horizon_promote_gate,
         roc_auc,
     )
-    from core.research.horizon_ridge import (
+    from core.research.horizon_lgb_desk import (
         T30_FEATURE_PACK_FORMULA,
         prepare_horizon_compact,
     )
 
     h = _norm_head(head)
     task = f"yhat-ht-{h}"
+    from core.research.feature_standardize import reject_global_zscore
+
+    err_cs = reject_global_zscore(cross_section_zscore)
+    if err_cs:
+        return {
+            "success": False,
+            "ok": False,
+            "error": err_cs,
+            "task": task,
+            "structure": "T",
+            "backend": "transformer",
+        }
+    cross_section_zscore = True
     t0 = time.perf_counter()
     lines: List[str] = []
 
@@ -853,6 +916,8 @@ def fit_horizon_ht_report(
     compact = prepared["compact"]
     live_hm = str(prepared["live_hm"])
     grid = list(prepared["tau_grid"] or [])
+    compact, z_src = apply_ht_cross_section_z(compact)
+    _emit(f"transformer cs-z head={h} by=date|tau source={z_src}")
 
     seq = build_intraday_sequences(compact, seq_len=seq_len)
     X_seq = seq["X_seq"]
@@ -894,7 +959,7 @@ def fit_horizon_ht_report(
         if calendar_dates is not None
         else calendar_dates_from_stock_bars(stock_bars)
     )
-    train_idx, test_idx, split_meta = resolve_ridge_split(
+    train_idx, test_idx, split_meta = resolve_holdout_split(
         dates,
         holdout_trading_days=hold_n,
         calendar_dates=cal,
@@ -905,7 +970,8 @@ def fit_horizon_ht_report(
         blocked["structure"] = "T"
         _emit(str(blocked.get("error") or "Holdout 不足"))
         return _with_log(blocked)
-    if len(train_idx) < 20 or len(test_idx) < 5:
+    # Holdout=0 是执行套全样本训练，test 为空是预期，不能当成切分失败
+    if len(train_idx) < 20 or (hold_n > 0 and len(test_idx) < 5):
         err = f"Holdout 切分后样本不足 train={len(train_idx)} test={len(test_idx)}"
         _emit(err)
         return _with_log({
@@ -1092,6 +1158,8 @@ def fit_horizon_ht_report(
                 "feature_names": list(seq.get("feat_names") or compact.get("names") or []),
                 "dropout": 0.0,
                 "tau_end_hm": live_hm,
+                "cross_section_zscore": True,
+                "zscore_scope": "cross_section",
             }
             from core.research import yhat_tf_desk as desk
 
@@ -1107,15 +1175,25 @@ def fit_horizon_ht_report(
         "reason": None if weights_ok else "no_run_id_or_save_failed",
     }
     fit_s = float((report.get("timing") or {}).get("fit_s") or 0.0)
-    _emit(
-        f"transformer holdout final "
-        f"AUC={_fmt_log_metric(oos_tf.get('auc'))} "
-        f"Brier={_fmt_log_metric(oos_tf.get('brier'))} "
-        f"Acc={_fmt_log_metric(oos_tf.get('acc_at_50'))} "
-        f"n={int(len(preds))} device={trained.get('device')} "
-        f"elapsed={fit_s:.1f}s"
-        + (" weights=pending" if weights_ok else "")
-    )
+    if hold_n > 0:
+        _emit(
+            f"transformer holdout final "
+            f"AUC={_fmt_log_metric(oos_tf.get('auc'))} "
+            f"Brier={_fmt_log_metric(oos_tf.get('brier'))} "
+            f"Acc={_fmt_log_metric(oos_tf.get('acc_at_50'))} "
+            f"n={int(len(preds))} device={trained.get('device')} "
+            f"elapsed={fit_s:.1f}s"
+            + (" weights=pending" if weights_ok else "")
+        )
+    else:
+        # 执行套全样本：没有 Holdout，日志不写 AUC / Brier / Acc
+        _emit(
+            f"transformer full-sample done "
+            f"n_train={int(train_idx_arr.shape[0])} "
+            f"device={trained.get('device')} "
+            f"elapsed={fit_s:.1f}s"
+            + (" weights=pending" if weights_ok else "")
+        )
     return _with_log(report)
 
 
@@ -1138,5 +1216,6 @@ __all__ = [
     "archive_ht_run",
     "migrate_ht_last_to_versions",
     "build_intraday_sequences",
+    "apply_ht_cross_section_z",
     "fit_horizon_ht_report",
 ]

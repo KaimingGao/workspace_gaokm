@@ -1187,10 +1187,10 @@ def _stamp_cube_head_scores(
 
     try:
         from core.research.feature_standardize import is_cross_section_zscore
-        from core.research.horizon_ridge import _doc_backend, load_ridge_model, write_y_hat
+        from core.research.horizon_lgb_desk import _doc_backend, load_lgb_model, write_y_hat
 
         for head in ("t30", "t45", "t60", "t75", "t90"):
-            doc = load_ridge_model(head)
+            doc = load_lgb_model(head)
             if not doc or not is_cross_section_zscore(doc) or _doc_backend(doc) == "tree":
                 continue
             rm = doc.get("return_model") if isinstance(doc.get("return_model"), dict) else doc

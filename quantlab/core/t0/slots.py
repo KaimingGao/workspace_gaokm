@@ -7,6 +7,7 @@ leg2 不冻 C_τ（止损 / 锁赢 / 午后中点追价 / 收盘强平）。截�
 
 from __future__ import annotations
 
+import functools
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -28,6 +29,10 @@ def _is_scan_tip_key(key: str) -> bool:
     if key in {"as_of_tau", "gap_pct", "features_tau"}:
         return True
     if key.startswith("y_spec"):
+        return True
+    if key.endswith("_source") and any(
+        tok in key for tok in ("t30", "t45", "t60", "t75", "t90", "τ30", "τ45", "τ60", "τ75", "τ90")
+    ):
         return True
     if key.endswith(("_on", "_co")):
         return False
@@ -843,6 +848,18 @@ def _collect_close_band_trigger_hms(slot_outs: Sequence[dict]) -> set:
     return out
 
 
+def _enter_ht_row_cache(fn):
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        from core.t0.score_policy import ht_row_cache_pass
+
+        with ht_row_cache_pass():
+            return fn(*args, **kwargs)
+
+    return wrapped
+
+
+@_enter_ht_row_cache
 def _build_close_band_scan_trace(
     *,
     minute_bars: Sequence[dict],
@@ -1000,7 +1017,7 @@ def _build_close_band_scan_trace(
             y_r_hat = pick_y_tc_hat(sc, gate_snap)
             if y_r_hat is not None:
                 y_r = round(float(y_r_hat), 4)
-            from core.research.horizon_ridge import (
+            from core.research.horizon_lgb_desk import (
                 horizon_realized_pct,
                 pick_y_hat,
             )
@@ -1211,6 +1228,7 @@ def refresh_close_band_scan(
     return out
 
 
+@_enter_ht_row_cache
 def simulate_t0_day_slots(
     *,
     bar: dict,

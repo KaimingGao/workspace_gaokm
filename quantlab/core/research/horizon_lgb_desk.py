@@ -1,12 +1,9 @@
-"""ŷ_τ{t30..t90} Ridge 泛化模块：开盘 Z + 开→τ 收益/截面 + 序列特征 → P(窗收益>0)。
+"""ŷ_τ30…90 Horizon·L：LightGBM 套槽、面板和打分。
 
-替代 ``core/research/t30_ridge.py … t90_ridge.py``，所有 horizon 共享一套实现，
-通过 ``head`` 参数（"t30"/"t45"/"t60"/"t75"/"t90"）区分。
-
-盘中写 y_τ{num}=p_up。进 ŷ_τw 投票；个股闸与入场已下线。不进 fuse。
-训练决策钟 09:35…11:00（仅分钟钟；与 ŷ_τc 的 09:30 开盘点分离）；窗外不训、不预。
-Ridge / LightGBM 同用 alpha_τh = z_τh_* ∪ raw_ath_*（不含 OC 路径形状的裸名）。
-五头另加 T30_EXTRA_FIT_FEATURES（z_τc 路径 + raw_atc 5/20 日）。
+五头共用。``head`` 为 t30 / t45 / t60 / t75 / t90。
+盘中写 y_τ* = P(窗收益>0)，进 ŷ_τw 投票。不进 fuse。
+训练决策钟 09:35…11:00，与 ŷ_τc 的 09:30 开盘点分开。
+特征包 alpha_τh = z_τh_* ∪ raw_ath_*。五头另加 T30_EXTRA_FIT_FEATURES。
 """
 
 from __future__ import annotations
@@ -21,23 +18,13 @@ logger = logging.getLogger(__name__)
 from core.io_atomic import atomic_write_json
 from core.research.horizon_prob import (
     horizon_promote_gate,
-    predict_p_up_rows,
-    select_horizon_backend,
     stamp_horizon_explain,
-    train_eval_horizon_prob_matrix,
 )
-from core.research.tc_model import (
-    _theme_counts,
-    _theme_trigger_sensitivity,
-    build_tau_panels_from_bars,
-)
+from core.research.tc_model import build_tau_panels_from_bars
 from core.signal.factors.z_th import (
-    Z_TH_FIT_DROP_ALIASES,
     Z_TH_FIT_FEATURES,
     stamp_z_th_rows,
-    z_th_feat_labels,
 )
-from core.signal.minute_tau_feats import MINUTE_TAU_FEAT_LABELS
 from core.signal.minute_tau_grid import (
     DEFAULT_T0_TRAIN_TAU_GRID_5M,
     HORIZON_TAU_START_HM,
@@ -47,7 +34,7 @@ from core.signal.minute_tau_grid import (
     sanitize_horizon_tau_grid,
 )
 
-HORIZON_RIDGE_HEADS = ("t30", "t45", "t60", "t75", "t90")
+HORIZON_LGB_HEADS = ("t30", "t45", "t60", "t75", "t90")
 
 # 五头在 alpha_τh 上加的同一组 45 列。面板和日立方里已有。
 # y_τ30 离线双训 Holdout 有增益；y_τ45…90 用同一组，不另造列。
@@ -167,16 +154,16 @@ def stamp_t30_feature_pack(model: Dict[str, Any]) -> None:
     labels.update(t30_extra_feat_labels())
     model["feat_labels"] = labels
 
-_RIDGE_MODEL_CACHE: Dict[str, Tuple[Tuple[float, float], Optional[Dict[str, Any]]]] = {}
+_LGB_MODEL_CACHE: Dict[str, Tuple[Tuple[float, float], Optional[Dict[str, Any]]]] = {}
 
 
-def _horizon_ridge_config(head: str) -> Dict[str, Any]:
-    """按 head 解析 horizon ridge 训练所需的特定配置。"""
+def _horizon_head_config(head: str) -> Dict[str, Any]:
+    """按 head 解析 Horizon·L 的训练配置。"""
     import importlib
 
     h = str(head or "").strip().lower()
-    if h not in HORIZON_RIDGE_HEADS:
-        raise ValueError(f"unsupported horizon ridge head: {head!r}")
+    if h not in HORIZON_LGB_HEADS:
+        raise ValueError(f"unsupported horizon head: {head!r}")
     num = int(h[1:])
     tau_mod = importlib.import_module("core.research.tau_panel")
     grid_mod = importlib.import_module("core.signal.minute_tau_grid")
@@ -219,7 +206,7 @@ def horizon_panel_keep_names(head: str) -> List[str]:
     from core.research.tau_panel import _HORIZON_SPECS
     from core.signal.factors.alpha_th import _FEAT_TO_ATH
 
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     spec = _HORIZON_SPECS[cfg["head"]]
     out: List[str] = []
     seen = set()
@@ -258,14 +245,14 @@ def _f(v: Any) -> Optional[float]:
 
 
 def _hat_keys(head: str) -> Tuple[str, ...]:
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     h = cfg["head"]
     num = cfg["num"]
     return (f"predicted_score_{h}", f"y_{h}_hat", f"y_\u03c4{num}", f"y_{h}")
 
 
 def _label_keys(head: str) -> Tuple[str, ...]:
-    h = _horizon_ridge_config(head)["head"]
+    h = _horizon_head_config(head)["head"]
     return (f"{h}_realized", f"y_{h}_realized")
 
 
@@ -298,7 +285,7 @@ def clear_y_hat(head: str, dest: Dict[str, Any]) -> None:
     """截面 z 不完整时丢掉该头，避免沿用上一次写上的 p_up。"""
     if not isinstance(dest, dict):
         return
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     h = cfg["head"]
     num = cfg["num"]
     for key in (
@@ -315,7 +302,7 @@ def clear_y_hat(head: str, dest: Dict[str, Any]) -> None:
 
 
 def write_y_hat(head: str, dest: Dict[str, Any], val: float, *, formula: Any = None) -> None:
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     h = cfg["head"]
     num = cfg["num"]
     x = float(val)
@@ -329,13 +316,13 @@ def write_y_hat(head: str, dest: Dict[str, Any], val: float, *, formula: Any = N
 
 
 def horizon_realized_pct(head: str, price_tau: Any, price_tau_n: Any) -> Optional[float]:
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     v = cfg["y_pct_fn"](price_tau, price_tau_n)
     return round(float(v), 4) if v is not None else None
 
 
 # ---------------------------------------------------------------------------
-# 面板：enrich → float64 紧凑矩阵；双训 LightGBM + Ridge 共用一份
+# 面板：enrich → float64 紧凑矩阵；五头 LightGBM 共用这一份
 # ---------------------------------------------------------------------------
 
 
@@ -345,7 +332,7 @@ def _resolve_horizon_clocks(
     tau_hm: str = "10:30",
     tau_grid: Optional[Sequence[str]] = None,
 ) -> Tuple[str, List[str], Any]:
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     raw_live = str(tau_hm or "").strip() or HORIZON_TAU_START_HM
     live_hm = (
         normalize_horizon_tau_end_hm(raw_live, default=HORIZON_TAU_START_HM)
@@ -443,7 +430,7 @@ def enrich_horizon_raw_panels(
         ensure_matrix_horizon_lags,
     )
 
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     h = cfg["head"]
     relabel_fn = cfg["relabel_fn"]
     spec = _HORIZON_SPECS[h]
@@ -529,433 +516,30 @@ def build_horizon_enriched_panels(
         "head": h,
     }
 
-
-# ---------------------------------------------------------------------------
-# 训练：fit_horizon_ridge_report
-# ---------------------------------------------------------------------------
-
-
-def fit_horizon_ridge_report(
-    head: str,
-    stock_bars: Sequence[Dict[str, Any]],
-    *,
-    ridge_lambda: float = 1.0,
-    min_history: int = 12,
-    gap_trigger_pct: float = 2.0,
-    theme_boost: float = 1.5,
-    holdout_trading_days: int = 20,
-    use_theme_weights: bool = True,
-    tau_hm: str = "10:30",
-    tau_grid: Optional[Sequence[str]] = None,
-    cross_section_zscore: bool = True,
-    enriched_panels: Optional[Sequence[Dict[str, Any]]] = None,
-    compact_panel: Optional[Dict[str, Any]] = None,
-    calendar_dates: Optional[Sequence[str]] = None,
-) -> Dict[str, Any]:
-    """池化拟合 ŷ_τ{num}=p_up + 时间 OOS。标签 = I(mean(price(τ⊕off1/off2/off3))/price(τ)−1 > 0)。
-
-    拟合固定日截面 Z；``cross_section_zscore=False`` 已下线。
-    ``enriched_panels``：双训预建面板（跳过再灌分钟线；入模前折 float64 并清空）。
-    ``compact_panel``：已折好的 ``HorizonCompact``（双训共用，优先于 enriched）。
-    ``calendar_dates``：Holdout 共用日历；缺省从 ``stock_bars`` 抽（抽完不改 bars）。
-    """
-    from core.research.feature_standardize import reject_global_zscore
-    from core.research.horizon_compact import (
-        cs_groups_from_dates_metas,
-        summarize_cs_groups,
-        feature_fill_rates_matrix,
+def _is_lgb_return_model(rm: Any) -> bool:
+    """LightGBM 包有 booster、没有 Ridge 系数。错标成 ridge 的也算。"""
+    if not isinstance(rm, dict):
+        return False
+    return isinstance(rm.get("booster"), dict) and not isinstance(
+        rm.get("coefficients"), dict
     )
-    from core.research.tau_panel import theme_sample_weights
-
-    err_cs = reject_global_zscore(cross_section_zscore)
-    if err_cs:
-        return {"success": False, "ok": False, "error": err_cs, "task": str(head or "")}
-    cross_section_zscore = True
-
-    cfg = _horizon_ridge_config(head)
-    h = cfg["head"]
-    num = cfg["num"]
-    z_features = cfg["z_features"]
-    offsets = cfg["offsets"]
-    schema = cfg["schema"]
-    target = cfg["target"]
-    dual_score_head = cfg["dual_score_head"]
-    formula = cfg["formula"]
-    lag_feat_labels = cfg["lag_feat_labels"]
-
-    prepared = prepare_horizon_compact(
-        head,
-        stock_bars,
-        enriched_panels=enriched_panels,
-        compact_panel=compact_panel,
-        min_history=min_history,
-        gap_trigger_pct=gap_trigger_pct,
-        tau_hm=tau_hm,
-        tau_grid=tau_grid,
-    )
-    compact = prepared["compact"]
-    live_hm = str(prepared["live_hm"])
-    grid = list(prepared["tau_grid"] or [])
-
-    ys = list(compact.get("ys") or [])
-    dates = list(compact.get("dates") or [])
-    metas = list(compact.get("metas") or [])
-    stock_count = int(compact.get("stock_count") or 0)
-    if len(ys) < 20:
-        return {
-            "success": False,
-            "error": f"{h} 样本不足 n={len(ys)}（需≥20 且需 τ⊕{offsets[0]}/{offsets[1]}/{offsets[2]} 三根均价）",
-            "task": f"{h}_ridge",
-            "sample_count": len(ys),
-            "stock_count": stock_count,
-            "tau_grid": list(grid),
-            "minute_tau_hm": live_hm,
-        }
-
-    from core.research.holdout import (
-        DEFAULT_HOLDOUT_TRADING_DAYS,
-        attach_holdout_meta,
-        calendar_dates_from_stock_bars,
-        refuse_insufficient_holdout,
-        resolve_ridge_split,
-    )
-
-    try:
-        hold_n = max(0, int(holdout_trading_days))
-    except (TypeError, ValueError):
-        hold_n = int(DEFAULT_HOLDOUT_TRADING_DAYS)
-    cal = (
-        list(calendar_dates)
-        if calendar_dates is not None
-        else calendar_dates_from_stock_bars(stock_bars)
-    )
-    train_idx, test_idx, split_meta = resolve_ridge_split(
-        dates,
-        holdout_trading_days=hold_n,
-        calendar_dates=cal,
-    )
-    blocked_split = refuse_insufficient_holdout(split_meta)
-    if blocked_split:
-        blocked_split["task"] = f"{h}_ridge"
-        return blocked_split
-    feat_names = [k for k in z_features if k not in Z_TH_FIT_DROP_ALIASES]
-    # 只切平行数组 + 行下标；X 保持稠密矩阵，避免 List[dict] 物化
-    ys_tr = [ys[i] for i in train_idx]
-    ys_te = [ys[i] for i in test_idx]
-    metas_tr = [metas[i] if i < len(metas) else {} for i in train_idx]
-    metas_te = [metas[i] if i < len(metas) else {} for i in test_idx]
-    dates_tr = [dates[i] if i < len(dates) else "" for i in train_idx]
-    dates_te = [dates[i] if i < len(dates) else "" for i in test_idx]
-    train_idx_f = list(train_idx)
-    test_idx_f = list(test_idx)
-
-    use_cs = bool(cross_section_zscore)
-    # PIT：CS 组 = date|τ（同日多钟不混组）；Holdout 仍按交易日切折
-    # Live 亦须按钟；按日混钟会抬 Holdout，但不可上线（lookahead）。
-    groups_tr = (
-        cs_groups_from_dates_metas(dates_tr, metas_tr) if use_cs else None
-    )
-    groups_te = (
-        cs_groups_from_dates_metas(dates_te, metas_te) if use_cs else None
-    )
-    l2_rows_dropped = {"train": 0, "test": 0, "miss": []}
-    if use_cs and groups_tr is not None and groups_te is not None:
-        from core.research.materialize.cube_z import filter_rows_to_day_cube
-        from core.research.materialize.consumer import MaterializeRequired
-
-        n_tr, n_te = len(groups_tr), len(groups_te)
-        try:
-            groups_tr, kept_tr, miss_tr = filter_rows_to_day_cube(
-                groups_tr,
-                [train_idx_f, ys_tr, metas_tr, dates_tr],
-                clock=live_hm,
-                require_any=True,
-            )
-            train_idx_f, ys_tr, metas_tr, dates_tr = kept_tr
-            groups_te, kept_te, miss_te = filter_rows_to_day_cube(
-                groups_te,
-                [test_idx_f, ys_te, metas_te, dates_te],
-                clock=live_hm,
-                require_any=False,
-            )
-            test_idx_f, ys_te, metas_te, dates_te = kept_te
-        except MaterializeRequired as exc:
-            payload = exc.to_dict() if hasattr(exc, "to_dict") else {}
-            return {
-                "success": False,
-                "ok": False,
-                "error_code": str(
-                    payload.get("error_code") or "materialize_required"
-                ),
-                "error": str(payload.get("error") or exc),
-                "hint": str(payload.get("hint") or "分钟线物化"),
-                "layer": str(payload.get("layer") or "l2"),
-                "clocks": payload.get("clocks"),
-                "task": f"{h}_ridge",
-                "sample_count": len(ys),
-                "stock_count": stock_count,
-                "tau_grid": list(grid),
-                "minute_tau_hm": live_hm,
-            }
-        miss_keys: List[str] = []
-        seen_miss = set()
-        for key in list(miss_tr) + list(miss_te):
-            if key in seen_miss:
-                continue
-            seen_miss.add(key)
-            miss_keys.append(key)
-        l2_rows_dropped = {
-            "train": n_tr - len(groups_tr),
-            "test": n_te - len(groups_te),
-            "miss": miss_keys[:8],
-        }
-    if len(ys_tr) < 16 or (hold_n > 0 and len(ys_te) < 8):
-        return {
-            "success": False,
-            "error": f"Holdout 切分后样本不足 训={len(ys_tr)} 测={len(ys_te)}",
-            "task": f"{h}_ridge",
-            "sample_count": len(ys),
-            "stock_count": stock_count,
-            "tau_grid": list(grid),
-            "minute_tau_hm": live_hm,
-            "l2_rows_dropped": l2_rows_dropped,
-        }
-    weights = (
-        theme_sample_weights(metas_tr, theme_boost=theme_boost)
-        if use_theme_weights
-        else None
-    )
-    cs_z_audit = {
-        "train": summarize_cs_groups(groups_tr),
-        "test": summarize_cs_groups(groups_te),
-    }
-    if use_cs:
-        from core.research.horizon_compact import cs_pit_block_reason
-
-        pit_block = cs_pit_block_reason(groups_tr, groups_te)
-        if pit_block:
-            return {
-                "success": False,
-                "error": f"{h} {pit_block}",
-                "error_code": "cs_group_not_pit",
-                "task": f"{h}_ridge",
-                "sample_count": len(ys),
-                "stock_count": stock_count,
-                "tau_grid": list(grid),
-                "minute_tau_hm": live_hm,
-                "cs_z": cs_z_audit,
-                "l2_rows_dropped": l2_rows_dropped,
-            }
-    import numpy as np
-
-    from core.research.materialize.consumer import MaterializeRequired
-
-    x_mat = compact.get("X")
-    col_names = list(compact.get("names") or feat_names)
-    x_ok = False
-    try:
-        x_arr = np.asarray(x_mat) if x_mat is not None else None
-        x_ok = (
-            x_arr is not None
-            and x_arr.ndim == 2
-            and int(x_arr.shape[0]) > 0
-            and len(col_names) > 0
-        )
-    except Exception:  # noqa: BLE001
-        x_ok = False
-
-    try:
-        if x_ok:
-            packed = train_eval_horizon_prob_matrix(
-                x_mat,
-                col_names,
-                ys_tr,
-                ys_te,
-                metas_te,
-                train_idx_f,
-                test_idx_f,
-                feat_names=feat_names,
-                ridge_lambda=ridge_lambda,
-                weights=weights,
-                groups_tr=groups_tr,
-                groups_te=groups_te,
-                cross_section_zscore=use_cs,
-            )
-        else:
-            logger.warning(
-                "%s compact X missing/invalid; fall back to dict panel path", h
-            )
-            from core.research.horizon_compact import compact_subset
-            from core.research.horizon_prob import train_eval_horizon_prob
-
-            xs_tr, _, _, _ = compact_subset(
-                compact, train_idx_f, names=feat_names
-            )
-            xs_te, _, _, _ = compact_subset(
-                compact, test_idx_f, names=feat_names
-            )
-            packed = train_eval_horizon_prob(
-                xs_tr,
-                ys_tr,
-                xs_te,
-                ys_te,
-                metas_te,
-                feat_names=feat_names,
-                ridge_lambda=ridge_lambda,
-                weights=weights,
-                dates_tr=groups_tr,
-                dates_te=groups_te,
-                cross_section_zscore=use_cs,
-            )
-    except MaterializeRequired as exc:
-        payload = exc.to_dict() if hasattr(exc, "to_dict") else {}
-        return {
-            "success": False,
-            "ok": False,
-            "error_code": str(payload.get("error_code") or "materialize_required"),
-            "error": str(payload.get("error") or exc),
-            "hint": str(payload.get("hint") or "分钟线物化"),
-            "layer": str(payload.get("layer") or "l2"),
-            "clocks": payload.get("clocks"),
-            "task": f"{h}_ridge",
-            "sample_count": len(ys),
-            "stock_count": stock_count,
-            "tau_grid": list(grid),
-            "minute_tau_hm": live_hm,
-            "l2_rows_dropped": l2_rows_dropped,
-        }
-    oos: Dict[str, Any] = dict(packed.get("oos_core") or {})
-    oos.update(
-        {
-            "n_train": len(ys_tr),
-            "n_test": len(ys_te),
-            "theme_counts": {
-                "train": _theme_counts(metas_tr),
-                "oos": _theme_counts(metas_te),
-                "all": _theme_counts(metas),
-            },
-            "theme_trigger_sensitivity": _theme_trigger_sensitivity(metas),
-            "feature_fill": None,
-            "holdout_trading_days": hold_n,
-            "theme_boost": theme_boost if use_theme_weights else None,
-            "target": target,
-            "tau": live_hm,
-            "tau_grid": list(grid),
-            "minute_tau_hm": live_hm,
-            "l2_rows_dropped": l2_rows_dropped,
-        }
-    )
-    try:
-        oos["feature_fill"] = feature_fill_rates_matrix(
-            compact.get("X"), compact.get("names") or z_features
-        )
-    except Exception:  # noqa: BLE001
-        logger.debug("%s feature_fill failed", h, exc_info=True)
-
-    oos["label_dist"] = {
-        "n_labeled": len(ys),
-        "y_mean": round(sum(ys) / float(len(ys)), 4) if ys else None,
-        "n_unique_days": len({str(d)[:10] for d in dates}),
-        "rows_per_day": round(len(ys) / max(1, len({str(d)[:10] for d in dates})), 2),
-    }
-
-    model = dict(packed.get("model") or {})
-    model["horizon_mode"] = target
-    model["target"] = target
-    y_formula = format_shared_tau_formula(formula, grid or [live_hm])
-    from core.signal.factors.alpha_th import ATH_FEAT_LABELS, alpha_th_report_meta
-
-    ath_features = tuple(cfg.get("ath_features") or ())
-    n_ath = sum(1 for k in z_features if str(k).startswith("raw_ath_"))
-    pack_meta = alpha_th_report_meta(n_alpha_th_features=n_ath or len(ath_features))
-
-    model["y_spec"] = {
-        "formula": y_formula,
-        "unit": "prob",
-        "label": f"I(mean(price(τ⊕{offsets[0]}/{offsets[1]}/{offsets[2]}))/price(τ)−1 > 0)",
-        "tau": live_hm,
-        "tau_grid": list(grid),
-        "feature_pack": pack_meta["feature_pack"],
-        "feature_pack_formula": pack_meta["feature_pack_formula"],
-        "note": (
-            "X = alpha_τh（z_τh_* ∪ raw_ath_* ∪ z_τc path ∪ raw_atc 5/20）"
-            "；短窗/会话/本头 H_* 在 raw_ath_*；LightGBM/Ridge 同 X。"
-            f"ŷ_τ{num}=P(窗收益>0)；做 T 用 p_agree（正T=p_up，反T=1−p_up）；不进 fuse。"
-        ),
-    }
-    model["extra_features"] = list(z_features)
-    from core.research.tau_panel import TAU_LAG_FEAT_LABELS
-
-    model["feat_labels"] = z_th_feat_labels(
-        {
-            **dict(MINUTE_TAU_FEAT_LABELS),
-            **dict(TAU_LAG_FEAT_LABELS),
-            **lag_feat_labels,
-            **dict(ATH_FEAT_LABELS),
-        }
-    )
-    model["minute_tau_hm"] = live_hm
-    model["tau_grid"] = list(grid)
-    model["model_role"] = "research"
-    model["head_kind"] = "prob"
-    model["schema"] = schema
-    model.update(pack_meta)
-    stamp_t30_feature_pack(model)
-
-    report = {
-        "success": True,
-        "task": f"{h}_ridge",
-        "stock_count": stock_count,
-        "sample_count": len(ys),
-        "oos": oos,
-        "return_model": model,
-        "return_model_research": model,
-        "schema": schema,
-        "target": target,
-        "minute_tau_hm": live_hm,
-        "tau_grid": list(grid),
-        "dual_score_head": dual_score_head,
-        "head_kind": "prob",
-        "cross_section_zscore": use_cs,
-        "cs_z": cs_z_audit,
-        "note": (
-            f"ŷ_τ{num}=P(mean(price(τ⊕{offsets[0]}/{offsets[1]}/{offsets[2]}))/price(τ)−1>0)。"
-            "特征包 alpha_τh=z_τh_*∪raw_ath_* ∪ z_τc path ∪ raw_atc 5/20。"
-            "CS-z=date|τ PIT（与 live 同口径；按日混钟不可上线）。"
-            "进 ŷ_τw 投票；个股旁路闸已下线。不进 fuse。"
-        ),
-        **pack_meta,
-    }
-    report["feature_pack_formula"] = T30_FEATURE_PACK_FORMULA
-    oos["cs_z"] = cs_z_audit
-    attach_holdout_meta(report, split_meta)
-    report["backend"] = "ridge"
-    report["recommended_backend"] = "ridge"
-    report["backends"] = {
-        "ridge": {
-            "return_model": model,
-            "return_model_research": model,
-        }
-    }
-    report["promote_gate"] = horizon_promote_gate(report)
-    return report
 
 
 def _backend_pack_from_report(
     report: Dict[str, Any], backend: str
 ) -> Optional[Dict[str, Any]]:
     backends = report.get("backends") if isinstance(report.get("backends"), dict) else {}
+    if backend == "ridge":
+        return None
     pack = backends.get(backend) if isinstance(backends, dict) else None
     if isinstance(pack, dict) and isinstance(pack.get("return_model"), dict):
         return pack
-    if backend == "ridge" and isinstance(report.get("return_model"), dict):
-        return {
-            "return_model": report.get("return_model"),
-            "return_model_research": report.get("return_model_research")
-            or report.get("return_model"),
-        }
     if backend == "tree":
         tree_rm = report.get("tree_return_model")
+        if not isinstance(tree_rm, dict) and _is_lgb_return_model(
+            report.get("return_model")
+        ):
+            tree_rm = report.get("return_model")
         if isinstance(tree_rm, dict):
             return {"return_model": tree_rm, "return_model_research": tree_rm}
     return None
@@ -981,7 +565,7 @@ def fit_horizon_lgb_report(
     compact_panel: Optional[Dict[str, Any]] = None,
     calendar_dates: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
-    """Horizon·L：仅 LightGBM（不再双训 Ridge）。
+    """Horizon·L：仅 LightGBM。
 
     报告形状仍带 ``backends.tree`` / ``recommended_backend=tree``，兼容落盘与研究台。
     """
@@ -998,7 +582,7 @@ def fit_horizon_lgb_report(
         return {"success": False, "ok": False, "error": err_cs, "task": str(head or "")}
     cross_section_zscore = True
 
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     h = cfg["head"]
     num = cfg["num"]
 
@@ -1034,7 +618,6 @@ def fit_horizon_lgb_report(
         tau_grid=grid,
         compact_panel=compact,
         calendar_dates=cal,
-        skip_ridge_baseline=True,
     )
     if n_estimators is not None:
         tree_kw["n_estimators"] = n_estimators
@@ -1057,7 +640,7 @@ def fit_horizon_lgb_report(
             "hint": str(payload.get("hint") or "分钟线物化"),
             "layer": str(payload.get("layer") or "l2"),
             "clocks": payload.get("clocks"),
-            "task": f"{h}_ridge",
+            "task": f"{h}_lgb",
             "tree_success": False,
             "tree_error": str(payload.get("error") or exc),
             "recommended_backend": "tree",
@@ -1081,7 +664,7 @@ def fit_horizon_lgb_report(
             "hint": tree_hint or "分钟线物化",
             "layer": str((tree_rep or {}).get("layer") or "l2"),
             "clocks": tree_rep.get("clocks") if isinstance(tree_rep, dict) else None,
-            "task": f"{h}_ridge",
+            "task": f"{h}_lgb",
             "tree_success": False,
             "tree_error": tree_err,
             "recommended_backend": "tree",
@@ -1097,7 +680,7 @@ def fit_horizon_lgb_report(
                 if isinstance(tree_rep, dict)
                 else "LightGBM fit failed"
             ),
-            "task": f"{h}_ridge",
+            "task": f"{h}_lgb",
             "tree_success": False,
             "tree_error": (
                 tree_rep.get("error")
@@ -1114,7 +697,7 @@ def fit_horizon_lgb_report(
             "success": False,
             "ok": False,
             "error": "LightGBM 未产出 return_model",
-            "task": f"{h}_ridge",
+            "task": f"{h}_lgb",
             "tree_success": False,
             "recommended_backend": "tree",
             "backend": "tree",
@@ -1144,7 +727,7 @@ def fit_horizon_lgb_report(
     report: Dict[str, Any] = dict(tree_rep)
     report.update(
         {
-            "task": f"{h}_ridge",
+            "task": f"{h}_lgb",
             "schema": cfg["schema"],
             "backend": "tree",
             "recommended_backend": "tree",
@@ -1153,14 +736,11 @@ def fit_horizon_lgb_report(
             "return_model": tree_rm,
             "return_model_research": tree_rm,
             "tree_return_model": tree_rm,
-            "ridge_oos": None,
             "tree_oos": oos_tree or None,
-            "delta_vs_ridge": None,
             "tree_success": True,
             "tree_error": None,
-            "skip_ridge_baseline": True,
             "note": (
-                f"ŷ_τ{num} LightGBM（Horizon·L；不再双训 Ridge）。"
+                f"ŷ_τ{num} LightGBM（Horizon·L）。"
                 "特征包 alpha_τh；进 ŷ_τw 投票；不进 fuse。"
             ),
         }
@@ -1179,18 +759,42 @@ def fit_horizon_lgb_report(
 # ---------------------------------------------------------------------------
 
 
-def ridge_model_path(head: str) -> str:
+def _live_dir() -> str:
     from core.paths import LIVE_DIR
 
-    h = _horizon_ridge_config(head)["head"]
-    return os.path.join(LIVE_DIR, f"{h}_ridge_model.json")
+    return LIVE_DIR
 
 
-def ridge_last_report_path(head: str) -> str:
-    from core.paths import LIVE_DIR
+def lgb_model_path(head: str) -> str:
+    h = _horizon_head_config(head)["head"]
+    return os.path.join(_live_dir(), f"{h}_lgb_model.json")
 
-    h = _horizon_ridge_config(head)["head"]
-    return os.path.join(LIVE_DIR, f"{h}_ridge_last_report.json")
+
+def horizon_live_probe_paths(head: str) -> List[str]:
+    """落盘标记要看的执行槽。"""
+    return list(_live_read_paths(head))
+
+
+def readable_live_path(head: str) -> str:
+    """已落盘的执行槽。没有则返回下次写入的路径。"""
+    for path in _live_read_paths(head):
+        if os.path.isfile(path):
+            return path
+    return lgb_model_path(head)
+
+
+def _live_read_paths(head: str) -> List[str]:
+    """只读 ``*_lgb_model.json``。调用方把 ``lgb_model_path`` 指到临时文件时读那一份。"""
+    return [lgb_model_path(head)]
+
+
+def lgb_last_report_path(head: str) -> str:
+    h = _horizon_head_config(head)["head"]
+    return os.path.join(_live_dir(), f"{h}_lgb_last_report.json")
+
+
+def _last_report_read_paths(head: str) -> List[str]:
+    return [lgb_last_report_path(head)]
 
 
 def _mtime_or_missing(path: str) -> float:
@@ -1200,7 +804,21 @@ def _mtime_or_missing(path: str) -> float:
         return -1.0
 
 
-def save_ridge_last_report(head: str, report: Dict[str, Any]) -> None:
+def _read_json_model(path: str) -> Optional[Dict[str, Any]]:
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except Exception:  # noqa: BLE001
+        logger.debug("load model failed path=%s", path, exc_info=True)
+        return None
+    if isinstance(doc, dict) and isinstance(doc.get("return_model"), dict):
+        return doc
+    return None
+
+
+def save_lgb_last_report(head: str, report: Dict[str, Any]) -> None:
     if not isinstance(report, dict) or not report.get("success"):
         return
     if not isinstance(report.get("return_model"), dict):
@@ -1208,47 +826,47 @@ def save_ridge_last_report(head: str, report: Dict[str, Any]) -> None:
     from core.research.holdout import stamp_fitted_at
 
     stamp_fitted_at(report)
-    path = ridge_last_report_path(head)
+    path = lgb_last_report_path(head)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     atomic_write_json(path, report)
-    _RIDGE_MODEL_CACHE.pop(_horizon_ridge_config(head)["head"], None)
+    _LGB_MODEL_CACHE.pop(_horizon_head_config(head)["head"], None)
 
 
-def load_ridge_last_report(head: str) -> Optional[Dict[str, Any]]:
-    path = ridge_last_report_path(head)
-    if not os.path.isfile(path):
-        return None
-    try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
-    except Exception:  # noqa: BLE001
-        logger.debug("load %s last_report failed", head, exc_info=True)
-        return None
-    if not isinstance(doc, dict) or not doc.get("success"):
-        return None
-    if not isinstance(doc.get("return_model"), dict):
-        return None
-    return doc
+def load_lgb_last_report(head: str) -> Optional[Dict[str, Any]]:
+    for path in _last_report_read_paths(head):
+        doc = _read_json_model(path)
+        if isinstance(doc, dict) and doc.get("success"):
+            return doc
+    return None
 
 
-def clear_ridge_last_report(head: str) -> Dict[str, Any]:
-    """删 Horizon·L 研究草稿 ``{head}_ridge_last_report.json``；不动 live 套槽。"""
-    h = _horizon_ridge_config(head)["head"]
-    path = ridge_last_report_path(h)
+def clear_lgb_last_report(head: str) -> Dict[str, Any]:
+    """删 Horizon·L 研究草稿 ``{head}_lgb_last_report.json``；不动 live 套槽。"""
+    h = _horizon_head_config(head)["head"]
+    paths = _last_report_read_paths(h)
     removed = False
-    if os.path.isfile(path):
+    path = paths[0]
+    err = None
+    for one in paths:
+        if not os.path.isfile(one):
+            continue
         try:
-            os.remove(path)
+            os.remove(one)
             removed = True
+            path = one
         except OSError as exc:
-            return {
-                "success": False,
-                "ok": False,
-                "error": f"删除失败: {exc}",
-                "head": h,
-                "path": path,
-            }
-    _RIDGE_MODEL_CACHE.pop(h, None)
+            err = exc
+            path = one
+            break
+    if err is not None:
+        return {
+            "success": False,
+            "ok": False,
+            "error": f"删除失败: {err}",
+            "head": h,
+            "path": path,
+        }
+    _LGB_MODEL_CACHE.pop(h, None)
     return {
         "success": True,
         "ok": True,
@@ -1259,43 +877,43 @@ def clear_ridge_last_report(head: str) -> Dict[str, Any]:
     }
 
 
-def load_ridge_model(head: str, *, role: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def load_lgb_model(head: str, *, role: Optional[str] = None) -> Optional[Dict[str, Any]]:
     from core.research.holdout import (
         MODEL_ROLE_RESEARCH,
         current_scoring_model_role,
         load_research_promoted_json,
     )
 
-    h = _horizon_ridge_config(head)["head"]
+    h = _horizon_head_config(head)["head"]
     role_n = role if role is not None else current_scoring_model_role()
+    live_paths = _live_read_paths(h)
     if role_n == MODEL_ROLE_RESEARCH:
-        return load_research_promoted_json(ridge_model_path(h))
-    model_p = ridge_model_path(h)
-    report_p = ridge_last_report_path(h)
-    key = (_mtime_or_missing(model_p), _mtime_or_missing(report_p))
-    cached = _RIDGE_MODEL_CACHE.get(h)
+        for live in live_paths:
+            doc = load_research_promoted_json(live)
+            if isinstance(doc, dict):
+                return doc
+        return None
+    report_paths = _last_report_read_paths(h)
+    key = tuple(_mtime_or_missing(p) for p in live_paths + report_paths)
+    cached = _LGB_MODEL_CACHE.get(h)
     if cached is not None and cached[0] == key:
         return cached[1]
     doc: Optional[Dict[str, Any]] = None
-    if os.path.isfile(model_p):
-        try:
-            with open(model_p, encoding="utf-8") as f:
-                loaded = json.load(f)
-            if isinstance(loaded, dict) and isinstance(loaded.get("return_model"), dict):
-                doc = loaded
-        except Exception:  # noqa: BLE001
-            logger.debug("load %s model failed", h, exc_info=True)
+    for model_p in live_paths:
+        doc = _read_json_model(model_p)
+        if doc is not None:
+            break
     if doc is None:
-        fallback = load_ridge_last_report(h)
+        fallback = load_lgb_last_report(h)
         if fallback:
             out = dict(fallback)
             out["_shadow"] = True
             doc = out
-    _RIDGE_MODEL_CACHE[h] = (key, doc)
+    _LGB_MODEL_CACHE[h] = (key, doc)
     return doc
 
 
-def persist_ridge_model(
+def persist_lgb_model(
     head: str,
     report: Dict[str, Any],
     *,
@@ -1316,21 +934,33 @@ def persist_ridge_model(
         stamp_live_suite_doc,
     )
 
-    cfg = _horizon_ridge_config(head)
+    cfg = _horizon_head_config(head)
     h = cfg["head"]
     schema = cfg["schema"]
     dual_score_head = cfg["dual_score_head"]
-    live_path = ridge_model_path(h)
+    live_path = lgb_model_path(h)
     role_n, role_err = parse_persist_role(role)
     if role_err:
         return {"success": False, "error": role_err}
 
     if role_n == MODEL_ROLE_LIVE:
-        research_doc, err = require_research_suite(live_path)
-        if err:
-            return err
+        research_doc = None
+        for live in _live_read_paths(h):
+            research_doc, err = require_research_suite(live)
+            if not err:
+                break
+        if not isinstance(research_doc, dict):
+            return err or {
+                "success": False,
+                "error": "无研究套可晋级；请先在研究视图点「拟合」，或切到执行视图全样本拟合",
+            }
+        if _doc_backend(research_doc) != "tree":
+            return {
+                "success": False,
+                "error": "研究槽不是 LightGBM，不能升到执行套",
+            }
         doc = stamp_live_suite_doc(
-            research_doc, note=note or f"{h}_ridge research → live promote"
+            research_doc, note=note or f"{h} research → live promote"
         )
         from core.research.model_versions import refuse_incomplete_suite_doc
 
@@ -1339,7 +969,7 @@ def persist_ridge_model(
             return blocked_inc
         os.makedirs(os.path.dirname(live_path), exist_ok=True)
         atomic_write_json(live_path, doc)
-        _RIDGE_MODEL_CACHE.pop(h, None)
+        _LGB_MODEL_CACHE.pop(h, None)
         return {
             "success": True,
             "path": live_path,
@@ -1354,23 +984,14 @@ def persist_ridge_model(
     if not report.get("success"):
         return {"success": False, "error": report.get("error") or "no report"}
 
-    oos = report.get("oos") if isinstance(report.get("oos"), dict) else {}
-    oos_tree = oos.get("tree") if isinstance(oos.get("tree"), dict) else None
-    oos_ridge = oos.get("ridge") if isinstance(oos.get("ridge"), dict) else None
-    if oos_ridge is None and oos.get("auc") is not None:
-        # 旧扁平报告：整包视为 ridge
-        oos_ridge = oos
-    backend = select_horizon_backend(oos_tree, oos_ridge)
-    if not backend:
+    backend = "tree"
+    pack = _backend_pack_from_report(report, backend)
+    if not isinstance(pack, dict):
         return {
             "success": False,
-            "error": "Ridge 与 Tree 对照均失败",
-            "promote_gate": {"ok": False, "blockers": ["对照臂失败"]},
+            "error": "Horizon·L 只启用 LightGBM",
+            "promote_gate": {"ok": False, "blockers": ["没有 LightGBM 包"]},
         }
-    if backend == "tree" and not _backend_pack_from_report(report, "tree"):
-        backend = "ridge"
-
-    pack = _backend_pack_from_report(report, backend)
     view = dict(report)
     if isinstance(pack, dict):
         view["return_model"] = pack.get("return_model")
@@ -1399,12 +1020,8 @@ def persist_ridge_model(
     fitted_at = model_fit_id(report)
     rm = dict(rm)
     rm["model_role"] = MODEL_ROLE_RESEARCH
-    # 包级 backend=ridge|tree（择优）；return_model.backend 是引擎名。
-    # 勿把 tree 写入引擎字段，否则 predict_tree_raw 只认 lightgbm 会整头空分。
-    if backend == "tree":
-        rm["backend"] = "lightgbm"
-    else:
-        rm["backend"] = "ridge"
+    # 包级 backend=tree；return_model.backend 是引擎名 lightgbm。
+    rm["backend"] = "lightgbm"
     doc = {
         "success": True,
         "fitted_at": fitted_at,
@@ -1431,8 +1048,6 @@ def persist_ridge_model(
     if isinstance(backends, dict) and backends:
         doc["backends"] = backends
     for k in (
-        "delta_vs_ridge",
-        "ridge_oos",
         "tree_oos",
         "feature_importance",
         "cross_section_zscore",
@@ -1442,7 +1057,7 @@ def persist_ridge_model(
     path = research_model_path(live_path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     atomic_write_json(path, doc)
-    _RIDGE_MODEL_CACHE.pop(h, None)
+    _LGB_MODEL_CACHE.pop(h, None)
     # 不再镜像 *_tree_model.json；tree 走启用包 backends.tree
 
     out = dict(doc)
@@ -1451,21 +1066,21 @@ def persist_ridge_model(
 
 
 def _doc_backend(doc: Optional[Dict[str, Any]]) -> str:
+    """``tree`` 才打分。没有 LightGBM booster 时返回空串，不再把缺标签当成 Ridge。"""
     if not isinstance(doc, dict):
-        return "ridge"
-    be = str(doc.get("backend") or doc.get("recommended_backend") or "").strip().lower()
-    if be in ("tree", "ridge"):
-        return be
+        return ""
     rm = doc.get("return_model") if isinstance(doc.get("return_model"), dict) else {}
-    rm_be = str(rm.get("backend") or "").strip().lower()
-    if rm_be in ("tree", "lightgbm") or (
-        isinstance(rm.get("booster"), dict) and not isinstance(rm.get("coefficients"), dict)
-    ):
+    # 权重优先于包上的戳。τ75 研究槽曾把 LightGBM booster 标成 ridge。
+    if _is_lgb_return_model(rm):
         return "tree"
-    return "ridge"
+    be = str(doc.get("backend") or doc.get("recommended_backend") or "").strip().lower()
+    rm_be = str(rm.get("backend") or "").strip().lower()
+    if be == "tree" or rm_be in ("tree", "lightgbm", "lgb"):
+        return "tree"
+    return ""
 
 
-def predict_ridge_from_features(
+def predict_lgb_from_features(
     head: str,
     features: Dict[str, Optional[float]],
     *,
@@ -1475,42 +1090,35 @@ def predict_ridge_from_features(
 
     启用包 ``backend=tree`` 时走树预测。
     """
-    doc = model_doc if model_doc is not None else load_ridge_model(head)
+    doc = model_doc if model_doc is not None else load_lgb_model(head)
     if not doc:
         return None
     from core.signal.factors.z_th import stamp_z_th_aliases
 
+    if _doc_backend(doc) != "tree":
+        return None
     feats = dict(features or {})
     stamp_z_th_aliases(feats)
-    if _doc_backend(doc) == "tree":
-        from core.research.horizon_tree import predict_tree_from_features
+    from core.research.horizon_tree import predict_tree_from_features
 
-        return predict_tree_from_features(head, feats, model_doc=doc)
-    rm = doc.get("return_model") or {}
-    preds = predict_p_up_rows(rm, [feats])
-    if not preds or preds[0] is None:
-        return None
-    return float(preds[0])
+    return predict_tree_from_features(head, feats, model_doc=doc)
 
 
-def explain_ridge_prediction(
+def explain_lgb_prediction(
     head: str,
     features: Optional[Dict[str, Any]],
     *,
     model_doc: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    from core.research.tc_model import explain_tau_prediction
-
     from core.signal.factors.z_th import stamp_z_th_aliases
 
-    h = _horizon_ridge_config(head)["head"]
-    doc = model_doc if model_doc is not None else load_ridge_model(h)
+    h = _horizon_head_config(head)["head"]
+    doc = model_doc if model_doc is not None else load_lgb_model(h)
+    if _doc_backend(doc) != "tree":
+        return None
     feats = dict(features or {}) if isinstance(features, dict) else {}
     stamp_z_th_aliases(feats)
-    if _doc_backend(doc) == "tree":
-        from core.research.horizon_tree import explain_tree_return
+    from core.research.horizon_tree import explain_tree_return
 
-        expl = explain_tree_return(feats, (doc or {}).get("return_model"))
-        return stamp_horizon_explain(expl, head=h, model_doc=doc)
-    expl = explain_tau_prediction(feats, model_doc=doc)
+    expl = explain_tree_return(feats, (doc or {}).get("return_model"))
     return stamp_horizon_explain(expl, head=h, model_doc=doc)

@@ -1,4 +1,4 @@
-"""ŷ_τ30 树对照：同 Holdout vs Ridge；正式路径见 fit_horizon_lgb_report。"""
+"""ŷ_τ30 树对照：同 Holdout LightGBM；正式路径见 fit_horizon_lgb_report。"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class TestT30Tree(unittest.TestCase):
         self.assertEqual(cfg["schema"], "t30_tree_shadow_v5")
 
     def test_fit_shadow_vs_ridge_no_live_file(self):
-        from core.research.horizon_ridge import load_ridge_model, persist_ridge_model
+        from core.research.horizon_lgb_desk import load_lgb_model, persist_lgb_model
         from core.research.horizon_tree import (
             fit_horizon_tree_report,
             save_tree_last_report,
@@ -39,7 +39,6 @@ class TestT30Tree(unittest.TestCase):
         report = fit_horizon_tree_report(
             "t30",
             stock_bars,
-            ridge_lambda=1.0,
             theme_boost=1.5,
             backend="lightgbm",
             holdout_trading_days=8,
@@ -60,25 +59,24 @@ class TestT30Tree(unittest.TestCase):
         self.assertEqual(rm.get("head_kind"), "prob")
         self.assertIn("feature_names", rm)
         oos = report.get("oos") or {}
-        ridge = report.get("ridge_oos") or {}
         self.assertIn("sign_hit", oos)
         self.assertIn("ic", oos)
         self.assertIn("residual_var", oos)
         self.assertIn("auc", oos)
         self.assertIn("brier", oos)
         self.assertEqual(oos.get("target"), "price_tau_plus_30")
-        self.assertIn("sign_hit", ridge)
-        self.assertIn("residual_var", ridge)
-        self.assertIn("delta_vs_ridge", report)
+        self.assertFalse(report.get("ridge_oos"))
+        self.assertIsNone(report.get("delta_vs_ridge"))
         self.assertTrue(report.get("feature_importance"))
+        from core.research.horizon_lgb_desk import _horizon_head_config
+
         feat_names = report.get("feature_names") or []
-        ridge_names = report.get("ridge_feature_names") or []
+        head_names = list(_horizon_head_config("t30")["z_features"])
         self.assertIn("raw_ath_RET_LAST_5M", feat_names)
         self.assertIn("raw_ath_RET_LAST_30", feat_names)
         self.assertIn("raw_ath_H_LAG1", feat_names)
         self.assertIn("z_τh_gap_pct", feat_names)
         self.assertNotIn("ret_last_5m", feat_names)
-        self.assertEqual(list(feat_names), list(ridge_names))
         self.assertNotIn("tree_shape_features", report)
         for k in (
             "path_sign",
@@ -90,19 +88,18 @@ class TestT30Tree(unittest.TestCase):
             "pullback_x_vol",
         ):
             self.assertNotIn(k, feat_names)
-            self.assertNotIn(k, ridge_names)
+            self.assertNotIn(k, head_names)
         timing = report.get("timing") or {}
         self.assertIn("panel_s", timing)
         self.assertIn("tree_s", timing)
-        self.assertIn("ridge_s", timing)
         self.assertIn("fit_s", timing)
         self.assertEqual((report.get("hyperparams") or {}).get("n_estimators"), 20)
         self.assertTrue((report.get("hyperparams") or {}).get("feature_zscore"))
         rm = report.get("tree_return_model") or {}
         self.assertTrue((rm.get("hyperparams") or {}).get("feature_zscore"))
 
-        # 树报告无 Ridge return_model；role=research 才走报告路径（默认 live 会晋级盘上研究槽）
-        blocked = persist_ridge_model(
+        # 树报告不写套槽；role=research 才走报告路径（默认 live 会晋级盘上研究槽）
+        blocked = persist_lgb_model(
             "t30", report, note="should fail", force=True, role="research"
         )
         self.assertFalse(blocked.get("success"))
@@ -133,7 +130,7 @@ class TestT30Tree(unittest.TestCase):
                 self.assertFalse(
                     os.path.isfile(os.path.join(live, "t30_ridge_model_research.json"))
                 )
-                self.assertIsNone(load_ridge_model("t30"))
+                self.assertIsNone(load_lgb_model("t30"))
 
     def test_open_tau_coerced_to_0935(self):
         from core.research.horizon_tree import fit_horizon_tree_report
@@ -150,16 +147,16 @@ class TestT30Tree(unittest.TestCase):
         self.assertTrue(report.get("success"), report.get("error"))
         self.assertEqual(report.get("tau"), "09:35")
 
-    def test_tree_z_matches_ridge_no_path_shape(self):
-        from core.research.horizon_ridge import _horizon_ridge_config
+    def test_tree_z_matches_lgb_head_no_path_shape(self):
+        from core.research.horizon_lgb_desk import _horizon_head_config
         from core.research.horizon_tree import _horizon_tree_config
         from core.research.tc_model_compact import TAU_HORIZON_TREE_SHAPE_FEATURES
 
-        ridge_z = list(_horizon_ridge_config("t30")["z_features"])
+        head_z = list(_horizon_head_config("t30")["z_features"])
         tree_z = list(_horizon_tree_config("t30")["z_features"])
-        self.assertEqual(tree_z, ridge_z)
+        self.assertEqual(tree_z, head_z)
         for k in TAU_HORIZON_TREE_SHAPE_FEATURES:
-            self.assertNotIn(k, ridge_z)
+            self.assertNotIn(k, head_z)
             self.assertNotIn(k, tree_z)
 
 if __name__ == "__main__":

@@ -373,7 +373,7 @@ class T45T75GateTests(unittest.TestCase):
             self.assertAlmostEqual(float(r.get("y_tw")), float(expect), places=6)
             self.assertIn(f"ŷ_τw={shown}", skip)
 
-class T75RidgeUniverseGateTests(unittest.TestCase):
+class T75LgbUniverseGateTests(unittest.TestCase):
     def test_fit_requires_two_research_codes(self):
         from unittest.mock import patch
 
@@ -383,10 +383,10 @@ class T75RidgeUniverseGateTests(unittest.TestCase):
             "core.research_universe.resolve_model_fit_codes",
             return_value={"codes": ["600000"]},
         ):
-            out = QuantService().run_t75_ridge_experiment(persist=False)
+            out = QuantService().run_t75_lgb_experiment(persist=False)
         self.assertFalse(out.get("success"))
-        self.assertEqual(out.get("error"), "研究池至少 2 只才可跑 ŷ_τ75 Ridge")
-        self.assertEqual(out.get("task"), "t75_ridge")
+        self.assertEqual(out.get("error"), "研究池至少 2 只才可跑 ŷ_τ75 LightGBM")
+        self.assertEqual(out.get("task"), "t75_lgb")
 
     def test_persist_research_skips_empty_pool_when_last_report_exists(self):
         from unittest.mock import patch
@@ -407,19 +407,19 @@ class T75RidgeUniverseGateTests(unittest.TestCase):
             "core.research_universe.resolve_model_fit_codes",
             return_value={"codes": []},
         ) as resolve_codes, patch(
-            "core.research.horizon_ridge.load_ridge_last_report",
+            "core.research.horizon_lgb_desk.load_lgb_last_report",
             return_value=last,
         ), patch(
-            "core.research.horizon_ridge.persist_ridge_model",
+            "core.research.horizon_lgb_desk.persist_lgb_model",
             return_value=saved,
         ) as persist, patch(
-            "core.research.horizon_ridge.ridge_model_path",
-            return_value="/tmp/t75_ridge_model.json",
+            "core.research.horizon_lgb_desk.lgb_model_path",
+            return_value="/tmp/t75_lgb_model.json",
         ), patch(
             "core.research.horizon_prob.horizon_promote_gate",
             return_value={"ok": True, "blockers": []},
         ):
-            out = QuantService().run_t75_ridge_experiment(
+            out = QuantService().run_t75_lgb_experiment(
                 persist=True, persist_role="research"
             )
         resolve_codes.assert_not_called()

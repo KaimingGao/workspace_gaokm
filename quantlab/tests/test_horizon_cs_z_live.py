@@ -38,7 +38,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             return 0.55
 
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-01-02": peers}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -46,8 +46,8 @@ class HorizonCsZLiveTests(unittest.TestCase):
             y_hat, model, src = sp._predict_horizon_hat(
                 "t30",
                 {"gap_pct": 2.0},
-                load_ridge=lambda: doc,
-                predict_ridge=_predict,
+                load_model=lambda: doc,
+                predict_model=_predict,
                 trade_date="2026-01-02",
                 stock_code="B",
             )
@@ -56,7 +56,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
         # 同伴 gap=[0,2]，B=2 → z≈+1，不是 raw 2
         self.assertAlmostEqual(float(seen["gap"]), 1.0, places=5)
 
-    def test_rescore_horizons_writes_y_hat(self):
+    def test_rescore_ridge_head_is_cleared(self):
         from core.signal.cross_section_rescore import _rescore_one_horizon
 
         doc = {
@@ -71,21 +71,32 @@ class HorizonCsZLiveTests(unittest.TestCase):
             "zscore_scope": "cross_section",
         }
         items = [
-            {"stock_code": "A", "features_tau": {"gap_pct": 0.0}},
-            {"stock_code": "B", "features_tau": {"gap_pct": 2.0}},
+            {
+                "stock_code": "A",
+                "features_tau": {"gap_pct": 0.0},
+                "y_τ30": 0.2,
+                "y_t30": 0.2,
+            },
+            {
+                "stock_code": "B",
+                "features_tau": {"gap_pct": 2.0},
+                "y_τ30": 0.3,
+                "y_t30": 0.3,
+            },
         ]
         with mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.yhat_hub_arms.horizon_arm", return_value="L"
+        ), mock.patch(
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
-        ), mock.patch(
-            "core.research.horizon_ridge.predict_ridge_from_features",
-            return_value=0.61,
         ):
             _rescore_one_horizon(items, "t30")
-        self.assertAlmostEqual(float(items[0]["y_τ30"]), 0.61, places=5)
-        self.assertAlmostEqual(float(items[1]["y_t30"]), 0.61, places=5)
+        self.assertIsNone(items[0].get("y_τ30"))
+        self.assertIsNone(items[0].get("y_t30"))
+        self.assertIsNone(items[1].get("y_τ30"))
+        self.assertIsNone(items[1].get("y_t30"))
 
     def test_cube_covers_rejects_slim_gap_only(self):
         from core.t0 import score_policy as sp
@@ -126,7 +137,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             return None
 
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-01-02": peers}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -178,7 +189,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             },
         ]
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-01-02": peers}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -234,7 +245,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             {"stock_code": "B", "features_tau": {"gap_pct": 2.0}},
         ]
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-01-02": peers}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -299,7 +310,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             },
         ]
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-10-16": []}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -367,7 +378,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             },
         ]
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-10-23": peers}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -423,7 +434,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             {"stock_code": "C", "features_tau": {"gap_pct": 2.0}},
         ]
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-10-23": peers}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -470,7 +481,7 @@ class HorizonCsZLiveTests(unittest.TestCase):
             "zscore_scope": "cross_section",
         }
         with mock.patch.object(sp, "_POOL_FEAT_CACHE", {"2026-10-23": []}), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
@@ -548,22 +559,70 @@ class HorizonCsZLiveTests(unittest.TestCase):
             }
         ]
         with mock.patch(
-            "core.research.horizon_ridge.load_ridge_model", return_value=doc
+            "core.research.yhat_hub_arms.horizon_arm", return_value="L"
+        ), mock.patch(
+            "core.research.horizon_lgb_desk.load_lgb_model", return_value=doc
         ), mock.patch(
             "core.research.feature_standardize.is_cross_section_zscore",
             return_value=True,
         ), mock.patch(
-            "core.research.horizon_ridge.predict_ridge_from_features", side_effect=_pred
+            "core.research.horizon_tree.predict_tree_from_features", side_effect=_pred
         ), mock.patch(
-            "core.research.horizon_ridge._doc_backend", return_value="ridge"
+            "core.research.horizon_lgb_desk._doc_backend", return_value="tree"
         ), mock.patch(
-            "core.research.horizon_ridge.explain_ridge_prediction", return_value=None
+            "core.research.horizon_lgb_desk.explain_lgb_prediction", return_value=None
         ):
             _rescore_one_horizon(items, "t30", day_cube=_Cube())
         self.assertAlmostEqual(float(seen["theme"]), 2.0, places=5)
         self.assertAlmostEqual(float(seen["bare"]), 2.0, places=5)
         self.assertEqual(float(seen["ath"]), 0.0)
         self.assertAlmostEqual(float(items[0]["y_τ30"]), 0.42, places=5)
+
+    def test_ht_names_zero_constant_session_remain(self):
+        """Horizon·T 按自己的入模列做截面 z，不读套槽 LightGBM。常数分钟记 0。"""
+        from core.t0 import score_policy as sp
+
+        class _Cube:
+            names = [
+                "raw_ath_SESSION_REMAIN",
+                "raw_ath_GAP",
+                "raw_ath_CLOSE0",
+                "z_τh_gap_pct",
+            ]
+            z_mean = [210.0, 0.0, 1.0, 0.0]
+            z_std = [float("nan"), 0.01, 0.02, 1.0]
+
+        def _load(day, codes, clock="open", **_kw):
+            return _Cube()
+
+        def _boom(*_a, **_k):
+            raise AssertionError("Horizon·T 不应读取套槽 LightGBM")
+
+        with mock.patch(
+            "core.research.horizon_lgb_desk.load_lgb_model", side_effect=_boom
+        ), mock.patch(
+            "core.research.day_cube.enabled", return_value=True
+        ), mock.patch(
+            "core.t0.score_policy._watching_codes_for_z",
+            return_value=["A", "B"],
+        ), mock.patch(
+            "core.research.day_cube.load_day_cube", side_effect=_load
+        ):
+            z = sp._cs_z_horizon_feats(
+                {
+                    "raw_ath_SESSION_REMAIN": 210.0,
+                    "raw_ath_GAP": 0.02,
+                    "raw_ath_CLOSE0": 1.0,
+                    "z_τh_gap_pct": 1.0,
+                },
+                head="t30",
+                trade_date="2026-11-17",
+                stock_code="A",
+                tau_hm="10:00",
+                ht_names=_Cube.names,
+            )
+        self.assertAlmostEqual(float(z["raw_ath_SESSION_REMAIN"]), 0.0, places=6)
+        self.assertAlmostEqual(float(z["raw_ath_GAP"]), 2.0, places=5)
 
 
 if __name__ == "__main__":

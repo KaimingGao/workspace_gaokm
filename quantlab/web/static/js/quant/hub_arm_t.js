@@ -4,6 +4,9 @@ import { apiFetch } from "../api_client.js";
 import { paintFitCurves } from "../fit_curves.js";
 import { readWatchingPoolLimit } from "./params.js";
 
+const _ASSET = (typeof window !== "undefined" && window.__ASSET_V__) || "dev";
+const { paintConsoleLog } = await import(`./console_log.js?v=${encodeURIComponent(_ASSET)}`);
+
 const PREFIX_CLOCKS = (() => {
   const out = [];
   let total = 9 * 60 + 30;
@@ -114,10 +117,13 @@ function arm(spec) {
 }
 
 function armName(spec) {
+  const ui = spec.ui || spec.api;
+  if (HZ_HEADS.includes(ui)) return hzArmOf(ui) === "T" ? "Horizon·T" : "Horizon·L";
   return ARM_COPY[arm(spec)].title;
 }
 
 function factoryUrls(spec) {
+  if (spec.factoryUrls) return spec.factoryUrls;
   return ARM_API[arm(spec)];
 }
 
@@ -127,8 +133,18 @@ function defaultsFor(tag, api) {
 }
 
 function parseStamp(raw) {
-  const text = String(raw || "").trim();
+  // Job 槽 started_at / finished_at 是 Unix 秒；本地起表用 ISO。两边都要能算出耗时。
+  if (raw == null || raw === "") return NaN;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw < 1e12 ? raw * 1000 : raw;
+  }
+  const text = String(raw).trim();
   if (!text) return NaN;
+  if (/^\d+(\.\d+)?$/.test(text)) {
+    const n = Number(text);
+    if (!Number.isFinite(n)) return NaN;
+    return n < 1e12 ? n * 1000 : n;
+  }
   return new Date(text.includes("T") ? text : text.replace(" ", "T")).getTime();
 }
 
@@ -168,14 +184,17 @@ function rememberLiveStart(api, startedAt) {
 }
 
 function tickHubClocks() {
+  document.querySelectorAll("[data-recipe-replay-state][data-clock-from]").forEach((state) => {
+    const text = elapsedClock(state.dataset.clockFrom);
+    const node = state.querySelector("[data-role='clock']");
+    if (node && text && node.textContent !== text) node.textContent = text;
+  });
   for (const spec of HEADS) {
     const state = sectionOf(spec.ui)?.querySelector(
       "[data-recipe-replay-state][data-clock-from]"
     );
     if (!state) continue;
     const text = elapsedClock(state.dataset.clockFrom);
-    const node = state.querySelector("[data-role='clock']");
-    if (node && text && node.textContent !== text) node.textContent = text;
     const msg = document
       .getElementById(spec.statusId)
       ?.querySelector(".quant-rem-status-msg");
@@ -199,6 +218,24 @@ function syncHubClock() {
   if (clockTimer) return;
   clockTimer = window.setInterval(tickHubClocks, 10000);
 }
+
+document.addEventListener("quant-console-clock", (ev) => {
+  const detail = ev.detail || {};
+  if (detail.freeze && detail.head) {
+    const box = sectionOf(detail.head)?.querySelector(".quant-recipe-console");
+    const state = box?.querySelector("[data-recipe-replay-state]");
+    const dur = spentDur(state?.dataset.clockFrom || "", new Date().toISOString());
+    paintArmState(
+      box,
+      detail.chip || (detail.freeze === "fail" ? "失败" : "完成"),
+      detail.freeze === "fail" ? "fail" : "ok",
+      { dur }
+    );
+    return;
+  }
+  tickHubClocks();
+  syncHubClock();
+});
 
 function num(id, fallback) {
   const n = Number(document.getElementById(id)?.value);
@@ -336,7 +373,7 @@ function paintMetrics(ui, pack) {
 function paintCardMessage(spec, text) {
   const root = document.getElementById(spec.statusId);
   if (!root) return;
-  root.querySelectorAll(".quant-pro-status-chip").forEach((chip) => chip.remove());
+  root.querySelectorAll(".quant-pro-status-chip, .quant-rem-status-meta").forEach((chip) => chip.remove());
   let msg = root.querySelector(".quant-rem-status-msg");
   if (!msg) {
     msg = document.createElement("span");
@@ -553,6 +590,7 @@ function renderVersionMenu(menu, items, currentId, enabledId) {
     const ic =
       parts.meta.find((bit) => bit.startsWith("MSE")) ||
       parts.meta.find((bit) => bit.startsWith("RankIC")) ||
+      parts.meta.find((bit) => bit.startsWith("AUC")) ||
       "";
     metric.textContent = ic;
     const chips = document.createElement("span");
@@ -602,6 +640,7 @@ function suiteItems(items, role) {
 }
 
 function paintEnable(spec) {
+  if (HZ_HEADS.includes(spec.ui) && hzArmOf(spec.ui) !== "T") return;
   const on = enabledIds.get(spec.api) || {};
   const slot = roleChoice(spec.api);
   for (const role of ["research", "live"]) {
@@ -713,7 +752,7 @@ function replayChips(params) {
       ["训练窗", params.lookback],
       ["Holdout", params.holdout_trading_days],
       ["λ", tag === "R" ? params.ridge_alpha : ""],
-    ].filter(([, value]) => value != null && value !== "");
+    ].filter(keepReplayChip);
   }
   const seqKey = String(params.seq_feat_set || "").trim().toLowerCase();
   const seqTable = String(params.factor_pack || "").includes("atc")
@@ -744,7 +783,12 @@ function replayChips(params) {
     ["T采样%", sample == null || sample === "" ? "" : String(Number(sample))],
     ["d_model", params.d_model],
     ["layers", params.nlayers],
-  ].filter(([, value]) => value != null && value !== "");
+  ].filter(keepReplayChip);
+}
+
+function keepReplayChip([name, value]) {
+  if (value == null || value === "") return false;
+  return !(name === "Holdout" && Number(value) === 0);
 }
 
 function replayStamp(raw) {
@@ -754,6 +798,49 @@ function replayStamp(raw) {
 
 function replayLog(raw) {
   return String(raw || "").trim();
+}
+
+function liveConsoleLog(box, raw) {
+  const text = replayLog(raw);
+  if (!text || box?.dataset.hzSuite !== "live") return text;
+  return text
+    .split("\n")
+    .filter((line) => !/\b(?:AUC|Brier|Acc|best_AUC)=/.test(line))
+    .join("\n")
+    .trim();
+}
+
+function markHzConsoleSuite(head, live) {
+  const box = sectionOf(head)?.querySelector(".quant-recipe-console");
+  if (!box) return;
+  if (live) box.dataset.hzSuite = "live";
+  else delete box.dataset.hzSuite;
+}
+
+function paintHzMetrics(head, metrics, live) {
+  const box = sectionOf(head)?.querySelector("[data-hz-metrics]");
+  if (!box) return;
+  const fmt3 = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n.toFixed(3) : "—";
+  };
+  const fmtPct = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? `${(n * 100).toFixed(1)}%` : "—";
+  };
+  const cells = live
+    ? { auc: "—", brier: "—", acc: "—" }
+    : {
+        auc: fmt3(metrics?.auc),
+        brier: fmt3(metrics?.brier),
+        acc: fmtPct(metrics?.acc_at_50 != null ? metrics.acc_at_50 : metrics?.hit_rate),
+      };
+  for (const [key, text] of Object.entries(cells)) {
+    const el = box.querySelector(`[data-hz-metric="${key}"]`);
+    if (!el) continue;
+    el.textContent = text;
+    el.classList.toggle("is-empty", text === "—");
+  }
 }
 
 function paintReplay(spec, doc) {
@@ -797,10 +884,10 @@ function paintReplay(spec, doc) {
       paramsEl.append(chip);
     }
   }
-  const text = replayLog(doc?.log_tail);
+  const text = liveConsoleLog(box, doc?.log_tail);
   if (logEl) {
     logEl.hidden = !text;
-    logEl.textContent = text;
+    paintConsoleLog(logEl, text);
   }
   paintFitCurves(box, arm(spec) === "T" ? doc?.fit_curve : null);
 }
@@ -850,10 +937,8 @@ function paintLive(spec, st, label) {
   const logEl = box.querySelector("[data-recipe-replay-log]");
   const text = replayLog(st?.log_tail);
   if (!logEl) return;
-  const stick = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 48;
   logEl.hidden = !text;
-  if (logEl.textContent !== text) logEl.textContent = text;
-  if (text && stick) logEl.scrollTop = logEl.scrollHeight;
+  paintConsoleLog(logEl, text);
 }
 
 function clearReplay(spec) {
@@ -882,6 +967,11 @@ async function openVersion(spec, runId, role = "research") {
     return;
   }
   applyRecipeParams(spec, res.data?.fit_params);
+  if (HZ_HEADS.includes(spec.ui)) {
+    const live = Number(res.data?.fit_params?.holdout_trading_days) === 0;
+    markHzConsoleSuite(spec.ui, live);
+    paintHzMetrics(spec.ui, res.data?.metrics, live);
+  }
   paintReplay(spec, res.data);
   const pack = metricsPack(res.data?.metrics, arm(spec));
   if (pack) paintMetrics(spec.ui, pack);
@@ -897,8 +987,11 @@ async function deleteVersion(spec, runId) {
     `${VERSION_URL}?head=${encodeURIComponent(spec.api)}&run_id=${encodeURIComponent(runId)}`,
     { method: "DELETE" }
   );
-  if (!res.ok) {
-    paintCardMessage(spec, `${armName(spec)} ${res.error || "删除失败"}`);
+  if (!res.ok || res.data?.success === false || res.data?.ok === false) {
+    paintCardMessage(
+      spec,
+      `${armName(spec)} ${res.data?.error || res.error || "删除失败"}`
+    );
     return;
   }
   const slot = roleChoice(spec.api);
@@ -932,10 +1025,15 @@ async function enableVersion(spec, role) {
   enabledIds.set(spec.api, bag);
   paintEnable(spec);
   fillVersion(spec);
-  paintCardMessage(
-    spec,
-    role === "live" ? `${armName(spec)} 已启用为 live 版本` : `${armName(spec)} 已启用为回测版本`
-  );
+  // Horizon 卡头不报 live 启用成功；研究套仍留一句，四头两套都留。
+  if (HZ_HEADS.includes(spec.ui) && role === "live") {
+    paintCardMessage(spec, "");
+  } else {
+    paintCardMessage(
+      spec,
+      role === "live" ? `${armName(spec)} 已启用为 live 版本` : `${armName(spec)} 已启用为回测版本`
+    );
+  }
 }
 
 function wireEnable(spec) {
@@ -1268,6 +1366,354 @@ async function loadArms() {
     if (!el) continue;
     const raw = String(arms?.[head] || "L").toUpperCase();
     el.value = raw === "T" ? "T" : "L";
+    paintHzChrome(head);
+    document.dispatchEvent(new CustomEvent("quant-hz-arm", { detail: { head } }));
+    void attachHz(head);
+  }
+}
+
+function hzSpec(head) {
+  return {
+    ui: head,
+    api: head,
+    statusId: `quant-${head}-summary`,
+    factoryUrls: {
+      versions: "/api/quant/yhat-ht/versions",
+      fit: `/api/quant/yhat-ht/${head}/fit`,
+      status: "/api/quant/yhat-ht/status",
+    },
+  };
+}
+
+function paintHzFeed(
+  head,
+  { chip = "", tone = "idle", log = null, clockFrom = "", clock = "", dur = "" } = {}
+) {
+  const box = sectionOf(head)?.querySelector(".quant-recipe-console");
+  if (!box) return;
+  if (chip) paintArmState(box, chip, tone, { clockFrom, clock, dur });
+  if (log == null) return;
+  const logEl = box.querySelector("[data-recipe-replay-log]");
+  if (!logEl) return;
+  const text = liveConsoleLog(box, log);
+  if (!text) {
+    if (tone !== "busy") {
+      logEl.hidden = true;
+      logEl.textContent = "";
+    }
+    return;
+  }
+  logEl.hidden = false;
+  paintConsoleLog(logEl, text);
+}
+
+function paintHzConsole(head) {
+  const section = sectionOf(head);
+  const box = section?.querySelector("[data-arm-console]");
+  if (!box) return;
+  const tag = hzArmOf(head);
+  box.dataset.armConsole = tag;
+  const badge = box.querySelector(".yhat-tf-arm-badge");
+  if (badge) badge.textContent = tag;
+  const title = box.querySelector(".yhat-tf-arm-title strong");
+  const desc = box.querySelector(".yhat-tf-arm-title span");
+  if (tag === "T") {
+    if (title) title.textContent = "Horizon·T";
+    if (desc) desc.textContent = "序列 Transformer";
+  } else {
+    if (title) title.textContent = "Horizon·L";
+    if (desc) desc.textContent = "LightGBM · 全量";
+  }
+}
+
+function paintHzChrome(head) {
+  const tag = hzArmOf(head);
+  const section = sectionOf(head);
+  const config = section?.querySelector(".quant-fit-params");
+  if (config) config.dataset.hubLayout = tag;
+  section?.querySelectorAll("[data-hub-fields]").forEach((el) => {
+    const want = el.getAttribute("data-hub-fields") || "";
+    el.hidden = !want.includes(tag);
+  });
+  const fit = document.getElementById(`quant-${head}-lgb-run`);
+  const live = document.getElementById(`quant-${head}-live-fit`);
+  const title = tag === "T" ? "Horizon·T" : "Horizon·L";
+  if (fit) fit.title = `按当前配置拟合 ${title}`;
+  if (live) live.title = "Holdout=0 全样本拟合，只进执行套";
+  paintHzConsole(head);
+}
+
+function readHzPrefix(head) {
+  const text = String(
+    document.getElementById(`quant-fit-tau-end-${head}-val`)?.textContent || ""
+  ).trim();
+  return /^\d{2}:\d{2}$/.test(text) ? text : "11:00";
+}
+
+function readHzPool(section, tag) {
+  const host = section?.querySelector(`[data-hub-fields="${tag}"] .yhat-tf-pool-picks`);
+  const boxes = [...(host?.querySelectorAll("[data-hz-pool]") || [])];
+  if (tag === "T") {
+    const picked = boxes.filter((el) => el.checked).map((el) => el.value);
+    if (picked.includes("pool") && picked.includes("hs300")) {
+      return { feature_set: "pool", train_stage: "chain" };
+    }
+    if (picked.includes("pool")) return { feature_set: "pool", train_stage: "pretrain" };
+    return { feature_set: "hs300", train_stage: "" };
+  }
+  const on = boxes.find((el) => el.checked);
+  return { feature_set: on?.value || "pool", train_stage: "" };
+}
+
+function hzFitBody(head, role) {
+  const section = sectionOf(head);
+  const pool = readHzPool(section, "T");
+  const num = (key, fallback) => sectionNum(section, key, fallback);
+  return {
+    lookback: Number(document.getElementById(`quant-fit-lookback-${head}`)?.value) || 120,
+    watching_limit: readWatchingPoolLimit(),
+    feature_set: pool.feature_set,
+    train_stage: pool.train_stage,
+    holdout_trading_days:
+      role === "live"
+        ? 0
+        : Number(document.getElementById(`quant-holdout-days-${head}`)?.value) || 20,
+    suite: role,
+    minute_period: "5",
+    tau_end_hm: readHzPrefix(head),
+    seq_len: num("seq_len", 10),
+    d_model: num("d_model", 128),
+    nlayers: num("nlayers", 2),
+    epochs: num("epochs", 10),
+    batch_size: num("batch_size", 1024),
+    t_sample_pct: num("t_sample_pct", 100),
+    note: role === "live" ? "hub horizon-t live" : "hub horizon-t research",
+  };
+}
+
+function setHzFitBusy(head, busy) {
+  for (const id of [`quant-${head}-lgb-run`, `quant-${head}-live-fit`]) {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = !!busy;
+  }
+  for (const role of ["research", "live"]) {
+    const versionBtn = versionRoot(head, role)?.querySelector(".yhat-tf-version-btn");
+    if (versionBtn) versionBtn.disabled = !!busy;
+  }
+}
+
+function hzJobRole(job, fallback = "research") {
+  const params = job?.params && typeof job.params === "object" ? job.params : {};
+  if (params.suite === "live" || Number(params.holdout_trading_days) === 0) return "live";
+  return fallback === "live" ? "live" : "research";
+}
+
+async function readHzLiveCurve(head) {
+  try {
+    const model = await apiFetch(`/api/quant/yhat-ht/${head}/model`);
+    if (model.ok && model.data && typeof model.data === "object") {
+      return model.data.fit_curve || null;
+    }
+  } catch (_) {
+    /* 曲线还没落盘时运行台继续出日志 */
+  }
+  return null;
+}
+
+function paintHzBoard(head, curve) {
+  paintFitCurves(sectionOf(head)?.querySelector(".quant-recipe-console"), curve || null);
+}
+
+async function finishHzWatch(head, role, { startedAt, tail = "", finishedAt = "", err = null } = {}) {
+  if (err) {
+    const detail = String(err?.message || err || "").trim();
+    const streamed = String(err?.logTail || "").trim();
+    paintHzFeed(head, {
+      chip: "失败",
+      tone: "fail",
+      log: streamed || detail,
+      dur: spentDur(startedAt, err?.finishedAt || new Date().toISOString()),
+    });
+    return;
+  }
+  paintHzFeed(head, {
+    chip: "完成",
+    tone: "ok",
+    log: tail,
+    dur: spentDur(startedAt, finishedAt || new Date().toISOString()),
+  });
+  paintHzBoard(head, await readHzLiveCurve(head));
+  document.dispatchEvent(new CustomEvent("quant-hz-arm", { detail: { head } }));
+  const spec = hzSpec(head);
+  await loadVersions(spec, { replay: false });
+  const shown = versionRoot(head, role)?.dataset.value || "";
+  if (shown) await openVersion(spec, shown, role);
+}
+
+async function watchHzJob(head, { jobId = "", role = "research", startedAt = "" } = {}) {
+  let tail = "";
+  let finishedAt = "";
+  const started = Date.now();
+  try {
+    while (Date.now() - started < 45 * 60 * 1000) {
+      const st = await apiFetch(`/api/jobs/yhat-ht-${head}?progress=1`);
+      const job = st.data?.job || {};
+      if (jobId && job.id && job.id !== jobId) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      if (job.started_at) {
+        startedAt = String(job.started_at);
+        liveSince.set(head, startedAt);
+      }
+      const live = hzJobRole(job, role) === "live";
+      markHzConsoleSuite(head, live);
+      if (job.status === "failed") {
+        const err = new Error(job.error || "拟合失败");
+        err.logTail = String(job.log_tail || "");
+        err.finishedAt = job.finished_at || "";
+        throw err;
+      }
+      if (job.status === "done") {
+        tail = String(job.log_tail || tail).trim();
+        finishedAt = job.finished_at || new Date().toISOString();
+        break;
+      }
+      tail = String(job.log_tail || job.message || tail).trim();
+      paintHzFeed(head, {
+        chip: "拟合中",
+        tone: "busy",
+        log: tail,
+        clockFrom: startedAt,
+        clock: elapsedClock(startedAt),
+      });
+      paintHzBoard(head, await readHzLiveCurve(head));
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    await finishHzWatch(head, hzJobRole({ params: { suite: role } }, role), {
+      startedAt,
+      tail,
+      finishedAt,
+    });
+  } catch (err) {
+    await finishHzWatch(head, role, { startedAt, err });
+  } finally {
+    pending.delete(head);
+    setHzFitBusy(head, false);
+  }
+}
+
+async function startHzFit(head, role) {
+  const spec = hzSpec(head);
+  if (pending.has(head)) return;
+  pending.add(head);
+  setHzFitBusy(head, true);
+  markHzConsoleSuite(head, role === "live");
+  paintHzMetrics(head, null, true);
+  paintCardMessage(spec, "");
+  const startedAt = new Date().toISOString();
+  liveSince.set(head, startedAt);
+  paintHzFeed(head, {
+    chip: "拟合中",
+    tone: "busy",
+    log: "拟合中",
+    clockFrom: startedAt,
+    clock: elapsedClock(startedAt),
+  });
+  try {
+    const res = await apiFetch(spec.factoryUrls.fit, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(hzFitBody(head, role)),
+    });
+    if (!res.ok) throw new Error(res.error || "拟合启动失败");
+    await watchHzJob(head, {
+      jobId: res.data?.job?.id || "",
+      role,
+      startedAt,
+    });
+  } catch (err) {
+    await finishHzWatch(head, role, { startedAt, err });
+    pending.delete(head);
+    setHzFitBusy(head, false);
+  }
+}
+
+async function resumeHzJob(head) {
+  if (hzArmOf(head) !== "T" || pending.has(head)) return false;
+  let st;
+  try {
+    st = await apiFetch(`/api/jobs/yhat-ht-${head}?progress=1`);
+  } catch (_) {
+    return false;
+  }
+  const job = st.data?.job || {};
+  if (job.status !== "running" && job.status !== "queued") return false;
+  if (pending.has(head)) return true;
+  pending.add(head);
+  const role = hzJobRole(job);
+  const startedAt = job.started_at ? String(job.started_at) : new Date().toISOString();
+  setHzFitBusy(head, true);
+  markHzConsoleSuite(head, role === "live");
+  paintHzMetrics(head, null, true);
+  paintCardMessage(hzSpec(head), "");
+  liveSince.set(head, startedAt);
+  paintHzFeed(head, {
+    chip: "拟合中",
+    tone: "busy",
+    log: String(job.log_tail || job.message || "").trim(),
+    clockFrom: startedAt,
+    clock: elapsedClock(startedAt),
+  });
+  paintHzBoard(head, await readHzLiveCurve(head));
+  void watchHzJob(head, { jobId: job.id || "", role, startedAt });
+  return true;
+}
+
+async function attachHz(head) {
+  const resumed = await resumeHzJob(head);
+  await syncHzVersions(head);
+  return resumed;
+}
+
+async function syncHzVersions(head) {
+  const spec = hzSpec(head);
+  if (hzArmOf(head) !== "T") {
+    versionLists.set(head, { research: [], live: [] });
+    enabledIds.set(head, { research: "", live: "" });
+    fillVersion(spec);
+    return;
+  }
+  await loadVersions(spec, {
+    replay: !pending.has(head) && !viewing.get(head),
+  });
+}
+
+function bindHzFitCapture() {
+  for (const head of HZ_HEADS) {
+    const buttons = [
+      [`quant-${head}-lgb-run`, "fit", "research"],
+      [`quant-${head}-live-fit`, "fit", "live"],
+      [`quant-${head}-lgb-persist-research`, "enable", "research"],
+      [`quant-${head}-lgb-persist`, "enable", "live"],
+    ];
+    for (const [id, kind, role] of buttons) {
+      const btn = document.getElementById(id);
+      if (!btn || btn.dataset.hzCap === "1") continue;
+      btn.dataset.hzCap = "1";
+      btn.addEventListener(
+        "click",
+        (ev) => {
+          if (hzArmOf(head) !== "T") return;
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          if (kind === "fit") void startHzFit(head, role);
+          else void enableVersion(hzSpec(head), role);
+        },
+        true
+      );
+    }
+    wireVersion(hzSpec(head));
   }
 }
 
@@ -1277,7 +1723,11 @@ function wireHzArm(head) {
   el.dataset.wired = "1";
   el.addEventListener("click", (ev) => ev.stopPropagation());
   el.addEventListener("change", () => {
+    paintHzChrome(head);
+    if (!pending.has(head)) markHzConsoleSuite(head, false);
+    document.dispatchEvent(new CustomEvent("quant-hz-arm", { detail: { head } }));
     void saveArms();
+    void attachHz(head);
   });
 }
 
@@ -1322,14 +1772,27 @@ export function installHubArmT() {
       gate.textContent = blank;
     }
   }
-  for (const head of HZ_HEADS) wireHzArm(head);
+  for (const head of HZ_HEADS) {
+    wireHzArm(head);
+    paintHzChrome(head);
+  }
+  bindHzFitCapture();
   page.addEventListener("change", (ev) => {
     const box = ev.target;
-    if (!box?.matches?.('input[type="checkbox"][data-hub-pool]') || box.checked) return;
+    if (
+      !box?.matches?.(
+        'input[type="checkbox"][data-hub-pool], input[type="checkbox"][data-hz-pool]'
+      ) ||
+      box.checked
+    ) {
+      return;
+    }
     const host = box.closest("[data-hub-fields]");
-    if (host?.getAttribute("data-hub-fields") !== "T") return;
+    const fields = host?.getAttribute("data-hub-fields");
+    if (fields !== "T") return;
+    const poolAttr = box.matches("[data-hz-pool]") ? "data-hz-pool" : "data-hub-pool";
     const any = box.closest(".yhat-tf-pool-picks")?.querySelector(
-      'input[type="checkbox"][data-hub-pool]:checked'
+      `input[type="checkbox"][${poolAttr}]:checked`
     );
     if (!any) box.checked = true;
   });

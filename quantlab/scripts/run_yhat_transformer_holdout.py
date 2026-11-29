@@ -27,7 +27,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-# torch + lightgbm 在 macOS 上易撞双份 libomp
+# 双份 libomp 会 SIGSEGV；先把 LightGBM 收到 torch 那一份。环境变量只是不再 abort。
+from core.libomp_pin import pin_lightgbm_libomp
+
+pin_lightgbm_libomp(ROOT)
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")

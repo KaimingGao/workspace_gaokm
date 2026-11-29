@@ -115,7 +115,7 @@ class TestYhatTfArmLog(unittest.TestCase):
         self.assertNotIn(">TopY<", html)
         self.assertIn("function rawLogLines(raw)", src)
         self.assertIn('tag === "T"\n        ? rawLogLines(st?.log_tail)', src)
-        self.assertEqual(hub_html.count("data-fit-curves"), 4)
+        self.assertEqual(hub_html.count("data-fit-curves"), 9)
         self.assertEqual(html.count("data-fit-curves"), 4)
         self.assertIn("paintFitCurves(root, st?.fit_curve)", src)
         fit_js = os.path.join(ROOT, "web", "static", "js", "fit_curves.js")

@@ -2004,10 +2004,10 @@ class TestYhatTfPageWiring(unittest.TestCase):
         self.assertNotIn('type="radio" name="pool_set_t30"', html_ht)
         self.assertNotIn("core · 61", html_ht)
         self.assertNotIn("full · 218", html_ht)
-        from core.research.horizon_ridge import _horizon_ridge_config
+        from core.research.horizon_lgb_desk import _horizon_head_config
 
         for head in ("t30", "t45", "t60", "t75", "t90"):
-            self.assertEqual(len(_horizon_ridge_config(head)["z_features"]), 100)
+            self.assertEqual(len(_horizon_head_config(head)["z_features"]), 100)
         self.assertFalse(
             os.path.exists(os.path.join(root, "web/static/js/yhat_horizon.js")),
             "旧 yhat_horizon.js 兼容层已删；/yhat-h 只做 302",
@@ -2420,6 +2420,24 @@ class TestYhatTfPageWiring(unittest.TestCase):
         tech_pre = css.split(".yhat-tf-tech-body .yhat-tf-cli,", 1)[1].split("}", 1)[0]
         self.assertIn("min-width: 0", tech_pre)
         self.assertIn("max-width: 100%", tech_pre)
+
+    def test_hub_version_menu_keeps_delete_on_top(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "web/static/css/quant.css"), encoding="utf-8") as f:
+            css = f.read()
+        base = css.split(".yhat-tf-version-menu {", 1)[1].split("}", 1)[0]
+        self.assertIn("left: 0", base)
+        self.assertIn("right: 0", base)
+        hub = css.split(
+            '.quant-page[data-quant-recipe="transformer"] .yhat-tf-version-menu {',
+            1,
+        )[1].split("}", 1)[0]
+        self.assertIn("width: max-content", hub)
+        self.assertIn("min-width: 100%", hub)
+        self.assertIn(
+            ".yhat-tf-version:has(.yhat-tf-version-menu:not([hidden]))",
+            css,
+        )
 
 
 if __name__ == "__main__":

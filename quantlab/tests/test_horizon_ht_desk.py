@@ -146,6 +146,104 @@ class HorizonHtDeskTests(unittest.TestCase):
         self.assertIn("intraday_alpha_τh", log)
         self.assertTrue(any(str(line).startswith("transformer seq") for line in seen))
 
+    def test_holdout_zero_trains_full_sample(self):
+        from datetime import date, timedelta
+
+        from core.research.horizon_ht_desk import fit_horizon_ht_report
+
+        n_days = 40
+        clocks = ["09:35", "09:40"]
+        start = date(2024, 3, 1)
+        days = [(start + timedelta(days=i)).isoformat() for i in range(n_days)]
+        dates = [day for day in days for _ in clocks]
+        metas = [
+            {"stock_code": "000001", "tau": hm}
+            for day in days
+            for hm in clocks
+        ]
+        n = len(dates)
+        X = np.ones((n, 2), dtype=np.float32)
+        compact = {
+            "X": X,
+            "names": ["a", "b"],
+            "ys": [1.0 if i % 2 == 0 else 0.0 for i in range(n)],
+            "dates": dates,
+            "metas": metas,
+            "stock_count": 1,
+        }
+
+        def _fake_train(X_tr, y_tr, X_te, y_te, **_kwargs):
+            self.assertGreaterEqual(int(np.asarray(X_tr).shape[0]), 20)
+            self.assertEqual(int(np.asarray(X_te).shape[0]), 0)
+            return {
+                "logits_te": np.zeros((0,), dtype=np.float64),
+                "n_params": 1,
+                "device": "cpu",
+                "epochs_ran": 1,
+                "history": [],
+                "fit_curve": {"steps": [], "epochs": []},
+                "global_step": 1,
+                "state_dict": {},
+                "d_seq_in": 2,
+                "d_model": 16,
+                "nlayers": 1,
+                "nhead": 2,
+            }
+
+        with patch(
+            "core.research.horizon_ht_desk._train_bce_transformer",
+            side_effect=_fake_train,
+        ):
+            out = fit_horizon_ht_report(
+                "t30",
+                [],
+                compact_panel=compact,
+                calendar_dates=days,
+                seq_len=2,
+                holdout_trading_days=0,
+                epochs=1,
+                batch_size=16,
+                d_model=16,
+                nlayers=1,
+            )
+        self.assertTrue(out.get("success"), out.get("error"))
+        self.assertEqual(out.get("holdout_trading_days"), 0)
+        self.assertEqual(out.get("n_test"), 0)
+        self.assertGreaterEqual(int(out.get("n_train") or 0), 20)
+        self.assertEqual(out.get("split_mode"), "full_sample")
+        tail = str(out.get("log_tail") or "")
+        self.assertNotIn("AUC=", tail)
+        self.assertNotIn("Brier=", tail)
+        self.assertNotIn("holdout final", tail)
+        self.assertIn("full-sample done", tail)
+
+    def test_cs_z_zeroes_session_remain_within_clock(self):
+        """同一钟的 SESSION_REMAIN 是常数，截面 z 记 0；不同钟不混在一组。"""
+        from core.research.horizon_ht_desk import apply_ht_cross_section_z
+        from core.research.materialize.consumer import MaterializeRequired
+
+        rows = [
+            ("2024-06-03", "09:35", "A", 235.0, 0.0),
+            ("2024-06-03", "09:35", "B", 235.0, 2.0),
+            ("2024-06-03", "10:00", "A", 210.0, 0.0),
+            ("2024-06-03", "10:00", "B", 210.0, 2.0),
+        ]
+        compact = {
+            "X": np.array([[r[3], r[4]] for r in rows], dtype=np.float64),
+            "names": ["raw_ath_SESSION_REMAIN", "raw_ath_GAP"],
+            "dates": [r[0] for r in rows],
+            "metas": [{"stock_code": r[2], "tau": r[1]} for r in rows],
+        }
+        with patch(
+            "core.research.materialize.cube_z.cs_z_matrix_prefer_cube",
+            side_effect=MaterializeRequired({}),
+        ):
+            out, src = apply_ht_cross_section_z(compact)
+        self.assertEqual(src, "panel")
+        z = out["X"]
+        np.testing.assert_allclose(z[:, 0], 0.0, atol=1e-8)
+        np.testing.assert_allclose(z[:, 1], [-1.0, 1.0, -1.0, 1.0], atol=1e-6)
+
     def test_train_logs_step_and_holdout_epoch(self):
         try:
             import torch  # noqa: F401
@@ -201,6 +299,32 @@ class HorizonHtDeskTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(lrs), 2)
         self.assertLess(lrs[-1], lrs[0])
+
+    def test_train_holdout_zero_skips_empty_eval(self):
+        try:
+            import torch  # noqa: F401
+        except ImportError:
+            self.skipTest("torch required")
+        from core.research.horizon_ht_desk import _train_bce_transformer
+
+        rng = np.random.RandomState(1)
+        n_tr, L, F = 32, 4, 4
+        X_tr = rng.randn(n_tr, L, F).astype(np.float32)
+        y_tr = (rng.rand(n_tr) > 0.5).astype(np.float32)
+        X_te = np.zeros((0, L, F), dtype=np.float32)
+        y_te = np.zeros((0,), dtype=np.float32)
+        out = _train_bce_transformer(
+            X_tr,
+            y_tr,
+            X_te,
+            y_te,
+            d_model=16,
+            nlayers=1,
+            epochs=1,
+            batch_size=16,
+        )
+        self.assertEqual(int(np.asarray(out["logits_te"]).shape[0]), 0)
+        self.assertTrue(out.get("state_dict"))
 
     def test_normalize_ht_train_stage_and_lr(self):
         from core.research.horizon_ht_desk import (
@@ -323,7 +447,7 @@ class HorizonHtChainWorkerTests(unittest.TestCase):
                 "train_stage": stage or None,
             }
 
-        svc._run_horizon_ridge_experiment = _fake_run  # type: ignore[method-assign]
+        svc._run_horizon_lgb_experiment = _fake_run  # type: ignore[method-assign]
         msgs = []
 
         def _progress(cur, tot, msg):

@@ -2030,6 +2030,7 @@ export function installBacktest(q) {
       ...t0,
       t0_last_leg1_hm: readT0BtLastLeg1Hm({ persist: true }),
       score_model_role: readScoreModelRole("paper-t0-score-model-role"),
+      feature_set: readFeatureSet(),
       t0_stop_on_close: true,
       initial_shares: sizing.shares,
       initial_cash: sizing.cash,

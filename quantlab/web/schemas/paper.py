@@ -71,6 +71,11 @@ class T0BacktestRequest(BaseModel):
         description="回测模型：research=研究槽（Holdout 前训，默认）；live=执行槽（由研究槽晋级的同一份模型）。",
         max_length=16,
     )
+    feature_set: str = Field(
+        default="",
+        description="做 T 截面：hs300=沪深300成分并上成交名单；pool 或空=观察池∪持仓。与回测页股票池同一套。",
+        max_length=16,
+    )
     initial_shares: float = Field(default=1000, ge=100, le=100000)
     initial_cash: float = Field(
         default=200_000,

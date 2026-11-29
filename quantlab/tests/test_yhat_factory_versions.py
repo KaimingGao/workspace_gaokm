@@ -10,6 +10,7 @@ from unittest import mock
 
 from core.research.yhat_factory_versions import (
     KEEP,
+    _display_label,
     _shown_label,
     archive_factory_run,
     delete_factory_version,
@@ -128,6 +129,34 @@ class TestYhatFactoryVersions(unittest.TestCase):
         self.assertEqual(
             _shown_label("11-19 01:36 · 部分完成 · 未过闸", "L"),
             "11-19 01:36 · 半 · 未 · L",
+        )
+
+    def test_live_label_drops_holdout_metric_and_gate(self):
+        self.assertEqual(
+            _display_label(
+                "t30",
+                {
+                    "suite": "live",
+                    "holdout_trading_days": 0,
+                    "label": "11-29 22:10 · AUC 0.534 · 未过闸",
+                    "badges": {"auc": 0.534, "gate_pass": False},
+                },
+                "HT",
+            ),
+            "11-29 22:10 · T",
+        )
+        self.assertEqual(
+            _display_label(
+                "oo",
+                {
+                    "suite": "live",
+                    "holdout_trading_days": 0,
+                    "label": "11-29 22:10 · MSE 0.120 · 未过闸",
+                    "badges": {"mse": 0.12, "gate_pass": False},
+                },
+                "L",
+            ),
+            "11-29 22:10 · L",
         )
 
     def test_rank_head_label_keeps_rank_ic(self):

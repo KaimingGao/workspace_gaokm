@@ -298,6 +298,17 @@ def tau_pool_day_score_kwargs(
     }
 
 
+def _horizon_window_source(item: dict, num: str) -> str:
+    return str(
+        item.get(f"y_τ{num}_source") or item.get(f"y_t{num}_source") or ""
+    ).strip().lower()
+
+
+def _horizon_t_source(src: str) -> bool:
+    """Horizon·T 概率没有套槽 pred_contrib，不能再贴 LightGBM 拆解。"""
+    return str(src or "").strip().lower().startswith("horizon_t")
+
+
 def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
     """从 signal_item / 簿行抽出 tip 用因子字段（与观察台对照）。"""
     if not isinstance(item, dict):
@@ -363,16 +374,22 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
         out["formula_terms_r"] = r_terms
         out["score_formula_terms_r"] = r_terms
 
-    t30_terms = _slim_formula_terms(
-        item.get("formula_terms_t30") or item.get("score_formula_terms_t30"),
-        limit=12,
+    src30 = _horizon_window_source(item, "30")
+    t30_terms = (
+        None
+        if _horizon_t_source(src30)
+        else _slim_formula_terms(
+            item.get("formula_terms_t30") or item.get("score_formula_terms_t30"),
+            limit=12,
+        )
     )
-    if not t30_terms or not (t30_terms.get("terms") or t30_terms.get("total") is not None):
-        if str(item.get("y_τ30_source") or item.get("y_t30_source") or "") == "tree":
-            t30_terms = None
-        else:
+    if (
+        not _horizon_t_source(src30)
+        and src30 != "tree"
+        and (not t30_terms or not (t30_terms.get("terms") or t30_terms.get("total") is not None))
+    ):
             try:
-                from core.research.horizon_ridge import explain_ridge_prediction, load_ridge_model
+                from core.research.horizon_lgb_desk import explain_lgb_prediction, load_lgb_model
 
                 feats_t30 = item.get("features_tau") if isinstance(item.get("features_tau"), dict) else {}
                 if not feats_t30:
@@ -381,7 +398,7 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
                         if isinstance(item.get("features_path"), dict)
                         else {}
                     )
-                expl_t30 = explain_ridge_prediction("t30", feats_t30, model_doc=load_ridge_model("t30"))
+                expl_t30 = explain_lgb_prediction("t30", feats_t30, model_doc=load_lgb_model("t30"))
                 t30_terms = _slim_formula_terms(expl_t30, limit=12)
             except Exception:  # noqa: BLE001
                 logger.debug("t30 tip explain fallback failed", exc_info=True)
@@ -390,16 +407,22 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
         out["formula_terms_t30"] = t30_terms
         out["score_formula_terms_t30"] = t30_terms
 
-    t45_terms = _slim_formula_terms(
-        item.get("formula_terms_t45") or item.get("score_formula_terms_t45"),
-        limit=12,
+    src45 = _horizon_window_source(item, "45")
+    t45_terms = (
+        None
+        if _horizon_t_source(src45)
+        else _slim_formula_terms(
+            item.get("formula_terms_t45") or item.get("score_formula_terms_t45"),
+            limit=12,
+        )
     )
-    if not t45_terms or not (t45_terms.get("terms") or t45_terms.get("total") is not None):
-        if str(item.get("y_τ45_source") or item.get("y_t45_source") or "") == "tree":
-            t45_terms = None
-        else:
+    if (
+        not _horizon_t_source(src45)
+        and src45 != "tree"
+        and (not t45_terms or not (t45_terms.get("terms") or t45_terms.get("total") is not None))
+    ):
             try:
-                from core.research.horizon_ridge import explain_ridge_prediction, load_ridge_model
+                from core.research.horizon_lgb_desk import explain_lgb_prediction, load_lgb_model
 
                 feats_t45 = item.get("features_tau") if isinstance(item.get("features_tau"), dict) else {}
                 if not feats_t45:
@@ -408,7 +431,7 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
                         if isinstance(item.get("features_path"), dict)
                         else {}
                     )
-                expl_t45 = explain_ridge_prediction("t45", feats_t45, model_doc=load_ridge_model("t45"))
+                expl_t45 = explain_lgb_prediction("t45", feats_t45, model_doc=load_lgb_model("t45"))
                 t45_terms = _slim_formula_terms(expl_t45, limit=12)
             except Exception:  # noqa: BLE001
                 logger.debug("t45 tip explain fallback failed", exc_info=True)
@@ -417,16 +440,22 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
         out["formula_terms_t45"] = t45_terms
         out["score_formula_terms_t45"] = t45_terms
 
-    t60_terms = _slim_formula_terms(
-        item.get("formula_terms_t60") or item.get("score_formula_terms_t60"),
-        limit=12,
+    src60 = _horizon_window_source(item, "60")
+    t60_terms = (
+        None
+        if _horizon_t_source(src60)
+        else _slim_formula_terms(
+            item.get("formula_terms_t60") or item.get("score_formula_terms_t60"),
+            limit=12,
+        )
     )
-    if not t60_terms or not (t60_terms.get("terms") or t60_terms.get("total") is not None):
-        if str(item.get("y_τ60_source") or item.get("y_t60_source") or "") == "tree":
-            t60_terms = None
-        else:
+    if (
+        not _horizon_t_source(src60)
+        and src60 != "tree"
+        and (not t60_terms or not (t60_terms.get("terms") or t60_terms.get("total") is not None))
+    ):
             try:
-                from core.research.horizon_ridge import explain_ridge_prediction, load_ridge_model
+                from core.research.horizon_lgb_desk import explain_lgb_prediction, load_lgb_model
 
                 feats_t60 = item.get("features_tau") if isinstance(item.get("features_tau"), dict) else {}
                 if not feats_t60:
@@ -435,7 +464,7 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
                         if isinstance(item.get("features_path"), dict)
                         else {}
                     )
-                expl_t60 = explain_ridge_prediction("t60", feats_t60, model_doc=load_ridge_model("t60"))
+                expl_t60 = explain_lgb_prediction("t60", feats_t60, model_doc=load_lgb_model("t60"))
                 t60_terms = _slim_formula_terms(expl_t60, limit=12)
             except Exception:  # noqa: BLE001
                 logger.debug("t60 tip explain fallback failed", exc_info=True)
@@ -444,16 +473,22 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
         out["formula_terms_t60"] = t60_terms
         out["score_formula_terms_t60"] = t60_terms
 
-    t75_terms = _slim_formula_terms(
-        item.get("formula_terms_t75") or item.get("score_formula_terms_t75"),
-        limit=12,
+    src75 = _horizon_window_source(item, "75")
+    t75_terms = (
+        None
+        if _horizon_t_source(src75)
+        else _slim_formula_terms(
+            item.get("formula_terms_t75") or item.get("score_formula_terms_t75"),
+            limit=12,
+        )
     )
-    if not t75_terms or not (t75_terms.get("terms") or t75_terms.get("total") is not None):
-        if str(item.get("y_τ75_source") or item.get("y_t75_source") or "") == "tree":
-            t75_terms = None
-        else:
+    if (
+        not _horizon_t_source(src75)
+        and src75 != "tree"
+        and (not t75_terms or not (t75_terms.get("terms") or t75_terms.get("total") is not None))
+    ):
             try:
-                from core.research.horizon_ridge import explain_ridge_prediction, load_ridge_model
+                from core.research.horizon_lgb_desk import explain_lgb_prediction, load_lgb_model
 
                 feats_t75 = item.get("features_tau") if isinstance(item.get("features_tau"), dict) else {}
                 if not feats_t75:
@@ -462,7 +497,7 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
                         if isinstance(item.get("features_path"), dict)
                         else {}
                     )
-                expl_t75 = explain_ridge_prediction("t75", feats_t75, model_doc=load_ridge_model("t75"))
+                expl_t75 = explain_lgb_prediction("t75", feats_t75, model_doc=load_lgb_model("t75"))
                 t75_terms = _slim_formula_terms(expl_t75, limit=12)
             except Exception:  # noqa: BLE001
                 logger.debug("t75 tip explain fallback failed", exc_info=True)
@@ -471,16 +506,22 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
         out["formula_terms_t75"] = t75_terms
         out["score_formula_terms_t75"] = t75_terms
 
-    t90_terms = _slim_formula_terms(
-        item.get("formula_terms_t90") or item.get("score_formula_terms_t90"),
-        limit=12,
+    src90 = _horizon_window_source(item, "90")
+    t90_terms = (
+        None
+        if _horizon_t_source(src90)
+        else _slim_formula_terms(
+            item.get("formula_terms_t90") or item.get("score_formula_terms_t90"),
+            limit=12,
+        )
     )
-    if not t90_terms or not (t90_terms.get("terms") or t90_terms.get("total") is not None):
-        if str(item.get("y_τ90_source") or item.get("y_t90_source") or "") == "tree":
-            t90_terms = None
-        else:
+    if (
+        not _horizon_t_source(src90)
+        and src90 != "tree"
+        and (not t90_terms or not (t90_terms.get("terms") or t90_terms.get("total") is not None))
+    ):
             try:
-                from core.research.horizon_ridge import explain_ridge_prediction, load_ridge_model
+                from core.research.horizon_lgb_desk import explain_lgb_prediction, load_lgb_model
 
                 feats_t90 = item.get("features_tau") if isinstance(item.get("features_tau"), dict) else {}
                 if not feats_t90:
@@ -489,7 +530,7 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
                         if isinstance(item.get("features_path"), dict)
                         else {}
                     )
-                expl_t90 = explain_ridge_prediction("t90", feats_t90, model_doc=load_ridge_model("t90"))
+                expl_t90 = explain_lgb_prediction("t90", feats_t90, model_doc=load_lgb_model("t90"))
                 t90_terms = _slim_formula_terms(expl_t90, limit=12)
             except Exception:  # noqa: BLE001
                 logger.debug("t90 tip explain fallback failed", exc_info=True)
@@ -569,6 +610,21 @@ def tip_fields_from_item(item: Optional[dict]) -> Dict[str, Any]:
         "y_spec_r",
         "y_spec_τ30",
         "y_spec_t30",
+        "y_τ30_source",
+        "y_t30_source",
+        "y_τ45_source",
+        "y_t45_source",
+        "y_τ60_source",
+        "y_t60_source",
+        "y_τ75_source",
+        "y_t75_source",
+        "y_τ90_source",
+        "y_t90_source",
+        "horizon_t_note_t30",
+        "horizon_t_note_t45",
+        "horizon_t_note_t60",
+        "horizon_t_note_t75",
+        "horizon_t_note_t90",
         "y_τc_ridge",
         "y_τc_source",
         "predicted_score_eod",
@@ -596,6 +652,21 @@ def pack_day_scores(score_snap: Optional[dict]) -> Optional[Dict[str, Any]]:
         "y_τc",
         "y_τc_ridge",
         "y_τc_source",
+        "y_τ30_source",
+        "y_t30_source",
+        "y_τ45_source",
+        "y_t45_source",
+        "y_τ60_source",
+        "y_t60_source",
+        "y_τ75_source",
+        "y_t75_source",
+        "y_τ90_source",
+        "y_t90_source",
+        "horizon_t_note_t30",
+        "horizon_t_note_t45",
+        "horizon_t_note_t60",
+        "horizon_t_note_t75",
+        "horizon_t_note_t90",
         "y_oo_fuse",
         "predicted_score_r",
         "y_r_hat",
@@ -867,7 +938,7 @@ def scores_from_item(item: Optional[dict]) -> Dict[str, Optional[float]]:
             out["y_r_hat"] = y_r_hat
             out["y_r"] = y_r_hat
     try:
-        from core.research.horizon_ridge import pick_y_hat, write_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat, write_y_hat
 
         y_t30 = pick_y_hat("t30", item)
         if y_t30 is not None:
@@ -886,7 +957,7 @@ def scores_from_item(item: Optional[dict]) -> Dict[str, Optional[float]]:
             out["y_t30"] = y_t30
             out["y_τ30"] = y_t30
     try:
-        from core.research.horizon_ridge import pick_y_hat, write_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat, write_y_hat
 
         y_t45 = pick_y_hat("t45", item)
         if y_t45 is not None:
@@ -905,7 +976,7 @@ def scores_from_item(item: Optional[dict]) -> Dict[str, Optional[float]]:
             out["y_t45"] = y_t45
             out["y_τ45"] = y_t45
     try:
-        from core.research.horizon_ridge import pick_y_hat, write_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat, write_y_hat
 
         y_t60 = pick_y_hat("t60", item)
         if y_t60 is not None:
@@ -924,7 +995,7 @@ def scores_from_item(item: Optional[dict]) -> Dict[str, Optional[float]]:
             out["y_t60"] = y_t60
             out["y_τ60"] = y_t60
     try:
-        from core.research.horizon_ridge import pick_y_hat, write_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat, write_y_hat
 
         y_t75 = pick_y_hat("t75", item)
         if y_t75 is not None:
@@ -943,7 +1014,7 @@ def scores_from_item(item: Optional[dict]) -> Dict[str, Optional[float]]:
             out["y_t75"] = y_t75
             out["y_τ75"] = y_t75
     try:
-        from core.research.horizon_ridge import pick_y_hat, write_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat, write_y_hat
 
         y_t90 = pick_y_hat("t90", item)
         if y_t90 is not None:
@@ -1234,6 +1305,7 @@ def _finalize_cs_row(row: dict, names: Sequence[str], covered: Sequence[str]) ->
             continue
         if key.startswith("raw_ath_") or bare in _CS_LEVEL_BARE:
             _sync_level_family(out, key, 0.0)
+    out["_cs_covered"] = [str(n) for n in covered if str(n or "").strip()]
     return out
 
 
@@ -1340,42 +1412,60 @@ def _cs_z_horizon_feats(
     trade_date: str,
     stock_code: str = "",
     tau_hm: str = "",
+    keep_coverage: bool = False,
+    ht_names: Optional[Sequence[str]] = None,
 ) -> dict:
     """截面模型：用观察池同伴 μ/σ 把 raw 映成截面 z（对齐拟合）。非截面原样返回。
 
     ``tau_hm``：当前前缀钟。Cube 只读该钟；miss 不退回 open。
     立方里有的列先套 μ/σ。整表盖住就不再用同伴。
     缺的列走同钟 L1 / leave-one-in；仍无分布的 ``raw_ath_*`` 与主题日/广度记 0。
+
+    ``ht_names``：Horizon·T 的入模列。给出后按这些列做截面 z，不读套槽 LightGBM。
+    同一钟常数（``SESSION_REMAIN``）σ 为空，记 0。
+
+    ``keep_coverage`` 只给 Horizon·T 缓存判断用。套槽预测拿回的行不带 ``_cs_covered``。
     """
+
+    def _release(row):
+        if isinstance(row, dict) and not keep_coverage:
+            row.pop("_cs_covered", None)
+        return row
+
     if not isinstance(feats, dict) or not feats:
-        return feats
+        return _release(feats)
     dkey = str(trade_date or "")[:10]
     if len(dkey) < 10:
-        return feats
+        return _release(feats)
     try:
         from core.research.feature_standardize import (
             cross_section_zscore_dicts,
             cs_group_key,
             is_cross_section_zscore,
         )
-        from core.research.horizon_ridge import load_ridge_model
+        from core.research.horizon_lgb_desk import load_lgb_model
         from core.signal.cross_section_rescore import _active_names
         from core.signal.factors.z_th import stamp_z_th_aliases
     except Exception:  # noqa: BLE001
         logger.debug("horizon cs-z import failed", exc_info=True)
-        return feats
-    try:
-        doc = load_ridge_model(head)
-    except Exception:  # noqa: BLE001
-        doc = None
-    if not is_cross_section_zscore(doc):
-        return feats
-    rm = doc.get("return_model") if isinstance(doc, dict) else {}
-    names = _active_names(rm if isinstance(rm, dict) else {})
-    if not names and isinstance(doc, dict):
-        names = _active_names(doc)
-    if not names:
-        return feats
+        return _release(feats)
+    if ht_names is not None:
+        names = [str(n).strip() for n in ht_names if str(n or "").strip()]
+        if not names:
+            return _release(feats)
+    else:
+        try:
+            doc = load_lgb_model(head)
+        except Exception:  # noqa: BLE001
+            doc = None
+        if not is_cross_section_zscore(doc):
+            return _release(feats)
+        rm = doc.get("return_model") if isinstance(doc, dict) else {}
+        names = _active_names(rm if isinstance(rm, dict) else {})
+        if not names and isinstance(doc, dict):
+            names = _active_names(doc)
+        if not names:
+            return _release(feats)
     peers = list(_POOL_FEAT_CACHE.get(dkey) or [])
     code = str(stock_code or "").strip()
     hm = str(tau_hm or "").strip()[:5]
@@ -1426,7 +1516,7 @@ def _cs_z_horizon_feats(
                             dkey,
                             len(locked),
                         )
-                        return _finalize_cs_row(feats, names, names)
+                        return _release(_finalize_cs_row(feats, names, names))
                     logger.debug(
                         "horizon cs-z cube partial head=%s date=%s n=%s",
                         head,
@@ -1454,7 +1544,7 @@ def _cs_z_horizon_feats(
                 hm,
                 len(cube_locked),
             )
-            return _finalize_cs_row(feats, names, cube_locked)
+            return _release(_finalize_cs_row(feats, names, cube_locked))
         logger.debug(
             "horizon cs-z abstain head=%s date=%s clock=%s reason=peers",
             head,
@@ -1494,12 +1584,12 @@ def _cs_z_horizon_feats(
                 groups = [gkey] * len(rows)
                 z_rows = cross_section_zscore_dicts(rows, cs_names, groups)
                 row = z_rows[slot] if slot < len(z_rows) else dict(feats)
-                return _finalize_cs_row(row, names, covered)
-            return _finalize_cs_row(
+                return _release(_finalize_cs_row(row, names, covered))
+            return _release(_finalize_cs_row(
                 rows[slot] if slot < len(rows) else dict(feats),
                 names,
                 cube_locked,
-            )
+            ))
     # 池外：μ/σ 仅观察池，不把持仓并进截面
     peer_feats = []
     for p in peers:
@@ -1509,7 +1599,7 @@ def _cs_z_horizon_feats(
         _strip_peer_open_minute_placeholders(ft)
         peer_feats.append(ft)
     peer_names = [n for n in names if n not in locked_set]
-    return _finalize_cs_row(
+    return _release(_finalize_cs_row(
         _z_row_against_peers(
             feats,
             peer_feats,
@@ -1518,15 +1608,15 @@ def _cs_z_horizon_feats(
         ),
         names,
         list(cube_locked) + peer_names,
-    )
+    ))
 
 
 def _predict_horizon_hat(
     head: str,
     feats: dict,
     *,
-    load_ridge,
-    predict_ridge,
+    load_model,
+    predict_model,
     trade_date: str = "",
     stock_code: str = "",
     tau_hm: str = "",
@@ -1535,7 +1625,7 @@ def _predict_horizon_hat(
 
     读启用槽包内 ``backend``。截面模型时先按观察池日截面 z 再预测。
     """
-    from core.research.horizon_ridge import _doc_backend
+    from core.research.horizon_lgb_desk import _doc_backend
 
     pred_feats = _cs_z_horizon_feats(
         feats,
@@ -1553,19 +1643,22 @@ def _predict_horizon_hat(
         )
         return None, None, "cs_z_missing"
 
-    model = load_ridge()
+    model = load_model()
     if model is None:
         return None, None, None
     src = _doc_backend(model)
-    y_hat = predict_ridge(pred_feats, model_doc=model)
+    y_hat = predict_model(pred_feats, model_doc=model)
     if y_hat is None:
         return None, model, None
-    return float(y_hat), model, src if src in ("tree", "ridge") else "ridge"
+    if src:
+        return float(y_hat), model, src
+    be = str((model or {}).get("backend") or "").strip().lower()
+    return float(y_hat), model, be or "tree"
 
 
 def _clear_horizon_hat(head: str, item: dict) -> None:
     """弃权时清掉该行残留的 y_τ*。"""
-    from core.research.horizon_ridge import clear_y_hat
+    from core.research.horizon_lgb_desk import clear_y_hat
 
     clear_y_hat(head, item)
 
@@ -1592,9 +1685,9 @@ def _stamp_horizon_formula_terms(
     model: Any,
     y_hat: Optional[float],
     keys: Sequence[str],
-    explain_ridge: Any = None,
+    explain_model: Any = None,
 ) -> None:
-    """Tree 用 pred_contrib 组成；Ridge 用线性拆解。合计对齐表列分数。"""
+    """LightGBM 用 pred_contrib 组成。合计对齐表列分数。"""
     if not isinstance(feats, dict):
         return
     expl = None
@@ -1606,11 +1699,11 @@ def _stamp_horizon_formula_terms(
         except Exception:  # noqa: BLE001
             logger.debug("tree horizon formula stamp failed", exc_info=True)
             expl = None
-    elif explain_ridge is not None:
+    elif explain_model is not None:
         try:
-            expl = explain_ridge(feats, model_doc=model)
+            expl = explain_model(feats, model_doc=model)
         except Exception:  # noqa: BLE001
-            logger.debug("ridge horizon formula stamp failed", exc_info=True)
+            logger.debug("horizon formula stamp failed", exc_info=True)
             expl = None
     if isinstance(expl, dict):
         for k in keys:
@@ -1684,18 +1777,434 @@ def _inject_raw_ath_live(
     return out
 
 
-def _horizon_ht_arm_blocks_slot(item: dict, head: str) -> bool:
-    """arms=T 时不走套槽 Ridge/LGB；尽量用 HT 启用权重（无序列则只记 note）。"""
+_HT_ROW_CACHE_MAX = 4096
+_HT_ROW_PASS: contextvars.ContextVar = contextvars.ContextVar(
+    "ht_row_cache_pass", default=None
+)
+
+
+@contextlib.contextmanager
+def ht_row_cache_pass() -> Iterator[Dict[tuple, Any]]:
+    """这一轮打分自己的钟点行。嵌套调用沿用外层，结束时丢掉。"""
+    current = _HT_ROW_PASS.get()
+    if isinstance(current, dict):
+        yield current
+        return
+    cache: Dict[tuple, Any] = {}
+    token = _HT_ROW_PASS.set(cache)
+    try:
+        yield cache
+    finally:
+        _HT_ROW_PASS.reset(token)
+
+
+def _ht_columns_covered(names: Sequence[str], covered: set) -> bool:
+    """入模列是否都在截面覆盖集合里。别名与 ``feature_get`` 相同，不看行上的 0。"""
+    from core.signal.factors.z_tc import Z_TC_PREFIX
+    from core.signal.factors.z_th import is_z_th_key, to_legacy_key, to_z_th_key
+
+    want = [str(n) for n in names if str(n or "").strip()]
+    if not want:
+        return False
+
+    def _one(key: str) -> bool:
+        cands = [key]
+        leg = to_legacy_key(key)
+        if leg and leg not in cands:
+            cands.append(leg)
+        if not key.startswith("raw_"):
+            if is_z_th_key(key) or (leg and not key.startswith(Z_TC_PREFIX)):
+                tc = f"{Z_TC_PREFIX}{leg or key}"
+                if tc not in cands:
+                    cands.append(tc)
+            if not is_z_th_key(key):
+                th = to_z_th_key(key)
+                if th and th not in cands:
+                    cands.append(th)
+        return any(c in covered for c in cands)
+
+    return all(_one(name) for name in want)
+
+
+def _clear_ht_item(item: dict, head: str, note: str, source: str) -> None:
+    """Horizon·T 这条路没打上时清掉该头旧分。"""
+    from core.research.horizon_lgb_desk import clear_y_hat
+
+    if not isinstance(item, dict):
+        return
+    h = str(head or "").strip().lower()
+    item.pop(f"_ht_decision_abstain_{h}", None)
+    clear_y_hat(h, item)
+    num = h[1:] if h.startswith("t") else h
+    item[f"y_{h}_source"] = source
+    item[f"y_τ{num}_source"] = source
+    item[f"horizon_t_note_{h}"] = note
+
+
+def _ht_decision_hm(item: dict) -> str:
+    hm = _tau_clock_from_item(item) or ""
+    if hm:
+        return hm[:5]
+    prefix = _minute_prefix_from_item(item)
+    if not prefix:
+        return ""
+    from core.t0.close_band import parse_bar_hm
+
+    return str(parse_bar_hm(prefix[-1]) or "")[:5]
+
+
+def _ht_prefix_clocks(prefix: Sequence[dict], decision_hm: str, *, allows) -> List[str]:
+    """≤决策钟、且该头允许开腿的 5m 钟。不含 09:30 开盘锚。"""
+    from core.t0.close_band import parse_bar_hm
+
+    decision = str(decision_hm or "")[:5]
+    if len(decision) != 5 or decision < "09:35":
+        return []
+    seen: List[str] = []
+    have = set()
+    for bar in prefix or []:
+        if not isinstance(bar, dict):
+            continue
+        clock = str(parse_bar_hm(bar) or "")[:5]
+        if len(clock) != 5 or clock < "09:35" or clock > decision or clock in have:
+            continue
+        try:
+            ok = bool(allows(clock))
+        except Exception:  # noqa: BLE001
+            ok = False
+        if not ok:
+            continue
+        have.add(clock)
+        seen.append(clock)
+    seen.sort()
+    return seen
+
+
+def _bars_upto_hm(prefix: Sequence[dict], hm: str) -> List[dict]:
+    from core.t0.close_band import parse_bar_hm
+
+    clock = str(hm or "")[:5]
+    out: List[dict] = []
+    for bar in prefix or []:
+        if not isinstance(bar, dict):
+            continue
+        bar_hm = str(parse_bar_hm(bar) or "")[:5]
+        if bar_hm and bar_hm <= clock:
+            out.append(bar)
+    return out
+
+
+def _strip_clock_feature_aliases(feats: dict) -> None:
+    """丢掉会随决策钟变化的裸名和 z 别名，避免早钟读到决策钟的残值。"""
+    if not isinstance(feats, dict):
+        return
+    try:
+        from core.signal.minute_tau_feats import MINUTE_TAU_ALL_KEYS, MINUTE_TAU_SHAPE_KEYS
+    except Exception:  # noqa: BLE001
+        return
+    bares = set(MINUTE_TAU_ALL_KEYS) | set(MINUTE_TAU_SHAPE_KEYS)
+    for bare in bares:
+        feats.pop(bare, None)
+        feats.pop(f"z_τh_{bare}", None)
+        feats.pop(f"z_τc_{bare}", None)
+    for key in list(feats):
+        if str(key).startswith("raw_ath_"):
+            feats.pop(key, None)
+
+
+def _vectorize_ht_feats(feats: dict, names: Sequence[str]) -> Any:
+    import numpy as np
+
+    from core.signal.factors.z_th import feature_get
+
+    row = np.zeros(len(names), dtype=np.float32)
+    for i, name in enumerate(names):
+        key = str(name or "")
+        raw = feature_get(feats, key)
+        if raw is None and key.startswith("raw_"):
+            raw = feats.get(key)
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            val = 0.0
+        if val != val or val in (float("inf"), float("-inf")):
+            val = 0.0
+        row[i] = val
+    return row
+
+
+_HEAD_TOOL_CACHE: Optional[Dict[str, tuple]] = None
+
+
+def _horizon_head_tools(head: str):
+    """该头的序列包 / 滞后 / 近窗截面 / 决策钟门。与套槽即时补分同一组入口。"""
+    global _HEAD_TOOL_CACHE
+    if _HEAD_TOOL_CACHE is None:
+        from core.research.tau_panel import (
+            attach_t30_lag_features,
+            attach_t45_lag_features,
+            attach_t60_lag_features,
+            attach_t75_lag_features,
+            attach_t90_lag_features,
+        )
+        from core.signal.minute_tau_feats import (
+            T30_SEQ_TRAIL_KEYS,
+            T45_SEQ_TRAIL_KEYS,
+            T60_SEQ_TRAIL_KEYS,
+            T75_SEQ_TRAIL_KEYS,
+            T90_SEQ_TRAIL_KEYS,
+            attach_sector_ret_last_30m_cs_if_missing,
+            attach_sector_ret_last_45m_cs_if_missing,
+            attach_sector_ret_last_60m_cs_if_missing,
+            attach_sector_ret_last_75m_cs_if_missing,
+            attach_sector_ret_last_90m_cs_if_missing,
+            extract_t30_seq_pack,
+            extract_t45_seq_pack,
+            extract_t60_seq_pack,
+            extract_t75_seq_pack,
+            extract_t90_seq_pack,
+        )
+        from core.signal.minute_tau_grid import (
+            tau_clock_allows_t30,
+            tau_clock_allows_t45,
+            tau_clock_allows_t60,
+            tau_clock_allows_t75,
+            tau_clock_allows_t90,
+        )
+
+        _HEAD_TOOL_CACHE = {
+            "t30": (T30_SEQ_TRAIL_KEYS, extract_t30_seq_pack, attach_t30_lag_features, attach_sector_ret_last_30m_cs_if_missing, tau_clock_allows_t30),
+            "t45": (T45_SEQ_TRAIL_KEYS, extract_t45_seq_pack, attach_t45_lag_features, attach_sector_ret_last_45m_cs_if_missing, tau_clock_allows_t45),
+            "t60": (T60_SEQ_TRAIL_KEYS, extract_t60_seq_pack, attach_t60_lag_features, attach_sector_ret_last_60m_cs_if_missing, tau_clock_allows_t60),
+            "t75": (T75_SEQ_TRAIL_KEYS, extract_t75_seq_pack, attach_t75_lag_features, attach_sector_ret_last_75m_cs_if_missing, tau_clock_allows_t75),
+            "t90": (T90_SEQ_TRAIL_KEYS, extract_t90_seq_pack, attach_t90_lag_features, attach_sector_ret_last_90m_cs_if_missing, tau_clock_allows_t90),
+        }
+    return _HEAD_TOOL_CACHE.get(str(head or "").strip().lower())
+
+
+def _horizon_alpha_feats(
+    item: dict,
+    head: str,
+    hm: str,
+    *,
+    hist_bars: Optional[Sequence[dict]] = None,
+    prefix: Optional[Sequence[dict]] = None,
+    names: Optional[Sequence[str]] = None,
+):
+    """因果钟 ``hm`` 的 α_τh 行，以及该行能否进缓存。
+
+    返回 ``(feats, cacheable)``；决策钟截面弃权时多一个 ``cs_z_abstain``。
+    截面 z 盖住全部入模列才可缓存。
+    不改原 item 的 features_tau。
+    """
+    tools = _horizon_head_tools(head)
+    if tools is None or not isinstance(item, dict):
+        return None, False
+    trail_keys, extract_pack, attach_lag, attach_sector, _allows = tools
+    clock = str(hm or "")[:5]
+    bars = list(prefix if prefix is not None else _minute_prefix_from_item(item))
+    shadow = dict(item)
+    base = item.get("features_tau") if isinstance(item.get("features_tau"), dict) else {}
+    if not base:
+        base = item.get("features_path") if isinstance(item.get("features_path"), dict) else {}
+    feats0 = dict(base)
+    _strip_clock_feature_aliases(feats0)
+    shadow["features_tau"] = feats0
+    shadow["_minute_prefix"] = bars
+    shadow["_score_prefix_hm"] = clock
+    day_bar = item.get("day_bar") if isinstance(item.get("day_bar"), dict) else None
+    _inject_minute_pack_from_prefix(
+        shadow, minute_prefix=bars, day_bar=day_bar, hm=clock
+    )
+    feats = shadow.get("features_tau") if isinstance(shadow.get("features_tau"), dict) else {}
+    feats = dict(feats)
+    if feats.get("ret_open_to_tau") is None:
+        return None, False
+    asof = str(item.get("date") or item.get("as_of") or item.get("trade_date") or "")[:10]
+    if len(asof) < 10 and isinstance(day_bar, dict):
+        asof = str(day_bar.get("date") or "")[:10]
+    code = str(item.get("stock_code") or item.get("code") or "").strip()
+    hist = list(hist_bars or [])
+    if not hist:
+        raw_hist = item.get("hist_bars") if isinstance(item.get("hist_bars"), list) else None
+        hist = list(raw_hist or [])
+    try:
+        if any(feats.get(k) is None for k in trail_keys):
+            seq = extract_pack(
+                bars,
+                trade_date=asof,
+                tau_hm=clock,
+                open_px=_open_px_from_item(shadow),
+            )
+            for k, v in seq.items():
+                if v is not None and feats.get(k) is None:
+                    feats[k] = v
+        from core.research.tau_panel import attach_tau_lag_features
+
+        feats = attach_tau_lag_features(feats, hist_bars=hist, asof_date=asof)
+        if code:
+            feats = attach_lag(
+                feats,
+                hist_bars=hist,
+                asof_date=asof,
+                tau_hm=clock,
+                stock_code=code,
+            )
+        feats = attach_sector(feats, trade_date=asof, tau_hm=clock)
+    except Exception:  # noqa: BLE001
+        logger.debug("horizon alpha seq inject failed head=%s hm=%s", head, clock, exc_info=True)
+    try:
+        feats = _inject_raw_ath_live(
+            feats, shadow, head, tau_hm=clock, hist_bars=hist
+        )
+    except Exception:  # noqa: BLE001
+        logger.debug("horizon alpha raw_ath failed head=%s hm=%s", head, clock, exc_info=True)
+    z = _cs_z_horizon_feats(
+        feats,
+        head=head,
+        trade_date=asof,
+        stock_code=code,
+        tau_hm=clock,
+        keep_coverage=True,
+        ht_names=list(names) if names else None,
+    )
+    if not isinstance(z, dict) or not z:
+        return None, False, "cs_z_abstain"
+    covered = {str(n) for n in (z.pop("_cs_covered", []) or [])}
+    cacheable = _ht_columns_covered(names or [], covered)
+    return z, cacheable
+
+
+def _attach_live_ht_seq(
+    item: dict,
+    head: str,
+    *,
+    hist_bars: Optional[Sequence[dict]] = None,
+) -> None:
+    """用 ≤决策钟的分钟前缀写下 ``ht_seq``。路径短于训练下限则不写。"""
+    if not isinstance(item, dict):
+        return
+    head = str(head or "").strip().lower()
+    item.pop("ht_seq", None)
+    item.pop(f"_ht_decision_abstain_{head}", None)
+    tools = _horizon_head_tools(head)
+    if tools is None:
+        return
+    _trail, _extract, _lag, _sector, allow = tools
+    decision = _ht_decision_hm(item)
+    prefix = _minute_prefix_from_item(item)
+    clocks = _ht_prefix_clocks(prefix, decision, allows=allow)
+    if not clocks or clocks[-1] != decision:
+        return
+    try:
+        from core.research.horizon_ht_desk import HT_MIN_INTRADAY_BARS
+        from core.research.horizon_ht_score import assemble_ht_seq, load_enabled_ht
+    except Exception:  # noqa: BLE001
+        logger.debug("ht seq imports failed", exc_info=True)
+        return
+    loaded = load_enabled_ht(head)
+    if not loaded.get("success"):
+        return
+    meta = loaded.get("meta") if isinstance(loaded.get("meta"), dict) else {}
+    names = [str(n) for n in (meta.get("feature_names") or []) if str(n or "").strip()]
+    if not names:
+        return
+    try:
+        seq_len = int(meta.get("seq_len") or 0)
+    except (TypeError, ValueError):
+        seq_len = 0
+    if seq_len < 2:
+        from core.research.horizon_ht_desk import HT_DEFAULT_SEQ_LEN
+
+        seq_len = int(HT_DEFAULT_SEQ_LEN)
+    import numpy as np
+
+    code = str(item.get("stock_code") or item.get("code") or "").strip()
+    day = str(item.get("date") or item.get("as_of") or item.get("trade_date") or "")[:10]
+    if len(day) < 10 and isinstance(item.get("day_bar"), dict):
+        day = str(item["day_bar"].get("date") or "")[:10]
+    run_id = str(loaded.get("run_id") or "")
+    width = len(names)
+    steps = []
+    shared = _HT_ROW_PASS.get()
+    cache: Dict[tuple, Any] = shared if isinstance(shared, dict) else {}
+    abstain_key = f"_ht_decision_abstain_{head}"
+    for clock in clocks:
+        key = (code, day, clock, str(head), width, run_id)
+        cached = cache.get(key)
+        if cached is None:
+            sliced = _bars_upto_hm(prefix, clock)
+            packed = _horizon_alpha_feats(
+                item,
+                head,
+                clock,
+                hist_bars=hist_bars,
+                prefix=sliced,
+                names=names,
+            )
+            reason = ""
+            if isinstance(packed, tuple):
+                feats = packed[0]
+                cacheable = bool(packed[1]) if len(packed) > 1 else False
+                if len(packed) > 2:
+                    reason = str(packed[2] or "")
+            else:
+                feats, cacheable = packed, False
+            if not isinstance(feats, dict):
+                # 决策钟没有行就不能打分。更早的缺钟直接跳过，不占一步。
+                if clock == decision:
+                    if reason == "cs_z_abstain":
+                        item[abstain_key] = True
+                    return
+                continue
+            cached = _vectorize_ht_feats(feats, names)
+            if cacheable and isinstance(shared, dict):
+                if len(cache) >= _HT_ROW_CACHE_MAX:
+                    cache.clear()
+                cache[key] = np.array(cached, dtype=np.float32, copy=True)
+        else:
+            cached = np.array(cached, dtype=np.float32, copy=True)
+        steps.append(cached)
+    seq = assemble_ht_seq(steps, seq_len=seq_len, min_bars=int(HT_MIN_INTRADAY_BARS))
+    if seq is None:
+        return
+    item["ht_seq"] = seq
+
+
+def _horizon_ht_arm_blocks_slot(
+    item: dict,
+    head: str,
+    *,
+    hist_bars: Optional[Sequence[dict]] = None,
+) -> bool:
+    """arms=T 时不走套槽 LightGBM。先补 ht_seq，再用启用权重打分。"""
     try:
         from core.research.horizon_ht_score import try_score_horizon_ht_items
         from core.research.yhat_hub_arms import horizon_arm
 
         if horizon_arm(head) != "T":
             return False
-        try_score_horizon_ht_items([item], head)
+        try:
+            _attach_live_ht_seq(item, head, hist_bars=hist_bars)
+        except Exception:  # noqa: BLE001
+            logger.debug("attach live ht_seq failed head=%s", head, exc_info=True)
+            if isinstance(item, dict):
+                item.pop("ht_seq", None)
+        try:
+            try_score_horizon_ht_items([item], head)
+        finally:
+            if isinstance(item, dict):
+                item.pop("ht_seq", None)
+                item.pop(
+                    f"_ht_decision_abstain_{str(head or '').strip().lower()}",
+                    None,
+                )
         return True
     except Exception:  # noqa: BLE001
         logger.debug("horizon ht attach blocked head=%s", head, exc_info=True)
+        if isinstance(item, dict):
+            item.pop("ht_seq", None)
+            _clear_ht_item(item, head, "Horizon·T 打分失败", "horizon_t_skip")
         return True
 
 
@@ -1708,7 +2217,7 @@ def _attach_y_t30_to_item(
     """即时补 ŷ_τ30（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
-    if _horizon_ht_arm_blocks_slot(item, "t30"):
+    if _horizon_ht_arm_blocks_slot(item, "t30", hist_bars=hist_bars):
         return
     from core.signal.minute_tau_grid import tau_clock_allows_t30
 
@@ -1723,10 +2232,10 @@ def _attach_y_t30_to_item(
     if _block_open_z_horizon(item, feats, allow_open_z=allow_open_z, head="t30"):
         return
     try:
-        from core.research.horizon_ridge import (
-            explain_ridge_prediction,
-            load_ridge_model,
-            predict_ridge_from_features,
+        from core.research.horizon_lgb_desk import (
+            explain_lgb_prediction,
+            load_lgb_model,
+            predict_lgb_from_features,
             write_y_hat,
         )
         from core.research.tau_panel import (
@@ -1784,8 +2293,8 @@ def _attach_y_t30_to_item(
         y_hat, model, src = _predict_horizon_hat(
             "t30",
             feats,
-            load_ridge=lambda: load_ridge_model("t30"),
-            predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
+            load_model=lambda: load_lgb_model("t30"),
+            predict_model=lambda feats, model_doc=None: predict_lgb_from_features(
                 "t30", feats, model_doc=model_doc
             ),
             trade_date=asof,
@@ -1809,7 +2318,7 @@ def _attach_y_t30_to_item(
             model=model,
             y_hat=float(y_hat),
             keys=("formula_terms_t30", "score_formula_terms_t30"),
-            explain_ridge=lambda feats, model_doc=None: explain_ridge_prediction(
+            explain_model=lambda feats, model_doc=None: explain_lgb_prediction(
                 "t30", feats, model_doc=model_doc
             ),
         )
@@ -1826,7 +2335,7 @@ def _attach_y_t45_to_item(
     """即时补 ŷ_τ45（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
-    if _horizon_ht_arm_blocks_slot(item, "t45"):
+    if _horizon_ht_arm_blocks_slot(item, "t45", hist_bars=hist_bars):
         return
     from core.signal.minute_tau_grid import tau_clock_allows_t45
 
@@ -1841,10 +2350,10 @@ def _attach_y_t45_to_item(
     if _block_open_z_horizon(item, feats, allow_open_z=allow_open_z, head="t45"):
         return
     try:
-        from core.research.horizon_ridge import (
-            explain_ridge_prediction,
-            load_ridge_model,
-            predict_ridge_from_features,
+        from core.research.horizon_lgb_desk import (
+            explain_lgb_prediction,
+            load_lgb_model,
+            predict_lgb_from_features,
             write_y_hat,
         )
         from core.research.tau_panel import (
@@ -1902,8 +2411,8 @@ def _attach_y_t45_to_item(
         y_hat, model, src = _predict_horizon_hat(
             "t45",
             feats,
-            load_ridge=lambda: load_ridge_model("t45"),
-            predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
+            load_model=lambda: load_lgb_model("t45"),
+            predict_model=lambda feats, model_doc=None: predict_lgb_from_features(
                 "t45", feats, model_doc=model_doc
             ),
             trade_date=asof,
@@ -1927,7 +2436,7 @@ def _attach_y_t45_to_item(
             model=model,
             y_hat=float(y_hat),
             keys=("formula_terms_t45", "score_formula_terms_t45"),
-            explain_ridge=lambda feats, model_doc=None: explain_ridge_prediction(
+            explain_model=lambda feats, model_doc=None: explain_lgb_prediction(
                 "t45", feats, model_doc=model_doc
             ),
         )
@@ -1944,7 +2453,7 @@ def _attach_y_t60_to_item(
     """即时补 ŷ_τ60（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
-    if _horizon_ht_arm_blocks_slot(item, "t60"):
+    if _horizon_ht_arm_blocks_slot(item, "t60", hist_bars=hist_bars):
         return
     from core.signal.minute_tau_grid import tau_clock_allows_t60
 
@@ -1959,10 +2468,10 @@ def _attach_y_t60_to_item(
     if _block_open_z_horizon(item, feats, allow_open_z=allow_open_z, head="t60"):
         return
     try:
-        from core.research.horizon_ridge import (
-            explain_ridge_prediction,
-            load_ridge_model,
-            predict_ridge_from_features,
+        from core.research.horizon_lgb_desk import (
+            explain_lgb_prediction,
+            load_lgb_model,
+            predict_lgb_from_features,
             write_y_hat,
         )
         from core.research.tau_panel import (
@@ -2020,8 +2529,8 @@ def _attach_y_t60_to_item(
         y_hat, model, src = _predict_horizon_hat(
             "t60",
             feats,
-            load_ridge=lambda: load_ridge_model("t60"),
-            predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
+            load_model=lambda: load_lgb_model("t60"),
+            predict_model=lambda feats, model_doc=None: predict_lgb_from_features(
                 "t60", feats, model_doc=model_doc
             ),
             trade_date=asof,
@@ -2045,7 +2554,7 @@ def _attach_y_t60_to_item(
             model=model,
             y_hat=float(y_hat),
             keys=("formula_terms_t60", "score_formula_terms_t60"),
-            explain_ridge=lambda feats, model_doc=None: explain_ridge_prediction(
+            explain_model=lambda feats, model_doc=None: explain_lgb_prediction(
                 "t60", feats, model_doc=model_doc
             ),
         )
@@ -2062,7 +2571,7 @@ def _attach_y_t75_to_item(
     """即时补 ŷ_τ75（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
-    if _horizon_ht_arm_blocks_slot(item, "t75"):
+    if _horizon_ht_arm_blocks_slot(item, "t75", hist_bars=hist_bars):
         return
     from core.signal.minute_tau_grid import tau_clock_allows_t75
 
@@ -2077,10 +2586,10 @@ def _attach_y_t75_to_item(
     if _block_open_z_horizon(item, feats, allow_open_z=allow_open_z, head="t75"):
         return
     try:
-        from core.research.horizon_ridge import (
-            explain_ridge_prediction,
-            load_ridge_model,
-            predict_ridge_from_features,
+        from core.research.horizon_lgb_desk import (
+            explain_lgb_prediction,
+            load_lgb_model,
+            predict_lgb_from_features,
             write_y_hat,
         )
         from core.research.tau_panel import (
@@ -2138,8 +2647,8 @@ def _attach_y_t75_to_item(
         y_hat, model, src = _predict_horizon_hat(
             "t75",
             feats,
-            load_ridge=lambda: load_ridge_model("t75"),
-            predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
+            load_model=lambda: load_lgb_model("t75"),
+            predict_model=lambda feats, model_doc=None: predict_lgb_from_features(
                 "t75", feats, model_doc=model_doc
             ),
             trade_date=asof,
@@ -2163,7 +2672,7 @@ def _attach_y_t75_to_item(
             model=model,
             y_hat=float(y_hat),
             keys=("formula_terms_t75", "score_formula_terms_t75"),
-            explain_ridge=lambda feats, model_doc=None: explain_ridge_prediction(
+            explain_model=lambda feats, model_doc=None: explain_lgb_prediction(
                 "t75", feats, model_doc=model_doc
             ),
         )
@@ -2180,7 +2689,7 @@ def _attach_y_t90_to_item(
     """即时补 ŷ_τ90（ŷ_τ X + 序列特征）；决策钟不在 09:30…11:00 / 缺模型则不出分。只进 ŷ_τw 选票。"""
     if not isinstance(item, dict):
         return
-    if _horizon_ht_arm_blocks_slot(item, "t90"):
+    if _horizon_ht_arm_blocks_slot(item, "t90", hist_bars=hist_bars):
         return
     from core.signal.minute_tau_grid import tau_clock_allows_t90
 
@@ -2195,10 +2704,10 @@ def _attach_y_t90_to_item(
     if _block_open_z_horizon(item, feats, allow_open_z=allow_open_z, head="t90"):
         return
     try:
-        from core.research.horizon_ridge import (
-            explain_ridge_prediction,
-            load_ridge_model,
-            predict_ridge_from_features,
+        from core.research.horizon_lgb_desk import (
+            explain_lgb_prediction,
+            load_lgb_model,
+            predict_lgb_from_features,
             write_y_hat,
         )
         from core.research.tau_panel import (
@@ -2256,8 +2765,8 @@ def _attach_y_t90_to_item(
         y_hat, model, src = _predict_horizon_hat(
             "t90",
             feats,
-            load_ridge=lambda: load_ridge_model("t90"),
-            predict_ridge=lambda feats, model_doc=None: predict_ridge_from_features(
+            load_model=lambda: load_lgb_model("t90"),
+            predict_model=lambda feats, model_doc=None: predict_lgb_from_features(
                 "t90", feats, model_doc=model_doc
             ),
             trade_date=asof,
@@ -2281,7 +2790,7 @@ def _attach_y_t90_to_item(
             model=model,
             y_hat=float(y_hat),
             keys=("formula_terms_t90", "score_formula_terms_t90"),
-            explain_ridge=lambda feats, model_doc=None: explain_ridge_prediction(
+            explain_model=lambda feats, model_doc=None: explain_lgb_prediction(
                 "t90", feats, model_doc=model_doc
             ),
         )
@@ -4200,9 +4709,29 @@ def t0_cs_universe_codes(
     holdings: Optional[Sequence[Any]] = None,
     paper: Optional[dict] = None,
     cap: Optional[int] = None,
+    feature_set: Optional[str] = None,
 ) -> List[str]:
-    """做 T / 持仓表 / 观察池 / 拟合同截面：纸面持仓 ∪ 观察池 ∪ extra。"""
+    """做 T / 持仓表截面。
+
+    ``feature_set=hs300``：固定沪深300成分，再并上成交名单，不拉观察池。
+    ``pool`` 或未指定：纸面持仓 ∪ 观察池 ∪ extra。
+    """
     n = max(1, int(cap if cap is not None else t0_cs_universe_cap()))
+    use_hs300 = False
+    hs_codes: List[str] = []
+    try:
+        from core.universe.feature_sets import codes_for_feature_set, normalize_feature_set
+
+        if normalize_feature_set(feature_set) == "hs300":
+            hs_codes = [
+                str(c).strip()
+                for c in codes_for_feature_set("hs300", fetch=False)
+                if str(c or "").strip()
+            ]
+            use_hs300 = len(hs_codes) >= 50
+    except Exception:  # noqa: BLE001
+        logger.debug("t0 cs universe hs300 resolve failed", exc_info=True)
+        use_hs300 = False
     out: List[str] = []
     seen = set()
 
@@ -4225,22 +4754,26 @@ def t0_cs_universe_codes(
             return
         _add(raw)
 
+    if use_hs300:
+        for code in hs_codes:
+            _add(code)
     src_holdings = holdings
     if isinstance(paper, dict):
         _walk(paper.get("holdings") or [])
     _walk(src_holdings)
-    try:
-        from core.paths import WATCHING_PATH
-        import json
-        import os
+    if not use_hs300:
+        try:
+            from core.paths import WATCHING_PATH
+            import json
+            import os
 
-        if os.path.isfile(WATCHING_PATH):
-            with open(WATCHING_PATH, encoding="utf-8") as f:
-                doc = json.load(f) or {}
-            wl = doc.get("watchlist") if isinstance(doc, dict) else None
-            _walk(wl)
-    except Exception:  # noqa: BLE001
-        logger.debug("t0 cs universe watching merge failed", exc_info=True)
+            if os.path.isfile(WATCHING_PATH):
+                with open(WATCHING_PATH, encoding="utf-8") as f:
+                    doc = json.load(f) or {}
+                wl = doc.get("watchlist") if isinstance(doc, dict) else None
+                _walk(wl)
+        except Exception:  # noqa: BLE001
+            logger.debug("t0 cs universe watching merge failed", exc_info=True)
     for extra in extras:
         _walk(extra)
     return out[:n]

@@ -343,8 +343,11 @@ def _rescore_horizons(
     day_cube: Any = None,
 ) -> None:
     """池级刷新 ŷ_τ30…90：截面模型用当日同伴 μ/σ 再预测。"""
-    for head in _HORIZON_HEADS:
-        _rescore_one_horizon(items, head, score_codes=score_codes, day_cube=day_cube)
+    from core.t0.score_policy import ht_row_cache_pass
+
+    with ht_row_cache_pass():
+        for head in _HORIZON_HEADS:
+            _rescore_one_horizon(items, head, score_codes=score_codes, day_cube=day_cube)
 
 
 def _overlay_z(rows: Sequence[dict], parts: Sequence[dict]) -> List[dict]:
@@ -385,18 +388,70 @@ def _rescore_one_horizon(
     score_codes: Optional[Collection[str]] = None,
     day_cube: Any = None,
 ) -> None:
-    # Horizon·T 臂：不走套槽 Ridge/LGB
+    # Horizon·T 臂：不走套槽 LightGBM。序列由分钟前缀补上，打完即丢掉。
     try:
-        from core.research.horizon_ht_score import try_score_horizon_ht_items
         from core.research.yhat_hub_arms import horizon_arm
 
-        if horizon_arm(head) == "T":
+        arm_t = horizon_arm(head) == "T"
+    except Exception:  # noqa: BLE001
+        logger.debug("horizon arm read failed head=%s", head, exc_info=True)
+        from core.t0.score_policy import _clear_ht_item
+
+        wanted = {str(c).strip() for c in (score_codes or []) if str(c).strip()}
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            code = str(it.get("stock_code") or "").strip()
+            if wanted and code and code not in wanted:
+                continue
+            _clear_ht_item(it, head, "Horizon·T 打分失败", "horizon_t_skip")
+        return
+    if arm_t:
+        touched: List[dict] = []
+        try:
+            from core.research.horizon_ht_score import try_score_horizon_ht_items
+            from core.t0.score_policy import _attach_live_ht_seq
+
+            wanted = {str(c).strip() for c in (score_codes or []) if str(c).strip()}
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                code = str(it.get("stock_code") or "").strip()
+                if wanted and code and code not in wanted:
+                    continue
+                hist = it.get("hist_bars") if isinstance(it.get("hist_bars"), list) else None
+                try:
+                    _attach_live_ht_seq(it, head, hist_bars=hist)
+                except Exception:  # noqa: BLE001
+                    logger.debug(
+                        "horizon ht seq failed head=%s code=%s", head, code, exc_info=True
+                    )
+                    it.pop("ht_seq", None)
+                touched.append(it)
             try_score_horizon_ht_items(
                 items, head, score_codes=list(score_codes) if score_codes else None
             )
-            return
-    except Exception:  # noqa: BLE001
-        logger.debug("horizon ht arm branch failed head=%s", head, exc_info=True)
+        except Exception:  # noqa: BLE001
+            logger.debug("horizon ht arm branch failed head=%s", head, exc_info=True)
+            from core.t0.score_policy import _clear_ht_item
+
+            wanted = {str(c).strip() for c in (score_codes or []) if str(c).strip()}
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                code = str(it.get("stock_code") or "").strip()
+                if wanted and code and code not in wanted:
+                    continue
+                it.pop("ht_seq", None)
+                _clear_ht_item(it, head, "Horizon·T 打分失败", "horizon_t_skip")
+        finally:
+            for it in touched:
+                it.pop("ht_seq", None)
+                it.pop(
+                    f"_ht_decision_abstain_{str(head or '').strip().lower()}",
+                    None,
+                )
+        return
 
     raws = []
     slots = []
@@ -416,11 +471,10 @@ def _rescore_one_horizon(
             is_cross_section_zscore,
             normalize_score_codes,
         )
-        from core.research.horizon_ridge import (
+        from core.research.horizon_lgb_desk import (
             _doc_backend,
-            explain_ridge_prediction,
-            load_ridge_model,
-            predict_ridge_from_features,
+            explain_lgb_prediction,
+            load_lgb_model,
             write_y_hat,
         )
         from core.research.horizon_tree import predict_tree_from_features
@@ -429,10 +483,16 @@ def _rescore_one_horizon(
         logger.debug("horizon rescore import failed head=%s", head, exc_info=True)
         return
     try:
-        doc = load_ridge_model(head)
+        doc = load_lgb_model(head)
     except Exception:  # noqa: BLE001
         doc = None
     if not doc or not is_cross_section_zscore(doc):
+        return
+    if _doc_backend(doc) != "tree":
+        from core.research.horizon_lgb_desk import clear_y_hat
+
+        for slot in slots:
+            clear_y_hat(head, items[slot])
         return
     rm = doc.get("return_model") if isinstance(doc, dict) else {}
     names = _active_names(rm if isinstance(rm, dict) else {})
@@ -446,7 +506,7 @@ def _rescore_one_horizon(
             stamp_z_th_aliases(r)
     except Exception:  # noqa: BLE001
         logger.debug("horizon rescore stamp failed head=%s", head, exc_info=True)
-    from core.research.horizon_ridge import clear_y_hat
+    from core.research.horizon_lgb_desk import clear_y_hat
     from core.t0.score_policy import _cube_matched_names, _finalize_cs_row
 
     matched = _cube_matched_names(day_cube, names) if day_cube is not None else []
@@ -481,14 +541,13 @@ def _rescore_one_horizon(
         if allow is not None and code not in allow:
             continue
         final = _finalize_cs_row(z_row if isinstance(z_row, dict) else {}, names, covered)
+        if isinstance(final, dict):
+            final.pop("_cs_covered", None)
         if final is None:
             clear_y_hat(head, item)
             continue
         try:
-            if be == "tree":
-                yhat = predict_tree_from_features(head, final, model_doc=doc)
-            else:
-                yhat = predict_ridge_from_features(head, final, model_doc=doc)
+            yhat = predict_tree_from_features(head, final, model_doc=doc)
         except Exception:  # noqa: BLE001
             logger.debug("horizon rescore predict failed head=%s", head, exc_info=True)
             clear_y_hat(head, item)
@@ -500,7 +559,7 @@ def _rescore_one_horizon(
         item[f"y_τ{head[1:]}_source" if head.startswith("t") else f"y_{head}_source"] = be
         item[f"y_{head}_source"] = be
         try:
-            expl = explain_ridge_prediction(head, final, model_doc=doc)
+            expl = explain_lgb_prediction(head, final, model_doc=doc)
         except Exception:  # noqa: BLE001
             expl = None
         if isinstance(expl, dict):

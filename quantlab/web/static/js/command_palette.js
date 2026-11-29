@@ -34,7 +34,7 @@ const COMMANDS = [
     label: "前往 · 模型中心 Horizon·L",
     hint: "/yhat-hl",
     href: "/yhat-hl",
-    keywords: "模型中心 horizon-l yhat-hl yhat-h τ30 τ45 τ60 τ75 τ90 ridge lightgbm 基线 分钟 窗长 做T ŷ_τ 拟合 隐藏",
+    keywords: "模型中心 horizon-l yhat-hl yhat-h τ30 τ45 τ60 τ75 τ90 lightgbm 基线 分钟 窗长 做T ŷ_τ 拟合 隐藏",
   },
   {
     id: "nav-yhat-ht",

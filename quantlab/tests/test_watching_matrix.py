@@ -1085,7 +1085,7 @@ class TestCubeHeadFormula(unittest.TestCase):
         ) as load_oo, patch(
             "core.research.tc_model.load_tau_model",
         ) as load_tc, patch(
-            "core.research.horizon_ridge.load_ridge_model",
+            "core.research.horizon_lgb_desk.load_lgb_model",
             return_value=None,
         ):
             _stamp_cube_head_scores(_Cube(), items)

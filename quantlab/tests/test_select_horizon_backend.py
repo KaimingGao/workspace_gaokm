@@ -1,4 +1,4 @@
-"""ŷ_τ30…90 backend 择优与面板折矩阵。"""
+"""ŷ_τ30…90 晋级闸与面板折矩阵。"""
 
 from __future__ import annotations
 
@@ -10,67 +10,6 @@ from tests.conftest import _session_times_5m as _times_am_pm
 
 
 class SelectHorizonBackendTests(unittest.TestCase):
-    def test_select_by_auc(self):
-        from core.research.horizon_prob import select_horizon_backend
-
-        self.assertEqual(
-            select_horizon_backend(
-                {"auc": 0.62, "brier": 0.25, "success": True},
-                {"auc": 0.55, "brier": 0.22, "success": True},
-            ),
-            "tree",
-        )
-        self.assertEqual(
-            select_horizon_backend(
-                {"auc": 0.55, "brier": 0.20, "success": True},
-                {"auc": 0.62, "brier": 0.25, "success": True},
-            ),
-            "ridge",
-        )
-
-    def test_tie_auc_uses_brier_then_ridge(self):
-        from core.research.horizon_prob import select_horizon_backend
-
-        self.assertEqual(
-            select_horizon_backend(
-                {"auc": 0.55, "brier": 0.20, "success": True},
-                {"auc": 0.55, "brier": 0.24, "success": True},
-            ),
-            "tree",
-        )
-        self.assertEqual(
-            select_horizon_backend(
-                {"auc": 0.55, "brier": 0.24, "success": True},
-                {"auc": 0.55, "brier": 0.20, "success": True},
-            ),
-            "ridge",
-        )
-        # 打平 → ridge
-        self.assertEqual(
-            select_horizon_backend(
-                {"auc": 0.55, "brier": 0.22, "success": True},
-                {"auc": 0.55, "brier": 0.22, "success": True},
-            ),
-            "ridge",
-        )
-
-    def test_missing_sides(self):
-        from core.research.horizon_prob import select_horizon_backend
-
-        self.assertEqual(
-            select_horizon_backend(None, {"auc": 0.7, "success": True}),
-            "ridge",
-        )
-        self.assertEqual(
-            select_horizon_backend({"auc": 0.7, "success": True}, None),
-            "tree",
-        )
-        self.assertEqual(
-            select_horizon_backend({"success": False}, {"auc": 0.6, "success": True}),
-            "ridge",
-        )
-        self.assertEqual(select_horizon_backend(None, None), "ridge")
-
     def test_promote_gate_uses_winner_oos(self):
         from core.research.horizon_prob import horizon_promote_gate
 
@@ -125,7 +64,7 @@ class SelectHorizonBackendTests(unittest.TestCase):
 
 class HorizonDualMergeTests(unittest.TestCase):
     def test_backend_pack_and_doc_backend(self):
-        from core.research.horizon_ridge import _backend_pack_from_report, _doc_backend
+        from core.research.horizon_lgb_desk import _backend_pack_from_report, _doc_backend
 
         report = {
             "backends": {
@@ -135,18 +74,27 @@ class HorizonDualMergeTests(unittest.TestCase):
             "return_model": {"coefficients": {"a": 1.0}},
         }
         self.assertIsNotNone(_backend_pack_from_report(report, "tree"))
+        self.assertIsNone(_backend_pack_from_report(report, "ridge"))
+        mislabeled = {
+            "backend": "ridge",
+            "recommended_backend": "ridge",
+            "return_model": {"backend": "ridge", "booster": {"model": "stub"}},
+        }
+        self.assertIsNone(_backend_pack_from_report(mislabeled, "ridge"))
+        self.assertIsNotNone(_backend_pack_from_report(mislabeled, "tree"))
         self.assertEqual(
             _doc_backend({"backend": "tree", "return_model": report["backends"]["tree"]["return_model"]}),
             "tree",
         )
-        self.assertEqual(_doc_backend({"return_model": {"coefficients": {"a": 1}}}), "ridge")
+        self.assertEqual(_doc_backend(mislabeled), "tree")
+        self.assertEqual(_doc_backend({"return_model": {"coefficients": {"a": 1}}}), "")
 
     def test_persist_research_accepts_tree_winner(self):
         """dual-fit Tree 胜出时 research persist 不再误报 return_model missing。"""
         import tempfile
         from unittest.mock import patch
 
-        from core.research.horizon_ridge import persist_ridge_model
+        from core.research.horizon_lgb_desk import persist_lgb_model
 
         tree_rm = {
             "feature_names": ["gap_pct"],
@@ -173,10 +121,10 @@ class HorizonDualMergeTests(unittest.TestCase):
             live = os.path.join(tmp, "live")
             os.makedirs(live, exist_ok=True)
             with patch("core.paths.LIVE_DIR", live), patch(
-                "core.research.horizon_ridge.ridge_model_path",
+                "core.research.horizon_lgb_desk.lgb_model_path",
                 return_value=os.path.join(live, "t30_ridge_model.json"),
             ):
-                out = persist_ridge_model(
+                out = persist_lgb_model(
                     "t30", report, note="tree winner", force=True, role="research"
                 )
         self.assertTrue(out.get("success"), out)
@@ -226,7 +174,7 @@ def _stock(code: str, start: float, n_days: int = 40):
 class HorizonPanelBuildTests(unittest.TestCase):
     def test_materialize_tree_fail_needs_explicit_contract(self):
         """裸 cube miss 文案不得抬成整单失败。"""
-        from core.research.horizon_ridge import _is_materialize_tree_fail
+        from core.research.horizon_lgb_desk import _is_materialize_tree_fail
 
         self.assertFalse(
             _is_materialize_tree_fail(
@@ -244,7 +192,7 @@ class HorizonPanelBuildTests(unittest.TestCase):
 
     def test_stream_panel_attach_breadth_false(self):
         """逐票 attach_breadth=False 再 finalize，与整池建板样本数一致。"""
-        from core.research.horizon_ridge import enrich_horizon_raw_panels
+        from core.research.horizon_lgb_desk import enrich_horizon_raw_panels
         from core.research.tc_model_compact import build_tau_panels_from_bars
 
         stock_bars = [

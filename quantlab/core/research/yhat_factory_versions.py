@@ -355,9 +355,23 @@ def _stored_mse(head: str, item: Dict[str, Any]) -> Optional[float]:
     return _finite_metric(metrics if isinstance(metrics, dict) else None, "mse")
 
 
+def _strip_live_metrics(label: str) -> str:
+    """执行套没有 Holdout，版本名不留指标和过闸徽标。失败仍保留。"""
+    drop = {"过", "未", "过闸", "未过闸"}
+    kept = []
+    for bit in str(label or "").split(" · "):
+        text = bit.strip()
+        if not text or text in drop or text.startswith(("AUC ", "MSE ", "RankIC ")):
+            continue
+        kept.append(text)
+    return " · ".join(kept)
+
+
 def _display_label(head: str, item: Dict[str, Any], factory: str) -> str:
-    """回归头 MSE；Horizon 概率头 AUC；排序头 RankIC。"""
+    """回归头 MSE；Horizon 概率头 AUC；排序头 RankIC。执行套只留时间和臂。"""
     shown = _shown_label(str(item.get("label") or ""), factory)
+    if _suite_of_item(item) == "live":
+        return _strip_live_metrics(shown)
     if head in _HORIZON_PROB_HEADS:
         badges = item.get("badges") if isinstance(item.get("badges"), dict) else {}
         auc = _finite_metric(badges, "auc")
@@ -402,6 +416,18 @@ def _display_label(head: str, item: Dict[str, Any], factory: str) -> str:
         else:
             out.append(token)
     return " · ".join(out)
+
+
+def _label_badges(badges: Dict[str, Any], holdout_days: Optional[int]) -> Dict[str, Any]:
+    """Holdout=0 不把缺评测写成未过闸，也不把空指标写进版本名。"""
+    if holdout_days != 0 or not isinstance(badges, dict):
+        return badges
+    quiet = dict(badges)
+    quiet["auc"] = None
+    quiet["mse"] = None
+    quiet["cs_rank_ic"] = None
+    quiet["gate_pass"] = None
+    return quiet
 
 
 def _label(
@@ -652,7 +678,7 @@ def archive_factory_run(
                 head=h,
                 started_at=started_at or finished_at,
                 status=st,
-                badges=badges,
+                badges=_label_badges(badges, holdout_days),
             ),
             params,
         ),
@@ -835,6 +861,19 @@ def enable_factory_version(
                 "error": "拟合执行的版本只属于执行套",
                 "run_id": vid,
             }
+        if fac == "HT":
+            from core.research.yhat_factory_weights import version_weights_dir
+
+            wdir = version_weights_dir(h, vid)
+            meta_path = os.path.join(wdir, "meta.json")
+            state_path = os.path.join(wdir, "state.pt")
+            if not os.path.isfile(meta_path) or not os.path.isfile(state_path):
+                return {
+                    "success": False,
+                    "ok": False,
+                    "error": "权重不存在",
+                    "run_id": vid,
+                }
         enabled = _enabled_map(h)
         enabled[role] = vid
         _write_index(h, _factory(), items, enabled=enabled)
@@ -921,10 +960,6 @@ def delete_factory_version(
     vid = _check_version_id(version_id)
     if not vid:
         return {"success": False, "ok": False, "error": "invalid run_id"}
-    try:
-        desk._validate_head(head)
-    except ValueError as exc:
-        return {"success": False, "ok": False, "error": str(exc)}
 
     def _do(h: str, factory: Optional[str] = None) -> Dict[str, Any]:
         del factory  # 锁内工厂由 factory_scope 决定
@@ -956,4 +991,11 @@ def delete_factory_version(
             "items": kept,
         }
 
-    return desk._with_head_lock(_do)(head, factory=factory)
+    # 头名校验跟工厂走：Horizon·T 的 t30…t90 只在 HT 作用域里合法。
+    # 先套上 scope，锁内的 _validate_head 才能认出这些头。
+    fac = desk.normalize_factory(factory)
+    with desk.factory_scope(fac):
+        try:
+            return desk._with_head_lock(_do)(head, factory=fac)
+        except ValueError as exc:
+            return {"success": False, "ok": False, "error": str(exc)}

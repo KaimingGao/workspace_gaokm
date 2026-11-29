@@ -143,7 +143,9 @@ start() {
   if [[ -x "$ROOT/.venv/bin/python3" ]]; then
     py="$ROOT/.venv/bin/python3"
   fi
-  nohup "$py" "$ROOT/run_web.py" >>"$LOG_FILE" 2>&1 &
+  # macOS 上 torch 与 Homebrew 各有一份 libomp。core/libomp_pin.py 在启动时
+  # 把 LightGBM 的 rpath 收到 torch 那一份；这里只避免第二次初始化 abort。
+  KMP_DUPLICATE_LIB_OK=TRUE nohup "$py" "$ROOT/run_web.py" >>"$LOG_FILE" 2>&1 &
   pid=$!
   echo "$pid" >"$PID_FILE"
 

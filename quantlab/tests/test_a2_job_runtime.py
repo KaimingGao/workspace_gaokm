@@ -170,9 +170,14 @@ class TestA2JobRuntime(unittest.TestCase):
         names = {p["slot"] for p in policies}
         self.assertIn("paper", names)
         self.assertNotIn("quant-ols-clusters", names)
-        self.assertIn("t30-ridge", names)
-        self.assertIn("t60-ridge", names)
-        self.assertIn("t90-ridge", names)
+        self.assertIn("t30-lgb", names)
+        self.assertIn("t60-lgb", names)
+        self.assertIn("t90-lgb", names)
+        self.assertNotIn("t30-ridge", names)
+        from core.platform.job_progress import job_registry
+
+        self.assertTrue(job_registry.has("t30-lgb"))
+        self.assertFalse(job_registry.has("t30-ridge"))
         self.assertIn("tau-lgb", names)
         self.assertNotIn("tc-ridge", names)
         self.assertNotIn("tc-lgb", names)
@@ -180,9 +185,9 @@ class TestA2JobRuntime(unittest.TestCase):
         self.assertIn("materialize-l1l2", names)
         # 满池 Ridge / 回测 / 物化：墙钟长，stuck_start 须够长（90min）以免误杀
         for slot_name in (
-            "t30-ridge",
-            "t60-ridge",
-            "t90-ridge",
+            "t30-lgb",
+            "t60-lgb",
+            "t90-lgb",
             "tau-lgb",
             "t0-backtest",
             "materialize-l1l2",
@@ -199,11 +204,11 @@ class TestA2JobRuntime(unittest.TestCase):
         paper_p = next(p for p in policies if p["slot"] == "paper")
         self.assertTrue(paper_p.get("persisted"))
 
-    def test_ridge_large_result_persists_ridge_stub_not_rebalance(self):
+    def test_horizon_lgb_large_result_persists_yhat_stub_not_rebalance(self):
         """大 ŷ_* 报告落盘摘要须保留 success/oos，勿裁成调仓 stub。"""
-        path = os.path.join(tempfile.mkdtemp(), "t30_ridge.json")
-        slot = JobProgress(name="t30-ridge", persist_path=path)
-        jid = slot.start(kind="t30_ridge", total=10, message="拟合")
+        path = os.path.join(tempfile.mkdtemp(), "t30_lgb.json")
+        slot = JobProgress(name="t30-lgb", persist_path=path)
+        jid = slot.start(kind="t30_lgb", total=10, message="拟合")
         fat = {
             "success": True,
             "schema": "t30_ridge_v4",

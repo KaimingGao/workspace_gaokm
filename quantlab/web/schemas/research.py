@@ -223,8 +223,8 @@ class TcRankRequest(OoRankRequest):
     )
 
 
-class T30RidgeRequest(_CrossSectionZscore):
-    """ŷ_τ30 Ridge：开盘 Z+≤τ 分钟−OC 形状+本头序列（无 alpha_oo）→ P(窗收益>0)。进 ŷ_τw；个股旁路闸已下线。"""
+class T30LgbRequest(_CrossSectionZscore):
+    """ŷ_τ30 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -238,7 +238,6 @@ class T30RidgeRequest(_CrossSectionZscore):
         max_length=16,
         description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
-    ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(
         default="5",
@@ -257,7 +256,7 @@ class T30RidgeRequest(_CrossSectionZscore):
         default=20,
         ge=0,
         le=60,
-        description="近 N 个交易日不进训练（Holdout）；只训前段一套 β",
+        description="近 N 个交易日不进训练（Holdout）；只训前段一套",
     )
     force_promote: bool = Field(
         default=False,
@@ -273,18 +272,18 @@ class T30RidgeRequest(_CrossSectionZscore):
         default=None,
         description=(
             "训练前缀终点 09:35…11:00（每 5m）；"
-            "网格自 09:35 至该钟共享 β（仅分钟；09:30 上抬）；缺省满格至 11:00"
+            "网格自 09:35 至该钟共用一套模型（仅分钟；09:30 上抬）；缺省满格至 11:00"
         ),
         max_length=8,
     )
     sync: bool = Field(
         default=False,
-        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t30-ridge",
+        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t30-lgb",
     )
 
 
-class T45RidgeRequest(_CrossSectionZscore):
-    """ŷ_τ45 Ridge：开盘 Z+≤τ 分钟−OC 形状+本头序列（无 alpha_oo）→ P(窗收益>0)。进 ŷ_τw；个股旁路闸已下线。"""
+class T45LgbRequest(_CrossSectionZscore):
+    """ŷ_τ45 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -298,7 +297,6 @@ class T45RidgeRequest(_CrossSectionZscore):
         max_length=16,
         description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
-    ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(
         default="5",
@@ -317,7 +315,7 @@ class T45RidgeRequest(_CrossSectionZscore):
         default=20,
         ge=0,
         le=60,
-        description="近 N 个交易日不进训练（Holdout）；只训前段一套 β",
+        description="近 N 个交易日不进训练（Holdout）；只训前段一套",
     )
     force_promote: bool = Field(
         default=False,
@@ -333,18 +331,18 @@ class T45RidgeRequest(_CrossSectionZscore):
         default=None,
         description=(
             "训练前缀终点 09:35…11:00（每 5m）；"
-            "网格自 09:35 至该钟共享 β（仅分钟；09:30 上抬）；缺省满格至 11:00"
+            "网格自 09:35 至该钟共用一套模型（仅分钟；09:30 上抬）；缺省满格至 11:00"
         ),
         max_length=8,
     )
     sync: bool = Field(
         default=False,
-        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t45-ridge",
+        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t45-lgb",
     )
 
 
-class T60RidgeRequest(_CrossSectionZscore):
-    """ŷ_τ60 Ridge：开盘 Z+≤τ 分钟−OC 形状+本头序列（无 alpha_oo）→ P(窗收益>0)。进 ŷ_τw；个股旁路闸已下线。"""
+class T60LgbRequest(_CrossSectionZscore):
+    """ŷ_τ60 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -358,7 +356,6 @@ class T60RidgeRequest(_CrossSectionZscore):
         max_length=16,
         description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
-    ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(
         default="5",
@@ -377,7 +374,7 @@ class T60RidgeRequest(_CrossSectionZscore):
         default=20,
         ge=0,
         le=60,
-        description="近 N 个交易日不进训练（Holdout）；只训前段一套 β",
+        description="近 N 个交易日不进训练（Holdout）；只训前段一套",
     )
     force_promote: bool = Field(
         default=False,
@@ -393,18 +390,18 @@ class T60RidgeRequest(_CrossSectionZscore):
         default=None,
         description=(
             "训练前缀终点 09:35…11:00（每 5m）；"
-            "网格自 09:35 至该钟共享 β（仅分钟；09:30 上抬）；缺省满格至 11:00"
+            "网格自 09:35 至该钟共用一套模型（仅分钟；09:30 上抬）；缺省满格至 11:00"
         ),
         max_length=8,
     )
     sync: bool = Field(
         default=False,
-        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t60-ridge",
+        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t60-lgb",
     )
 
 
-class T75RidgeRequest(_CrossSectionZscore):
-    """ŷ_τ75 Ridge：开盘 Z+≤τ 分钟−OC 形状+本头序列（无 alpha_oo）→ P(窗收益>0)。进 ŷ_τw；个股旁路闸已下线。"""
+class T75LgbRequest(_CrossSectionZscore):
+    """ŷ_τ75 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -418,7 +415,6 @@ class T75RidgeRequest(_CrossSectionZscore):
         max_length=16,
         description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
-    ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(
         default="5",
@@ -437,7 +433,7 @@ class T75RidgeRequest(_CrossSectionZscore):
         default=20,
         ge=0,
         le=60,
-        description="近 N 个交易日不进训练（Holdout）；只训前段一套 β",
+        description="近 N 个交易日不进训练（Holdout）；只训前段一套",
     )
     force_promote: bool = Field(
         default=False,
@@ -453,13 +449,13 @@ class T75RidgeRequest(_CrossSectionZscore):
         default=None,
         description=(
             "训练前缀终点 09:35…11:00（每 5m）；"
-            "网格自 09:35 至该钟共享 β（仅分钟；09:30 上抬）；缺省满格至 11:00"
+            "网格自 09:35 至该钟共用一套模型（仅分钟；09:30 上抬）；缺省满格至 11:00"
         ),
         max_length=8,
     )
     sync: bool = Field(
         default=False,
-        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t75-ridge",
+        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t75-lgb",
     )
 
 
@@ -535,8 +531,8 @@ class MinuteRefreshRequest(BaseModel):
     )
 
 
-class T90RidgeRequest(_CrossSectionZscore):
-    """ŷ_τ90 Ridge：开盘 Z+≤τ 分钟−OC 形状+本头序列（无 alpha_oo）→ P(窗收益>0)。进 ŷ_τw；个股旁路闸已下线。"""
+class T90LgbRequest(_CrossSectionZscore):
+    """ŷ_τ90 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -550,7 +546,6 @@ class T90RidgeRequest(_CrossSectionZscore):
         max_length=16,
         description="拟合宇宙：pool=观察池；hs300=沪深300成分",
     )
-    ridge_lambda: float = Field(default=1.0, ge=0.0, le=100.0)
     gap_trigger_pct: float = Field(default=2.0, ge=0.5, le=10.0)
     minute_period: str = Field(
         default="5",
@@ -569,7 +564,7 @@ class T90RidgeRequest(_CrossSectionZscore):
         default=20,
         ge=0,
         le=60,
-        description="近 N 个交易日不进训练（Holdout）；只训前段一套 β",
+        description="近 N 个交易日不进训练（Holdout）；只训前段一套",
     )
     force_promote: bool = Field(
         default=False,
@@ -585,13 +580,13 @@ class T90RidgeRequest(_CrossSectionZscore):
         default=None,
         description=(
             "训练前缀终点 09:35…11:00（每 5m）；"
-            "网格自 09:35 至该钟共享 β（仅分钟；09:30 上抬）；缺省满格至 11:00"
+            "网格自 09:35 至该钟共用一套模型（仅分钟；09:30 上抬）；缺省满格至 11:00"
         ),
         max_length=8,
     )
     sync: bool = Field(
         default=False,
-        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t90-ridge",
+        description="true=同步跑（单测）；默认 persist=false 时入队 Job，轮询 GET /api/jobs/t90-lgb",
     )
 
 

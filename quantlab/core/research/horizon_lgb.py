@@ -14,19 +14,16 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-from core.research.factor_ols_fit import fit_factor_ols_from_panel
 from core.research.tau_panel import (
     TAU_LAG_FEAT_LABELS,
     T30_LAG_FEAT_LABELS,
     T60_LAG_FEAT_LABELS,
-    theme_sample_weights,
 )
 from core.research.tc_model import (
     _ic,
     _oos_by_tau,
     _oos_by_theme,
     _oos_sign_buckets,
-    _predict_rows,
     _residual_var,
     _sign_hit,
 )
@@ -461,60 +458,6 @@ def _oos_pack(
             logger.debug("attach_daily_cs_ic failed", exc_info=True)
     return out
 
-
-def _delta_oos(boost: Dict[str, Any], ridge: Dict[str, Any]) -> Dict[str, Any]:
-    def _sub(a: Any, b: Any) -> Optional[float]:
-        try:
-            if a is None or b is None:
-                return None
-            return round(float(a) - float(b), 4)
-        except (TypeError, ValueError):
-            return None
-
-    def _bucket_hit(pack: Dict[str, Any], key: str) -> Optional[float]:
-        b = ((pack.get("buckets") or {}).get(key) or {}).get("sign_hit")
-        try:
-            return float(b) if b is not None else None
-        except (TypeError, ValueError):
-            return None
-
-    def _bucket_n(pack: Dict[str, Any], key: str) -> int:
-        try:
-            return int(((pack.get("buckets") or {}).get(key) or {}).get("n") or 0)
-        except (TypeError, ValueError):
-            return 0
-
-    # 固定 0.6 桶两侧都空时，用 |ŷ| top30% 分位桶（z 标签树常见）
-    strong_key = "abs_ge_0_6"
-    if _bucket_n(boost, "abs_ge_0_6") < 5 and _bucket_n(ridge, "abs_ge_0_6") < 5:
-        if _bucket_n(boost, "abs_top_30") >= 5 or _bucket_n(ridge, "abs_top_30") >= 5:
-            strong_key = "abs_top_30"
-    b06_b = _bucket_hit(boost, strong_key)
-    b06_r = _bucket_hit(ridge, strong_key)
-    open_b = ((boost.get("by_tau") or {}).get("09:30") or {}).get("sign_hit")
-    open_r = ((ridge.get("by_tau") or {}).get("09:30") or {}).get("sign_hit")
-    return {
-        "ic": _sub(boost.get("ic"), ridge.get("ic")),
-        "sign_hit": _sub(boost.get("sign_hit"), ridge.get("sign_hit")),
-        "residual_var": _sub(boost.get("residual_var"), ridge.get("residual_var")),
-        "auc": _sub(boost.get("auc"), ridge.get("auc")),
-        "brier": _sub(boost.get("brier"), ridge.get("brier")),
-        "acc_at_50": _sub(boost.get("acc_at_50"), ridge.get("acc_at_50")),
-        "hit_rate": _sub(
-            boost.get("hit_rate", boost.get("acc_at_50")),
-            ridge.get("hit_rate", ridge.get("acc_at_50")),
-        ),
-        "precision_at_50": _sub(
-            boost.get("precision_at_50"), ridge.get("precision_at_50")
-        ),
-        "recall_at_50": _sub(boost.get("recall_at_50"), ridge.get("recall_at_50")),
-        "pred_up_rate": _sub(boost.get("pred_up_rate"), ridge.get("pred_up_rate")),
-        "strong_sign_hit": _sub(b06_b, b06_r),
-        "strong_bucket": strong_key,
-        "open_sign_hit": _sub(open_b, open_r),
-    }
-
-
 def _fit_lightgbm(
     x: np.ndarray,
     y: np.ndarray,
@@ -614,7 +557,7 @@ def _importance_rows(
     from core.signal.factors.alpha_th import ATH_FEAT_LABELS
     from core.signal.factors.z_th import z_th_feat_labels
 
-    from core.research.horizon_ridge import t30_extra_feat_labels
+    from core.research.horizon_lgb_desk import t30_extra_feat_labels
 
     labels = z_th_feat_labels(
         {
@@ -641,87 +584,5 @@ def _importance_rows(
     rows.sort(key=lambda r: -abs(float(r.get("gain") or 0.0)))
     # 全量回填（含 gain=0），因子表与 Ridge β 按 key 对齐；不再截 Top16
     return rows
-
-
-def _fit_ridge_oos(
-    xs_tr: List[dict],
-    ys_tr: List[float],
-    xs_te: List[dict],
-    ys_te: List[float],
-    metas_tr: List[dict],
-    feat_names: List[str],
-    *,
-    ridge_lambda: float,
-    theme_boost: float,
-    use_theme_weights: bool,
-    kind: str = "pct",
-    dates_tr: Optional[Sequence[str]] = None,
-    dates_te: Optional[Sequence[str]] = None,
-) -> Tuple[Dict[str, Any], List[Optional[float]]]:
-    weights = (
-        theme_sample_weights(metas_tr, theme_boost=theme_boost)
-        if use_theme_weights
-        else None
-    )
-    if str(kind or "pct") == "prob":
-        from core.research.horizon_prob import (
-            binary_labels,
-            fit_logistic_ridge_from_panel,
-            predict_p_up_rows,
-        )
-
-        fit = fit_logistic_ridge_from_panel(
-            xs_tr,
-            binary_labels(ys_tr),
-            feature_names=feat_names,
-            ridge_lambda=ridge_lambda,
-            sample_weights=weights,
-            collinearity_policy="keep_all",
-            row_dates=dates_tr,
-        )
-        if not fit.get("success"):
-            return fit, []
-        preds = (
-            predict_p_up_rows(fit, xs_te, row_dates=dates_te) if xs_te else []
-        )
-        return fit, preds
-    y_mean = sum(float(y) for y in ys_tr) / max(1, len(ys_tr))
-    ys_tr_dm = [float(y) - y_mean for y in ys_tr]
-    fit = fit_factor_ols_from_panel(
-        xs_tr,
-        ys_tr_dm,
-        feature_names=feat_names,
-        ridge_lambda=ridge_lambda,
-        feature_zscore=True,
-        sample_weights=weights,
-        collinearity_policy="keep_all",
-        row_dates=dates_tr,
-    )
-    if not fit.get("success"):
-        return fit, []
-    rows_te = xs_te
-    if xs_te and dates_te is not None and len(dates_te) == len(xs_te):
-        from core.research.feature_standardize import (
-            cross_section_zscore_dicts,
-            is_cross_section_zscore,
-        )
-
-        if is_cross_section_zscore(fit):
-            names = [str(n) for n in (fit.get("active_features") or [])]
-            if names:
-                try:
-                    from core.research.materialize.cube_z import cs_z_dicts_prefer_cube
-                    from core.research.materialize.consumer import MaterializeRequired
-
-                    rows_te = cs_z_dicts_prefer_cube(xs_te, names, dates_te)
-                except MaterializeRequired:
-                    raise
-                except Exception:  # noqa: BLE001
-                    rows_te = cross_section_zscore_dicts(xs_te, names, dates_te)
-    preds_dm = _predict_rows(fit, rows_te) if xs_te else []
-    preds = [
-        (float(p) + y_mean) if p is not None else None for p in (preds_dm or [])
-    ]
-    return fit, preds
 
 

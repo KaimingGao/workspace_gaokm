@@ -2300,6 +2300,28 @@ class TestDualYDirection(unittest.TestCase):
         self.assertAlmostEqual(tip.get("formula_terms_t30", {}).get("total"), 0.3, places=6)
         self.assertEqual(tip.get("y_spec_τ30", {}).get("formula"), "mean(price[τ+25m],price[τ+30m],price[τ+35m])/price[τ]-1")
 
+    def test_tip_fields_drop_suite_terms_when_horizon_t(self):
+        from core.t0.score_policy import tip_fields_from_item
+
+        tip = tip_fields_from_item(
+            {
+                "y_τ30": 0.62,
+                "y_t30": 0.62,
+                "y_τ30_source": "horizon_t",
+                "y_t30_source": "horizon_t",
+                "features_tau": {"ret_last_30m": 0.4},
+                "formula_terms_t30": {
+                    "intercept": 0.01,
+                    "total": 0.3,
+                    "head": "t30",
+                    "terms": [{"key": "ret_last_30m", "label": "近30m", "contrib": 0.2}],
+                },
+            }
+        )
+        self.assertNotIn("formula_terms_t30", tip)
+        self.assertNotIn("score_formula_terms_t30", tip)
+        self.assertEqual(tip.get("y_τ30_source"), "horizon_t")
+
     def test_compute_scores_from_bars_pit(self):
         from core.t0.score_policy import (
             clear_score_model_cache,
@@ -2830,6 +2852,18 @@ class TestDualYDirection(unittest.TestCase):
         self.assertEqual(live[:2], ["600183", "600875"])
         self.assertEqual(bt[:2], ["600183", "600875"])
         self.assertEqual(live, bt)
+        with patch(
+            "core.universe.feature_sets.codes_for_feature_set",
+            return_value=["000001", "000002"] + [f"{i:06d}" for i in range(50)],
+        ):
+            hs = t0_cs_universe_codes(
+                holdings=[{"stock_code": "600519"}],
+                feature_set="hs300",
+            )
+        self.assertEqual(hs[0], "000001")
+        self.assertIn("600519", hs)
+        self.assertNotIn("600183", hs)
+        self.assertLess(len(hs), len(live))
         set_t0_cs_universe_codes(live)
         self.assertEqual(current_t0_cs_universe_codes(), live)
         self.assertEqual(peer_codes_for_sector_ret()[:2], live[:2])

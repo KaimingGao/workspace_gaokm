@@ -39,6 +39,7 @@ class QuantFollowMixin:
         progress_cb: Optional[Callable[..., None]] = None,
         cancel_cb: Optional[Callable[[], bool]] = None,
         score_model_role: Optional[str] = None,
+        feature_set: Optional[str] = None,
     ) -> Dict[str, Any]:
         """研究做T回测：强制 5m 第一触达（已删除日线模拟）。"""
         from quant.research.t0_backtest import (
@@ -79,6 +80,7 @@ class QuantFollowMixin:
                         cancel_cb=cancel_cb,
                         score_model_role=role,
                         manual_pool=manual_pool,
+                        feature_set=feature_set,
                     )
                 else:
                     if progress_cb:
@@ -96,6 +98,7 @@ class QuantFollowMixin:
                         paper=paper,
                         progress_cb=progress_cb,
                         score_model_role=role,
+                        feature_set=feature_set,
                     )
             if isinstance(out, dict) and out.get("success"):
                 out.setdefault(
@@ -109,6 +112,7 @@ class QuantFollowMixin:
                         "initial_shares": v_shares,
                         "initial_cash": v_cash,
                         "score_model_role": role,
+                        "feature_set": feature_set or "",
                     },
                 )
                 _attach_t0_scope_label(out, code=str(code or "").strip())
@@ -138,6 +142,7 @@ class QuantFollowMixin:
         from_paper: bool = False,
         codes: Optional[list] = None,
         score_model_role: Optional[str] = None,
+        feature_set: Optional[str] = None,
     ) -> Dict[str, Any]:
         """后台做 T 回测；轮询 ``GET /api/jobs/t0-backtest``。"""
         import threading
@@ -210,6 +215,7 @@ class QuantFollowMixin:
                     progress_cb=_progress,
                     cancel_cb=_stop,
                     score_model_role=score_model_role,
+                    feature_set=feature_set,
                 )
                 if _stop():
                     t0_backtest_job.finish(error="已取消", job_id=job_id)

@@ -107,6 +107,9 @@ const { createFactorIcUi } = await import(
 const { installHubArmT } = await import(
   `./quant/hub_arm_t.js?v=${encodeURIComponent(_QV)}`
 );
+const { paintConsoleLog } = await import(
+  `./quant/console_log.js?v=${encodeURIComponent(_QV)}`
+);
 
 /** Quant research panel — shell + domain installs.
  * A4: 禁止再往根文件堆域逻辑；新能力进 quant/domain_* 或子模块，按页懒加载。
@@ -297,6 +300,11 @@ export function initQuant(ctx) {
     tau: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
     oo_rank: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
     tc_rank: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
+    t30: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
+    t45: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
+    t60: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
+    t75: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
+    t90: { researchOn: false, liveOn: false, researchAt: null, liveAt: null },
   };
   /** 卡头状态按套隔离：研究拟合文案不得串到执行视图 */
   const _suiteStatusByHead = {
@@ -1718,8 +1726,18 @@ export function initQuant(ctx) {
   }
   bindSuiteToggles();
 
-  /** 概览四头：同时只展开一头，点概览卡片切换。 */
-  const DESK_HEADS = ["oo", "tau", "oo_rank", "tc_rank"];
+  /** 概览选卡：四头 + ŷ_τ30…90。同时只展开一头。 */
+  const DESK_HEADS = [
+    "oo",
+    "tau",
+    "oo_rank",
+    "tc_rank",
+    "t30",
+    "t45",
+    "t60",
+    "t75",
+    "t90",
+  ];
   const _armRecipe =
     document.querySelector(".quant-page")?.getAttribute("data-quant-recipe") ===
     "transformer";
@@ -1729,18 +1747,33 @@ export function initQuant(ctx) {
         tau: "MSE —",
         oo_rank: "Rank IC —",
         tc_rank: "Rank IC —",
+        t30: "AUC —",
+        t45: "AUC —",
+        t60: "AUC —",
+        t75: "AUC —",
+        t90: "AUC —",
       }
     : {
         oo: "研究|执行 · Holdout IC",
         tau: "研究|执行 · Holdout IC",
         oo_rank: "研究|执行 · Gate lift",
         tc_rank: "研究|执行 · Gate lift",
+        t30: "AUC —",
+        t45: "AUC —",
+        t60: "AUC —",
+        t75: "AUC —",
+        t90: "AUC —",
       };
   const DESK_HASH = {
     "#quant-section-factors": "oo",
     "#quant-section-tau": "tau",
     "#quant-section-oo-rank": "oo_rank",
     "#quant-section-tc-rank": "tc_rank",
+    "#quant-section-t30": "t30",
+    "#quant-section-t45": "t45",
+    "#quant-section-t60": "t60",
+    "#quant-section-t75": "t75",
+    "#quant-section-t90": "t90",
   };
   let _deskActiveHead = DESK_HASH[location.hash] || "oo";
   let _deskViewMode = "single";
@@ -1819,42 +1852,37 @@ export function initQuant(ctx) {
       const gate = document.querySelector(
         `[data-head-summary-gate="${head}"]`
       );
-      if (gate) {
+      if (gate && !gate.hidden) {
         gate.textContent = gate.dataset.armGate || DESK_HEAD_GATE[head] || "研究|执行";
       }
     });
   }
 
   function bindDeskHeadMatrix() {
-    const grid = document.querySelector(".quant-desk-head-grid");
-    if (!grid || grid.dataset.deskBound === "1") return;
-    grid.dataset.deskBound = "1";
-    grid.querySelectorAll("[data-head-select]").forEach((btn) => {
-      btn.addEventListener("click", (ev) => {
-        if (ev.target?.closest?.(".quant-hub-arm-select")) return;
-        const head = btn.getAttribute("data-head-select");
-        selectDeskHead(head, { scroll: true });
-      });
-    });
-    // 页内锚点进四头时同步选中态（不强制单头，避免深链藏其它头）
-    document
-      .querySelectorAll(
-        'a[href="#quant-section-factors"],a[href="#quant-section-tau"],a[href="#quant-section-oo-rank"],a[href="#quant-section-tc-rank"]'
-      )
-      .forEach((a) => {
-        a.addEventListener("click", () => {
-          const href = a.getAttribute("href") || "";
-          const map = {
-            "#quant-section-factors": "oo",
-            "#quant-section-tau": "tau",
-            "#quant-section-oo-rank": "oo_rank",
-            "#quant-section-tc-rank": "tc_rank",
-          };
-          const head = map[href];
-          if (!head) return;
-          selectDeskHead(head, { scroll: false });
+    const grids = document.querySelectorAll(".quant-desk-head-grid");
+    if (!grids.length || grids[0].dataset.deskBound === "1") return;
+    grids.forEach((grid) => {
+      grid.dataset.deskBound = "1";
+      grid.querySelectorAll("[data-head-select]").forEach((btn) => {
+        btn.addEventListener("click", (ev) => {
+          if (ev.target?.closest?.(".quant-hub-arm-select")) return;
+          const head = btn.getAttribute("data-head-select");
+          selectDeskHead(head, { scroll: true });
         });
       });
+    });
+    // 页内锚点进选卡头时同步选中态
+    const hashSel = Object.keys(DESK_HASH)
+      .map((href) => `a[href="${href}"]`)
+      .join(",");
+    document.querySelectorAll(hashSel).forEach((a) => {
+      a.addEventListener("click", () => {
+        const href = a.getAttribute("href") || "";
+        const head = DESK_HASH[href];
+        if (!head) return;
+        selectDeskHead(head, { scroll: false });
+      });
+    });
     applyDeskHeadView({ scroll: false });
     syncDeskHeadMatrix();
   }
@@ -2110,8 +2138,73 @@ export function initQuant(ctx) {
     if (!patched) setBusyText(el, html, { busy: !!busy && !error, html: true });
     if (error) el.classList.add("is-error");
     else el.classList.remove("is-error");
+    const hzHead = /^quant-(t\d+)-summary$/.exec(String(el.id || ""));
+    if (hzHead) {
+      el.hidden = true;
+      el.replaceChildren();
+      for (const id of [
+        `quant-${hzHead[1]}-lgb-run`,
+        `quant-${hzHead[1]}-live-fit`,
+      ]) {
+        const btn = document.getElementById(id);
+        if (btn) btn.disabled = !!(busy && !error);
+      }
+      const box = document.querySelector(
+        `[data-head-section="${hzHead[1]}"] .quant-recipe-console`
+      );
+      const state = box?.querySelector("[data-recipe-replay-state]");
+      const label = state?.querySelector(":scope > span:not(.yhat-tf-arm-state-dur)");
+      if (state && (busy || error)) {
+        state.dataset.state = error ? "fail" : "busy";
+        if (label) label.textContent = chip || (busy ? "拟合中" : "失败");
+        if (busy && !error) {
+          const from = opts.startedAt || state.dataset.clockFrom || new Date().toISOString();
+          state.dataset.clockFrom = from;
+          let dur = state.querySelector(".yhat-tf-arm-state-dur");
+          if (!dur) {
+            dur = document.createElement("span");
+            dur.className = "yhat-tf-arm-state-dur";
+            state.appendChild(dur);
+          }
+          dur.dataset.role = "clock";
+          document.dispatchEvent(new CustomEvent("quant-console-clock"));
+        } else if (state.dataset.clockFrom) {
+          document.dispatchEvent(
+            new CustomEvent("quant-console-clock", {
+              detail: { head: hzHead[1], freeze: "fail", chip: chip || "失败" },
+            })
+          );
+        }
+      } else if (state?.dataset.clockFrom) {
+        document.dispatchEvent(
+          new CustomEvent("quant-console-clock", {
+            detail: { head: hzHead[1], freeze: "ok", chip: "完成" },
+          })
+        );
+      }
+      const logEl = box?.querySelector("[data-recipe-replay-log]");
+      const streamed = String(opts.logTail || "").trim();
+      const fallback = String(opts.message || "").trim();
+      const rawLog = streamed || (busy || error ? fallback : "");
+      const text =
+        box?.dataset.hzSuite === "live"
+          ? rawLog
+              .split("\n")
+              .filter((line) => !/\b(?:AUC|Brier|Acc|best_AUC)=/.test(line))
+              .join("\n")
+              .trim()
+          : rawLog;
+      if (logEl && text) {
+        logEl.hidden = false;
+        paintConsoleLog(logEl, text);
+      }
+    }
   }
   q.renderRemStatus = renderRemStatus;
+  document.addEventListener("quant-hz-arm", (ev) => {
+    const head = ev?.detail?.head;
+    if (head) void loadHorizonConsoleMetrics(head);
+  });
   q.renderOoCoefTable = renderOoCoefTable;
   q.clearOoResultBox = clearOoResultBox;
   q.cacheHeadSuitePacks = cacheHeadSuitePacks;
@@ -2465,22 +2558,15 @@ export function initQuant(ctx) {
     if (box) box.innerHTML = "";
   }
 
-  /** ŷ_τ* 因子表：优先 backends.ridge 的 β；LightGBM gain 作旁列。 */
+  /** ŷ_τ* 因子表：LightGBM gain。不再把 Ridge β 当主表。 */
   function horizonCoefPack(data) {
     if (!data || typeof data !== "object") return { model: null, feature_importance: null };
     const be =
       data.backends && typeof data.backends === "object" ? data.backends : {};
-    const ridgeBe = be.ridge && typeof be.ridge === "object" ? be.ridge : null;
-    const ridgeRm =
-      (ridgeBe && ridgeBe.return_model_research) ||
-      (ridgeBe && ridgeBe.return_model) ||
-      null;
     let model = null;
-    if (ridgeRm && typeof ridgeRm === "object" && ridgeRm.coefficients) {
-      model = { ...ridgeRm, backend: "ridge", solver: ridgeRm.solver || "ridge" };
-    } else if (data.return_model && typeof data.return_model === "object") {
-      model = data.return_model;
-    }
+    const rm = data.return_model && typeof data.return_model === "object" ? data.return_model : null;
+    const rmBe = String((rm && rm.backend) || data.backend || "").toLowerCase();
+    if (rm && rmBe !== "ridge") model = rm;
     const pickFi = (src) =>
       Array.isArray(src) && src.length ? src : null;
     let fi =
@@ -2659,7 +2745,7 @@ export function initQuant(ctx) {
     return code === "materialize_required" || /请先物化/.test(err);
   }
 
-  /** ŷ_τ30…90：LightGBM vs Ridge Holdout 对照（择优看 AUC）。 */
+  /** ŷ_τ30…90：LightGBM Holdout。旧 Ridge 对照不再画。 */
   function renderHorizonOosCompare(data, resultId) {
     const box = document.getElementById(resultId);
     if (!box) return false;
@@ -2695,254 +2781,186 @@ export function initQuant(ctx) {
       (oos.tree && typeof oos.tree === "object" && oos.tree) ||
       (data.tree_oos && typeof data.tree_oos === "object" && data.tree_oos) ||
       {};
-    let ridge =
-      (oos.ridge && typeof oos.ridge === "object" && oos.ridge) ||
-      (data.ridge_oos && typeof data.ridge_oos === "object" && data.ridge_oos) ||
-      {};
-    if (
-      ridge.auc == null &&
-      ridge.brier == null &&
-      (oos.auc != null || oos.brier != null) &&
-      String(data.recommended_backend || data.backend || oos.recommended_backend || "")
-        .toLowerCase() !== "tree"
-    ) {
-      ridge = oos;
-    }
-    if (tree.auc == null && ridge.auc == null && tree.brier == null && ridge.brier == null) {
-      return false;
-    }
-    const treeFailed =
-      data.tree_success === false ||
-      (tree.auc == null &&
-        tree.brier == null &&
-        tree.acc_at_50 == null &&
-        tree.ic == null);
-    function delta(a, b, fallback) {
-      if (fallback != null && fallback !== "") return Number(fallback);
-      if (a == null || b == null) return null;
-      const x = Number(a);
-      const y = Number(b);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-      return x - y;
-    }
-    const dlt = data.delta_vs_ridge || {};
-    const treeHit =
-      tree.acc_at_50 != null
-        ? tree.acc_at_50
-        : tree.hit_rate != null
-          ? tree.hit_rate
-          : null;
-    const ridgeHit =
-      ridge.acc_at_50 != null
-        ? ridge.acc_at_50
-        : ridge.hit_rate != null
-          ? ridge.hit_rate
-          : null;
-    const rows = [
-      ["AUC", tree.auc, ridge.auc, delta(tree.auc, ridge.auc, dlt.auc), "Holdout ROC AUC（择优主指标）"],
-      [
-        "Brier",
-        tree.brier,
-        ridge.brier,
-        delta(tree.brier, ridge.brier, dlt.brier),
-        "越小越好；AUC 打平时作次级",
-      ],
-      [
-        "Acc@0.5",
-        treeHit,
-        ridgeHit,
-        delta(treeHit, ridgeHit, dlt.acc_at_50 != null ? dlt.acc_at_50 : dlt.hit_rate),
-        "Acc@0.5：I(p_up≥0.5) 与 I(窗收益>0) 同号；与做 T ŷ_τw 投票中点同口径",
-        "pct",
-      ],
-      [
-        "Prec@0.5",
-        tree.precision_at_50,
-        ridge.precision_at_50,
-        delta(tree.precision_at_50, ridge.precision_at_50, dlt.precision_at_50),
-        "Precision@0.5：报涨(p≥0.5)里真涨占比；报涨样本过少为 —",
-        "pct",
-      ],
-      [
-        "Rec@0.5",
-        tree.recall_at_50,
-        ridge.recall_at_50,
-        delta(tree.recall_at_50, ridge.recall_at_50, dlt.recall_at_50),
-        "Recall@0.5：真涨里被报涨占比；p 整体<0.5 时会接近 0",
-        "pct",
-      ],
-      [
-        "Pred≥0.5",
-        tree.pred_up_rate,
-        ridge.pred_up_rate,
-        delta(tree.pred_up_rate, ridge.pred_up_rate, dlt.pred_up_rate),
-        "p_up≥0.5 占比；远低于基率说明概率压在中点下（Acc@0.5 仍可能≈多数类）",
-        "pct",
-      ],
-      ["IC", tree.ic, ridge.ic, delta(tree.ic, ridge.ic, dlt.ic)],
-    ];
-    let treeWins = 0;
-    let rgWins = 0;
-    const body = rows
-      .map(([lab, a, b, d, tip, fmt]) => {
-        const dn = d == null || !Number.isFinite(Number(d)) ? null : Number(d);
-        // Brier：越低越好，Δ=tree−ridge 为负则 tree 更好
-        const lowerBetter = lab === "Brier";
-        const asPct = fmt === "pct";
-        const fmtCell = (v) =>
-          asPct
-            ? v == null || !Number.isFinite(Number(v))
-              ? "—"
-              : `${(Number(v) * 100).toFixed(1)}%`
-            : _fmtOoRankNum(v);
-        if (dn != null) {
-          if (lowerBetter) {
-            if (dn < -1e-12) treeWins += 1;
-            if (dn > 1e-12) rgWins += 1;
-          } else {
-            if (dn > 1e-12) treeWins += 1;
-            if (dn < -1e-12) rgWins += 1;
-          }
-        }
-        const treeBest = lowerBetter
-          ? dn != null && dn < -1e-12
-          : dn != null && dn > 1e-12;
-        const rgBest = lowerBetter
-          ? dn != null && dn > 1e-12
-          : dn != null && dn < -1e-12;
-        const lrCls = treeBest ? "num is-best" : "num";
-        const rgCls = rgBest ? "num is-best" : "num";
-        const dCls =
-          dn == null
-            ? "num"
-            : treeBest
-              ? "num up"
-              : rgBest
-                ? "num down"
-                : "num";
-        const dTxt =
-          dn == null
-            ? "—"
-            : asPct
-              ? `${dn > 0 ? "+" : ""}${(dn * 100).toFixed(1)}pp`
-              : `${dn > 0 ? "+" : ""}${_fmtOoRankNum(dn)}`;
-        const tipAttr = tip ? ` title="${escapeHtml(tip)}"` : "";
-        return (
-          `<tr><th scope="row"${tipAttr}>${lab}${_ooRankBarPair(a, b)}</th>` +
-          `<td class="${lrCls}">${fmtCell(a)}</td>` +
-          `<td class="${rgCls}">${fmtCell(b)}</td>` +
-          `<td class="${dCls}">${dTxt}</td></tr>`
-        );
-      })
-      .join("");
-    const scored = treeWins + rgWins;
-    const treeLead = scored > 0 && treeWins > rgWins;
-    const rgLead = scored > 0 && rgWins > treeWins;
-    const hold =
-      oos.holdout_trading_days != null
-        ? `Holdout ${Number(oos.holdout_trading_days)} 日`
-        : data.holdout_trading_days != null
-          ? `Holdout ${Number(data.holdout_trading_days)} 日`
-          : "同窗 Holdout";
-    // ŷ_τ*：训/测行数两侧相同
-    const nTr =
-      oos.n_train != null
-        ? `训 ${Number(oos.n_train).toLocaleString("en-US")}`
-        : ridge.n_train != null
-          ? `训 ${Number(ridge.n_train).toLocaleString("en-US")}`
-          : tree.n_train != null
-            ? `训 ${Number(tree.n_train).toLocaleString("en-US")}`
-            : data.n_train != null
-              ? `训 ${Number(data.n_train).toLocaleString("en-US")}`
-              : "";
-    const nTe =
-      oos.n_test != null
-        ? `测 ${Number(oos.n_test).toLocaleString("en-US")}`
-        : ridge.n_test != null
-          ? `测 ${Number(ridge.n_test).toLocaleString("en-US")}`
-          : tree.n_test != null
-            ? `测 ${Number(tree.n_test).toLocaleString("en-US")}`
-            : "";
-    const sch = String(
-      data.schema || (data.return_model && data.return_model.schema) || ""
-    );
-    const schemaStale =
-      !!sch && /_ridge_v\d+$/.test(sch) && !/_ridge_v4$/.test(sch);
-    const metaBits = [
-      hold,
-      nTr,
-      nTe,
-      "择优=AUC（打平→Ridge）",
-      schemaStale ? `schema ${sch} · 请重拟合` : "",
-    ].filter(Boolean);
-    const metaHtml = metaBits.length
-      ? `<div class="quant-oos-compare-meta" aria-label="Holdout 样本">` +
-        metaBits
-          .map(
-            (b) =>
-              `<span class="quant-oos-compare-meta-chip">${escapeHtml(String(b))}</span>`
-          )
-          .join("") +
-        `</div>`
-      : "";
-    const landed = String(
-      data.backend || data.recommended_backend || oos.recommended_backend || ""
+    const recBe = String(
+      data.recommended_backend || data.backend || oos.recommended_backend || ""
     ).toLowerCase();
-    const landedKind = landed === "ridge" ? "ridge" : landed === "tree" ? "tree" : "";
-    const headCard = (kind, kicker, name, wins, lead) =>
-      `<div class="quant-oos-board-card is-${kind}${lead ? " is-lead" : ""}${
-        landedKind === kind ? " is-landed" : ""
-      }">` +
-      `<span class="quant-oos-board-kicker">${kicker}</span>` +
-      `<div class="quant-oos-board-row">` +
-      `<span class="quant-oos-board-name">${name}</span>` +
-      `<span class="quant-oos-board-wins">${wins}<small>/${
-        scored || "—"
-      }</small></span>` +
-      `</div>` +
-      `</div>`;
-    const matHint = String(data.hint || "").trim();
-    const matCode = String(data.error_code || "").trim();
-    const treeErrRaw = String(
-      data.tree_error || (matCode === "materialize_required" ? data.error : "") || ""
-    ).trim();
-    const treeErrShort =
-      treeErrRaw.length > 72 ? `${treeErrRaw.slice(0, 72)}…` : treeErrRaw;
-    const matChip =
-      matCode === "materialize_required" || /请先物化|cube miss/.test(treeErrRaw)
-        ? matHint || "分钟线物化"
-        : "";
-    const treeFailNote = treeFailed
-      ? `<div class="quant-oos-compare-meta" aria-label="LightGBM 失败">` +
-        `<span class="quant-oos-compare-meta-chip"${
-          treeErrRaw ? ` title="${escapeHtml(treeErrRaw)}"` : ""
-        }>LightGBM 未出数${
-          matChip
-            ? ` · 请先${escapeHtml(matChip)}`
-            : treeErrShort
-              ? ` · ${escapeHtml(treeErrShort)}`
-              : " · 请重新拟合"
-        }</span>` +
-        `</div>`
-      : "";
-    // 与 ŷ_oo_rank 同壳：树侧浅蓝 / Ridge 浅黄；文案 LightGBM（非 Tree）
+    const treeOk = tree.auc != null || tree.brier != null;
+    if (!treeOk && recBe === "ridge") {
+      box.innerHTML =
+        `<div class="quant-oos-compare" aria-label="旧 Ridge 包">` +
+        `<div class="quant-oos-compare-meta">` +
+        `<span class="quant-oos-compare-meta-chip">旧 Ridge 包已停用，请重拟合 LightGBM</span>` +
+        `</div></div>`;
+      return true;
+    }
+    const pack = treeOk ? tree : oos;
+    if (pack.auc == null && pack.brier == null) return false;
+    const fmtNum = (v) =>
+      v == null || !Number.isFinite(Number(v)) ? "—" : _fmtOoRankNum(v);
+    const fmtPct = (v) =>
+      v == null || !Number.isFinite(Number(v)) ? "—" : `${(Number(v) * 100).toFixed(1)}%`;
+    const hit = pack.acc_at_50 != null ? pack.acc_at_50 : pack.hit_rate;
     box.innerHTML =
-      `<div class="quant-oos-compare" aria-label="LightGBM vs Ridge">` +
-      `<div class="quant-oos-board">` +
-      headCard("tree", "概率头", "LightGBM", treeWins, treeLead) +
-      headCard("ridge", "回归头", "Ridge", rgWins, rgLead) +
-      `</div>` +
-      metaHtml +
-      treeFailNote +
+      `<div class="quant-oos-compare" aria-label="LightGBM Holdout">` +
       `<table class="quant-weight-table quant-oos-compare-table">` +
-      `<thead><tr><th>指标</th><th>LightGBM</th><th>Ridge</th><th>Δ</th></tr></thead>` +
-      `<tbody>${body}</tbody></table>` +
-      `</div>`;
+      `<thead><tr><th>指标</th><th>LightGBM</th></tr></thead><tbody>` +
+      `<tr><th scope="row">AUC</th><td class="num">${fmtNum(pack.auc)}</td></tr>` +
+      `<tr><th scope="row">Brier</th><td class="num">${fmtNum(pack.brier)}</td></tr>` +
+      `<tr><th scope="row">Acc@0.5</th><td class="num">${fmtPct(hit)}</td></tr>` +
+      `</tbody></table></div>`;
     return true;
+  }
+
+  function horizonMetricPack(data) {
+    const src = data && typeof data === "object" ? data : {};
+    const oos = src.oos && typeof src.oos === "object" ? src.oos : {};
+    const tree = oos.tree && typeof oos.tree === "object" ? oos.tree : {};
+    const tf = oos.transformer && typeof oos.transformer === "object" ? oos.transformer : {};
+    const be = String(
+      src.backend || src.recommended_backend || oos.recommended_backend || ""
+    ).toLowerCase();
+    if (be === "transformer" || be === "t") return { ...oos, ...tf };
+    if (tree.auc != null || tree.brier != null || tree.ic != null) return { ...oos, ...tree };
+    return oos;
+  }
+
+  function horizonArm(head) {
+    const raw = String(
+      document.querySelector(`[data-hub-arm-select="${head}"]`)?.value || "L"
+    ).toUpperCase();
+    return raw === "T" ? "T" : "L";
+  }
+
+  function horizonReportMatchesArm(data, arm) {
+    const src = data && typeof data === "object" ? data : {};
+    const be = String(
+      src.backend || src.recommended_backend || src.oos?.recommended_backend || ""
+    ).toLowerCase();
+    const transformer = be === "transformer" || be === "t";
+    return arm === "T" ? transformer : !transformer;
+  }
+
+  async function loadHorizonConsoleMetrics(head) {
+    const arm = horizonArm(head);
+    const url =
+      arm === "T"
+        ? `/api/quant/yhat-ht/${head}/model`
+        : `/api/quant/${head}-lgb/model`;
+    try {
+      const res = await fetch(url);
+      const data = await res.json().catch(() => ({}));
+      paintHorizonConsoleMetrics(head, data, { matched: true });
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  function horizonHoldoutDays(data) {
+    const src = data && typeof data === "object" ? data : {};
+    const raw =
+      src.holdout_trading_days != null
+        ? src.holdout_trading_days
+        : src.oos && src.oos.holdout_trading_days;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function markHorizonConsoleSuite(head, live) {
+    const box = document.querySelector(
+      `[data-head-section="${head}"] .quant-recipe-console`
+    );
+    if (!box) return;
+    if (live) box.dataset.hzSuite = "live";
+    else delete box.dataset.hzSuite;
+  }
+
+  function blankHorizonMetricCells(box) {
+    box?.querySelectorAll("[data-hz-metric]").forEach((el) => {
+      el.textContent = "—";
+      el.classList.add("is-empty");
+    });
+  }
+
+  function paintHorizonConsoleMetrics(head, data, opts = {}) {
+    const box = document.querySelector(
+      `[data-head-section="${head}"] [data-hz-metrics]`
+    );
+    if (!box) return;
+    const consoleBox = box.closest(".quant-recipe-console");
+    const liveLocked = consoleBox?.dataset.hzSuite === "live";
+    if (!opts.matched && !horizonReportMatchesArm(data, horizonArm(head))) {
+      if (!liveLocked) void loadHorizonConsoleMetrics(head);
+      return;
+    }
+    const hold = horizonHoldoutDays(data);
+    paintHorizonGate(head, data, { liveLocked: liveLocked || hold === 0 });
+    if (hold === 0) {
+      blankHorizonMetricCells(box);
+      markHorizonConsoleSuite(head, true);
+      return;
+    }
+    // 执行套拟合中或刚结束：不要用上一份研究模型的 Holdout 指标盖回来
+    if (liveLocked) return;
+    const pack = horizonMetricPack(data);
+    const fmt3 = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n.toFixed(3) : "—";
+    };
+    const fmtPct = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? `${(n * 100).toFixed(1)}%` : "—";
+    };
+    const cells = {
+      auc: fmt3(pack.auc),
+      brier: fmt3(pack.brier),
+      acc: fmtPct(pack.acc_at_50 != null ? pack.acc_at_50 : pack.hit_rate),
+    };
+    for (const [key, text] of Object.entries(cells)) {
+      const el = box.querySelector(`[data-hz-metric="${key}"]`);
+      if (!el) continue;
+      el.textContent = text;
+      el.classList.toggle("is-empty", text === "—");
+    }
+  }
+
+  function horizonAucLabel(data) {
+    const src = data && typeof data === "object" ? data : {};
+    const gate =
+      src.promote_gate && typeof src.promote_gate === "object" ? src.promote_gate : {};
+    const oos = src.oos && typeof src.oos === "object" ? src.oos : {};
+    const raw = gate.auc != null ? gate.auc : oos.auc;
+    const n = Number(raw);
+    return Number.isFinite(n) ? `AUC ${n.toFixed(3)}` : "AUC —";
+  }
+
+  function paintHorizonGate(head, data, { liveLocked = false } = {}) {
+    const gate = document.querySelector(`[data-head-summary-gate="${head}"]`);
+    if (!gate || !horizonReportMatchesArm(data, horizonArm(head))) return;
+    if (liveLocked || horizonHoldoutDays(data) === 0) {
+      gate.dataset.armGate = "";
+      gate.hidden = true;
+      gate.textContent = "";
+      return;
+    }
+    gate.hidden = false;
+    const label = horizonAucLabel(data);
+    gate.dataset.armGate = label;
+    gate.textContent = label;
+  }
+
+  /** 概览 ŷ_τ* 卡：研究/执行时间走套戳；有 Holdout 时底行写 AUC。 */
+  function paintHorizonDeskCard(sum, data) {
+    const id = sum && sum.id ? String(sum.id) : "";
+    const matched = /^quant-(t\d+)-summary$/.exec(id);
+    if (!matched) return;
+    const head = matched[1];
+    paintHorizonConsoleMetrics(head, data);
+    rememberSuiteStamps(head, data && typeof data === "object" ? data : {});
   }
 
   function paintHorizonFitStatus(sum, data, extra = {}) {
     const src = data && typeof data === "object" ? data : {};
+    paintHorizonDeskCard(sum, src);
     const flags = ridgeDiskFlags(src, {
       persistOk: !!extra.persistOk,
       persistRole: extra.persistRole || "",
@@ -2964,10 +2982,10 @@ export function initQuant(ctx) {
           src.backend;
         const recTxt =
           rec === "ridge"
-            ? "启用将落盘 Ridge"
+            ? "旧 Ridge 包已停用，请重拟合 LightGBM"
             : rec === "tree" || rec === "lightgbm" || rec === "lgb"
               ? "启用将落盘 LightGBM"
-              : "启用按 Holdout AUC 自动选 backend";
+              : "启用写入研究槽";
         message = `草稿已存 · ${recTxt}`;
       }
     }
@@ -2978,8 +2996,7 @@ export function initQuant(ctx) {
       omitTauEndBit: true,
       message,
       messageHtml,
-      idleMessage:
-        extra.idleMessage || "拟合后对照 AUC · 启用自动选更强 backend",
+      idleMessage: extra.idleMessage || "LightGBM Holdout",
       fittedAt:
         extra.fittedAt !== undefined
           ? extra.fittedAt
@@ -3246,7 +3263,15 @@ export function initQuant(ctx) {
     );
   }
 
+  function clearHubHorizonLegacy(id) {
+    if (!_armRecipe) return false;
+    const host = document.getElementById(id);
+    if (host) host.replaceChildren();
+    return true;
+  }
+
   async function renderT30CoefTable(rm, opts = {}) {
+    if (clearHubHorizonLegacy("quant-t30-coef-table")) return;
     const host = document.getElementById("quant-t30-coef-table");
     if (!host) return;
     try {
@@ -3264,6 +3289,7 @@ export function initQuant(ctx) {
   }
 
   async function renderT45CoefTable(rm, opts = {}) {
+    if (clearHubHorizonLegacy("quant-t45-coef-table")) return;
     const host = document.getElementById("quant-t45-coef-table");
     if (!host) return;
     try {
@@ -3280,6 +3306,7 @@ export function initQuant(ctx) {
     host.innerHTML = html || "";
   }
   async function renderT60CoefTable(rm, opts = {}) {
+    if (clearHubHorizonLegacy("quant-t60-coef-table")) return;
     const host = document.getElementById("quant-t60-coef-table");
     if (!host) return;
     try {
@@ -3296,6 +3323,7 @@ export function initQuant(ctx) {
     host.innerHTML = html || "";
   }
   async function renderT75CoefTable(rm, opts = {}) {
+    if (clearHubHorizonLegacy("quant-t75-coef-table")) return;
     const host = document.getElementById("quant-t75-coef-table");
     if (!host) return;
     try {
@@ -3312,6 +3340,7 @@ export function initQuant(ctx) {
     host.innerHTML = html || "";
   }
   async function renderT90CoefTable(rm, opts = {}) {
+    if (clearHubHorizonLegacy("quant-t90-coef-table")) return;
     const host = document.getElementById("quant-t90-coef-table");
     if (!host) return;
     try {
@@ -3390,6 +3419,7 @@ export function initQuant(ctx) {
   }
 
   function renderHorizonFitSummary(data, resultId) {
+    if (clearHubHorizonLegacy(resultId)) return;
     if (!data || typeof data !== "object") return;
     if (renderHorizonOosCompare(data, resultId)) return;
     const box = document.getElementById(resultId);
@@ -3425,6 +3455,11 @@ export function initQuant(ctx) {
       document.getElementById(researchId),
     ].filter(Boolean);
     buttons.forEach((persistBtn) => {
+      const head = persistBtn.closest("[data-head-section]")?.getAttribute("data-head-section") || "";
+      if (/^t\d+$/.test(head)) {
+        const picked = document.querySelector(`[data-hub-arm-select="${head}"]`)?.value;
+        if (String(picked || "").toUpperCase() === "T") return;
+      }
       const role = persistBtn.dataset.persistRole || "live";
       if (!hasReport) {
         persistBtn.disabled = true;
@@ -3460,8 +3495,8 @@ export function initQuant(ctx) {
   function syncT30PersistBtn(gate, { hasReport = true } = {}) {
     _t30PromoteGate = gate && typeof gate === "object" ? gate : null;
     syncRidgePersistPair(
-      "quant-t30-ridge-persist",
-      "quant-t30-ridge-persist-research",
+      "quant-t30-lgb-persist",
+      "quant-t30-lgb-persist-research",
       _t30PromoteGate,
       { hasReport }
     );
@@ -3476,8 +3511,8 @@ export function initQuant(ctx) {
   function syncT45PersistBtn(gate, { hasReport = true } = {}) {
     _t45PromoteGate = gate && typeof gate === "object" ? gate : null;
     syncRidgePersistPair(
-      "quant-t45-ridge-persist",
-      "quant-t45-ridge-persist-research",
+      "quant-t45-lgb-persist",
+      "quant-t45-lgb-persist-research",
       _t45PromoteGate,
       { hasReport }
     );
@@ -3491,8 +3526,8 @@ export function initQuant(ctx) {
   function syncT60PersistBtn(gate, { hasReport = true } = {}) {
     _t60PromoteGate = gate && typeof gate === "object" ? gate : null;
     syncRidgePersistPair(
-      "quant-t60-ridge-persist",
-      "quant-t60-ridge-persist-research",
+      "quant-t60-lgb-persist",
+      "quant-t60-lgb-persist-research",
       _t60PromoteGate,
       { hasReport }
     );
@@ -3506,8 +3541,8 @@ export function initQuant(ctx) {
   function syncT75PersistBtn(gate, { hasReport = true } = {}) {
     _t75PromoteGate = gate && typeof gate === "object" ? gate : null;
     syncRidgePersistPair(
-      "quant-t75-ridge-persist",
-      "quant-t75-ridge-persist-research",
+      "quant-t75-lgb-persist",
+      "quant-t75-lgb-persist-research",
       _t75PromoteGate,
       { hasReport }
     );
@@ -3521,8 +3556,8 @@ export function initQuant(ctx) {
   function syncT90PersistBtn(gate, { hasReport = true } = {}) {
     _t90PromoteGate = gate && typeof gate === "object" ? gate : null;
     syncRidgePersistPair(
-      "quant-t90-ridge-persist",
-      "quant-t90-ridge-persist-research",
+      "quant-t90-lgb-persist",
+      "quant-t90-lgb-persist-research",
       _t90PromoteGate,
       { hasReport }
     );
@@ -3538,7 +3573,7 @@ export function initQuant(ctx) {
   // 轻量预填 ŷ_τ30 状态
   void (async () => {
     try {
-      const res = await fetch("/api/quant/t30-ridge/model");
+      const res = await fetch("/api/quant/t30-lgb/model");
       const data = await res.json().catch(() => ({}));
       const sum = document.getElementById("quant-t30-summary");
       if (!sum) return;
@@ -3576,7 +3611,7 @@ export function initQuant(ctx) {
   // 轻量预填 ŷ_τ45 状态
   void (async () => {
     try {
-      const res = await fetch("/api/quant/t45-ridge/model");
+      const res = await fetch("/api/quant/t45-lgb/model");
       const data = await res.json().catch(() => ({}));
       const sum = document.getElementById("quant-t45-summary");
       if (!sum) return;
@@ -3613,7 +3648,7 @@ export function initQuant(ctx) {
   // 轻量预填 ŷ_τ60 状态
   void (async () => {
     try {
-      const res = await fetch("/api/quant/t60-ridge/model");
+      const res = await fetch("/api/quant/t60-lgb/model");
       const data = await res.json().catch(() => ({}));
       const sum = document.getElementById("quant-t60-summary");
       if (!sum) return;
@@ -3650,7 +3685,7 @@ export function initQuant(ctx) {
   // 轻量预填 ŷ_τ75 状态
   void (async () => {
     try {
-      const res = await fetch("/api/quant/t75-ridge/model");
+      const res = await fetch("/api/quant/t75-lgb/model");
       const data = await res.json().catch(() => ({}));
       const sum = document.getElementById("quant-t75-summary");
       if (!sum) return;
@@ -3687,7 +3722,7 @@ export function initQuant(ctx) {
   // 轻量预填 ŷ_τ90 状态
   void (async () => {
     try {
-      const res = await fetch("/api/quant/t90-ridge/model");
+      const res = await fetch("/api/quant/t90-lgb/model");
       const data = await res.json().catch(() => ({}));
       const sum = document.getElementById("quant-t90-summary");
       if (!sum) return;
@@ -3939,68 +3974,6 @@ export function initQuant(ctx) {
       await paintExprCharts(data);
     } catch (e) {
       if (sum) sum.innerHTML = `<span class="quant-pro-status-chip" data-state="error">异常</span> <span class="quant-rem-status-msg">${escapeHtml(String(e.message || e))}</span>`;
-    }
-  }
-
-  // ---- 实验记录 ----
-  async function loadExperiments() {
-    const status = document.getElementById("quant-experiments-status");
-    const table = document.getElementById("quant-experiments-table");
-    const btn = document.getElementById("quant-experiments-refresh");
-    const mt = (document.getElementById("quant-experiments-model-type") || {}).value || "";
-    const started = Date.now();
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "刷新中";
-    }
-    if (status) status.textContent = "加载中…";
-    const releaseBtn = async () => {
-      const wait = 400 - (Date.now() - started);
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "刷新";
-      }
-    };
-    try {
-      const res = await fetch(`/api/quant/experiments?model_type=${encodeURIComponent(mt)}&limit=50`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        if (status) status.textContent = "加载失败";
-        return;
-      }
-      const exps = data.experiments || [];
-      const now = new Date();
-      const stamp = [now.getHours(), now.getMinutes(), now.getSeconds()]
-        .map((n) => String(n).padStart(2, "0"))
-        .join(":");
-      if (status) status.textContent = `共 ${data.count ?? exps.length} 条 · ${stamp}`;
-      if (table) {
-        if (!exps.length) {
-          table.innerHTML = '<p class="quant-experiments-empty">暂无实验记录</p>';
-        } else {
-          const rows = exps.map(e => {
-            const m = e.metrics || {};
-            const ic =
-              m.oos_cs_ic != null
-                ? m.oos_cs_ic
-                : m.oos_ic != null
-                  ? m.oos_ic
-                  : m.ic != null
-                    ? m.ic
-                    : "—";
-            const fitEnd = m.fit_end || (e.config || {}).fit_end || "—";
-            const wins = [...new Set([m.research_window, m.live_window].filter(Boolean))];
-            const win = wins.join("/") || "—";
-            return `<tr><td style="max-width:180px;word-break:break-all;">${escapeHtml(String(e.experiment_id || "").slice(0, 24))}…</td><td>${escapeHtml(e.model_type)}</td><td>${escapeHtml(String(e.status))}</td><td>${escapeHtml(String(fitEnd))}</td><td>${escapeHtml(String(ic))}</td><td>${escapeHtml(String(win))}</td><td style="font-size:11px;">${escapeHtml(String(e.created_at || "").slice(5, 16))}</td></tr>`;
-          }).join("");
-          table.innerHTML = `<table class="quant-weight-table" style="font-size:12px;"><thead><tr><th>ID</th><th>模型</th><th>状态</th><th>fit_end</th><th>IC</th><th>窗</th><th>时间</th></tr></thead><tbody>${rows}</tbody></table>`;
-        }
-      }
-    } catch (e) {
-      if (status) status.textContent = `异常: ${String(e.message || e)}`;
-    } finally {
-      await releaseBtn();
     }
   }
 
@@ -4796,7 +4769,7 @@ export function initQuant(ctx) {
     if (_horizonFitBusy[head]) return false;
     _horizonFitBusy[head] = true;
     try {
-      const { ok, data } = await apiFetch(`/api/jobs/${head}-ridge?progress=1`);
+      const { ok, data } = await apiFetch(`/api/jobs/${head}-lgb?progress=1`);
       if (!ok) return false;
       const job = (data && data.job) || {};
       if (job.status !== "running" && job.status !== "queued") return false;
@@ -4806,12 +4779,12 @@ export function initQuant(ctx) {
         message: job.message || "后台拟合进行中…",
         busy: true,
       });
-      await pollRidgeJobUntilDone(`${head}-ridge`, {
+      await pollRidgeJobUntilDone(`${head}-lgb`, {
         jobId: job.id,
         sumEl: sum,
         label: `ŷ_τ${head.slice(1)}`,
       });
-      const modelRes = await fetch(`/api/quant/${head}-ridge/model`);
+      const modelRes = await fetch(`/api/quant/${head}-lgb/model`);
       const modelData = await modelRes.json().catch(() => ({}));
       if (modelData && typeof modelData === "object") {
         paintHorizonFitStatus(sum, modelData, { justFitted: true });
@@ -5280,12 +5253,14 @@ export function initQuant(ctx) {
     const absoluteCapMs = 90 * 60 * 1000;
     let netFailStreak = 0;
     let sawOwnJob = false;
-    const paintBusy = (message) => {
+    const paintBusy = (message, logTail = "", startedAt = "") => {
       const opts = {
         state: "busy",
         chip: "拟合中",
         message,
         busy: true,
+        logTail,
+        startedAt: startedAt || new Date(pollStarted).toISOString(),
       };
       if (suiteHead) {
         paintSuiteHeadStatus(
@@ -5352,7 +5327,9 @@ export function initQuant(ctx) {
       const sec = Math.max(1, Math.round((Date.now() - pollStarted) / 1000));
       const hint = job.message || ridgeFitBusyHint(sec);
       paintBusy(
-        `${label || "拟合"}… ${fmtRidgeJobSec(Date.now() - pollStarted)} · ${hint}`
+        `${label || "拟合"}… ${fmtRidgeJobSec(Date.now() - pollStarted)} · ${hint}`,
+        job.log_tail || "",
+        job.started_at || ""
       );
       await new Promise((r) => setTimeout(r, 1200));
     }
@@ -5393,9 +5370,16 @@ export function initQuant(ctx) {
   }
   q.awaitRidgeFitIfBackground = awaitRidgeFitIfBackground;
 
-  async function runT30Ridge({ persist = false, forcePromote = false, persistRole = "live" } = {}) {
+  function readHzFeatureSet(head) {
+    const sec = document.querySelector(`[data-head-section="${head}"]`);
+    const on = sec?.querySelector('[data-hub-fields="L"] [data-hz-pool]:checked');
+    return String(on?.value || "pool") === "hs300" ? "hs300" : "pool";
+  }
+
+  async function runT30Lgb({ persist = false, forcePromote = false, persistRole = "live", holdoutTradingDays = null } = {}) {
     if (_horizonFitBusy.t30) return;
     _horizonFitBusy.t30 = true;
+    if (!persist) markHorizonConsoleSuite("t30", holdoutTradingDays === 0);
     const sum = document.getElementById("quant-t30-summary");
     renderRemStatus(sum, {
       state: "busy",
@@ -5409,16 +5393,16 @@ export function initQuant(ctx) {
     });
     try {
       await watchingPoolLimitReady;
-      const res = await fetch("/api/quant/t30-ridge", {
+      const res = await fetch("/api/quant/t30-lgb", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lookback: readFitLookbackDays("t30"),
           watching_limit: readWatchingLimit(),
-          ridge_lambda: 1.0,
           minute_period: "5",
           ...readTauEndFitParams("t30"),
-          holdout_trading_days: readHoldoutTradingDays("t30"),
+          holdout_trading_days: holdoutTradingDays != null ? holdoutTradingDays : readHoldoutTradingDays("t30"),
+          feature_set: readHzFeatureSet("t30"),
           ...readCrossSectionFitParams("t30"),
           persist: !!persist,
           persist_role: persistRole || "live",
@@ -5433,8 +5417,8 @@ export function initQuant(ctx) {
       const posted = await res.json().catch(() => ({}));
       const awaited = await awaitRidgeFitIfBackground(res, posted, {
         persist: !!persist,
-        jobName: "t30-ridge",
-        modelPath: "/api/quant/t30-ridge/model",
+        jobName: "t30-lgb",
+        modelPath: "/api/quant/t30-lgb/model",
         sumEl: sum,
         label: "ŷ_τ30",
       });
@@ -5496,10 +5480,10 @@ export function initQuant(ctx) {
     }
   }
 
-  on("quant-t30-ridge-run", "click", async (e) => {
+  on("quant-t30-lgb-run", "click", async (e) => {
     e.preventDefault();
     try {
-      await runT30Ridge({ persist: false });
+      await runT30Lgb({ persist: false });
     } catch (err) {
       const sum = document.getElementById("quant-t30-summary");
       renderRemStatus(sum, {
@@ -5511,16 +5495,31 @@ export function initQuant(ctx) {
     }
   });
 
-  on("quant-t30-ridge-persist", "click", onT30PersistClick);
-  on("quant-t30-ridge-persist-research", "click", onT30PersistClick);
+  on("quant-t30-live-fit", "click", async (e) => {
+    e.preventDefault();
+    try {
+      await runT30Lgb({ persist: false, holdoutTradingDays: 0 });
+    } catch (err) {
+      const sum = document.getElementById("quant-t30-summary");
+      renderRemStatus(sum, {
+        state: "error",
+        chip: "失败",
+        message: describeNetworkFetchError(err),
+        error: true,
+      });
+    }
+  });
+
+  on("quant-t30-lgb-persist", "click", onT30PersistClick);
+  on("quant-t30-lgb-persist-research", "click", onT30PersistClick);
   async function onT30PersistClick(e) {
     e.preventDefault();
     const persistRole = (e.currentTarget && e.currentTarget.dataset.persistRole) || "live";
     const gate = _t30PromoteGate;
     const target =
       persistRole === "research"
-        ? "ŷ_τ30 研究套（报告→t30_ridge_model_research.json）"
-        : "ŷ_τ30 执行套（研究槽晋级→t30_ridge_model.json；须先启用研究）";
+        ? "ŷ_τ30 研究套（报告→t30_lgb_model_research.json）"
+        : "ŷ_τ30 执行套（研究槽晋级→t30_lgb_model.json；须先启用研究）";
     let forcePromote = false;
     if (gate && gate.ok === false && persistRole === "research") {
       const blockers = (gate.blockers || []).join("；") || "未过 OOS 闸";
@@ -5538,7 +5537,7 @@ export function initQuant(ctx) {
       return;
     }
     try {
-      await runT30Ridge({ persist: true, forcePromote, persistRole });
+      await runT30Lgb({ persist: true, forcePromote, persistRole });
     } catch (err) {
       const sum = document.getElementById("quant-t30-summary");
       renderRemStatus(sum, {
@@ -5551,9 +5550,10 @@ export function initQuant(ctx) {
   }
 
   
-  async function runT45Ridge({ persist = false, forcePromote = false, persistRole = "live" } = {}) {
+  async function runT45Lgb({ persist = false, forcePromote = false, persistRole = "live", holdoutTradingDays = null } = {}) {
     if (_horizonFitBusy.t45) return;
     _horizonFitBusy.t45 = true;
+    if (!persist) markHorizonConsoleSuite("t45", holdoutTradingDays === 0);
     const sum = document.getElementById("quant-t45-summary");
     renderRemStatus(sum, {
       state: "busy",
@@ -5567,16 +5567,16 @@ export function initQuant(ctx) {
     });
     try {
       await watchingPoolLimitReady;
-      const res = await fetch("/api/quant/t45-ridge", {
+      const res = await fetch("/api/quant/t45-lgb", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lookback: readFitLookbackDays("t45"),
           watching_limit: readWatchingLimit(),
-          ridge_lambda: 1.0,
           minute_period: "5",
           ...readTauEndFitParams("t45"),
-          holdout_trading_days: readHoldoutTradingDays("t45"),
+          holdout_trading_days: holdoutTradingDays != null ? holdoutTradingDays : readHoldoutTradingDays("t45"),
+          feature_set: readHzFeatureSet("t45"),
           ...readCrossSectionFitParams("t45"),
           persist: !!persist,
           persist_role: persistRole || "live",
@@ -5591,8 +5591,8 @@ export function initQuant(ctx) {
       const posted = await res.json().catch(() => ({}));
       const awaited = await awaitRidgeFitIfBackground(res, posted, {
         persist: !!persist,
-        jobName: "t45-ridge",
-        modelPath: "/api/quant/t45-ridge/model",
+        jobName: "t45-lgb",
+        modelPath: "/api/quant/t45-lgb/model",
         sumEl: sum,
         label: "ŷ_τ45",
       });
@@ -5654,10 +5654,10 @@ export function initQuant(ctx) {
     }
   }
 
-  on("quant-t45-ridge-run", "click", async (e) => {
+  on("quant-t45-lgb-run", "click", async (e) => {
     e.preventDefault();
     try {
-      await runT45Ridge({ persist: false });
+      await runT45Lgb({ persist: false });
     } catch (err) {
       const sum = document.getElementById("quant-t45-summary");
       renderRemStatus(sum, {
@@ -5669,16 +5669,31 @@ export function initQuant(ctx) {
     }
   });
 
-  on("quant-t45-ridge-persist", "click", onT45PersistClick);
-  on("quant-t45-ridge-persist-research", "click", onT45PersistClick);
+  on("quant-t45-live-fit", "click", async (e) => {
+    e.preventDefault();
+    try {
+      await runT45Lgb({ persist: false, holdoutTradingDays: 0 });
+    } catch (err) {
+      const sum = document.getElementById("quant-t45-summary");
+      renderRemStatus(sum, {
+        state: "error",
+        chip: "失败",
+        message: describeNetworkFetchError(err),
+        error: true,
+      });
+    }
+  });
+
+  on("quant-t45-lgb-persist", "click", onT45PersistClick);
+  on("quant-t45-lgb-persist-research", "click", onT45PersistClick);
   async function onT45PersistClick(e) {
     e.preventDefault();
     const persistRole = (e.currentTarget && e.currentTarget.dataset.persistRole) || "live";
     const gate = _t45PromoteGate;
     const target =
       persistRole === "research"
-        ? "ŷ_τ45 研究套（报告→t45_ridge_model_research.json）"
-        : "ŷ_τ45 执行套（研究槽晋级→t45_ridge_model.json；须先启用研究）";
+        ? "ŷ_τ45 研究套（报告→t45_lgb_model_research.json）"
+        : "ŷ_τ45 执行套（研究槽晋级→t45_lgb_model.json；须先启用研究）";
     let forcePromote = false;
     if (gate && gate.ok === false && persistRole === "research") {
       const blockers = (gate.blockers || []).join("；") || "未过 OOS 闸";
@@ -5696,7 +5711,7 @@ export function initQuant(ctx) {
       return;
     }
     try {
-      await runT45Ridge({ persist: true, forcePromote, persistRole });
+      await runT45Lgb({ persist: true, forcePromote, persistRole });
     } catch (err) {
       const sum = document.getElementById("quant-t45-summary");
       renderRemStatus(sum, {
@@ -5708,9 +5723,10 @@ export function initQuant(ctx) {
     }
   }
 
-    async function runT60Ridge({ persist = false, forcePromote = false, persistRole = "live" } = {}) {
+    async function runT60Lgb({ persist = false, forcePromote = false, persistRole = "live", holdoutTradingDays = null } = {}) {
     if (_horizonFitBusy.t60) return;
     _horizonFitBusy.t60 = true;
+    if (!persist) markHorizonConsoleSuite("t60", holdoutTradingDays === 0);
     const sum = document.getElementById("quant-t60-summary");
     renderRemStatus(sum, {
       state: "busy",
@@ -5724,16 +5740,16 @@ export function initQuant(ctx) {
     });
     try {
       await watchingPoolLimitReady;
-      const res = await fetch("/api/quant/t60-ridge", {
+      const res = await fetch("/api/quant/t60-lgb", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lookback: readFitLookbackDays("t60"),
           watching_limit: readWatchingLimit(),
-          ridge_lambda: 1.0,
           minute_period: "5",
           ...readTauEndFitParams("t60"),
-          holdout_trading_days: readHoldoutTradingDays("t60"),
+          holdout_trading_days: holdoutTradingDays != null ? holdoutTradingDays : readHoldoutTradingDays("t60"),
+          feature_set: readHzFeatureSet("t60"),
           ...readCrossSectionFitParams("t60"),
           persist: !!persist,
           persist_role: persistRole || "live",
@@ -5748,8 +5764,8 @@ export function initQuant(ctx) {
       const posted = await res.json().catch(() => ({}));
       const awaited = await awaitRidgeFitIfBackground(res, posted, {
         persist: !!persist,
-        jobName: "t60-ridge",
-        modelPath: "/api/quant/t60-ridge/model",
+        jobName: "t60-lgb",
+        modelPath: "/api/quant/t60-lgb/model",
         sumEl: sum,
         label: "ŷ_τ60",
       });
@@ -5811,10 +5827,10 @@ export function initQuant(ctx) {
     }
   }
 
-  on("quant-t60-ridge-run", "click", async (e) => {
+  on("quant-t60-lgb-run", "click", async (e) => {
     e.preventDefault();
     try {
-      await runT60Ridge({ persist: false });
+      await runT60Lgb({ persist: false });
     } catch (err) {
       const sum = document.getElementById("quant-t60-summary");
       renderRemStatus(sum, {
@@ -5826,16 +5842,31 @@ export function initQuant(ctx) {
     }
   });
 
-  on("quant-t60-ridge-persist", "click", onT60PersistClick);
-  on("quant-t60-ridge-persist-research", "click", onT60PersistClick);
+  on("quant-t60-live-fit", "click", async (e) => {
+    e.preventDefault();
+    try {
+      await runT60Lgb({ persist: false, holdoutTradingDays: 0 });
+    } catch (err) {
+      const sum = document.getElementById("quant-t60-summary");
+      renderRemStatus(sum, {
+        state: "error",
+        chip: "失败",
+        message: describeNetworkFetchError(err),
+        error: true,
+      });
+    }
+  });
+
+  on("quant-t60-lgb-persist", "click", onT60PersistClick);
+  on("quant-t60-lgb-persist-research", "click", onT60PersistClick);
   async function onT60PersistClick(e) {
     e.preventDefault();
     const persistRole = (e.currentTarget && e.currentTarget.dataset.persistRole) || "live";
     const gate = _t60PromoteGate;
     const target =
       persistRole === "research"
-        ? "ŷ_τ60 研究套（报告→t60_ridge_model_research.json）"
-        : "ŷ_τ60 执行套（研究槽晋级→t60_ridge_model.json；须先启用研究）";
+        ? "ŷ_τ60 研究套（报告→t60_lgb_model_research.json）"
+        : "ŷ_τ60 执行套（研究槽晋级→t60_lgb_model.json；须先启用研究）";
     let forcePromote = false;
     if (gate && gate.ok === false && persistRole === "research") {
       const blockers = (gate.blockers || []).join("；") || "未过 OOS 闸";
@@ -5853,7 +5884,7 @@ export function initQuant(ctx) {
       return;
     }
     try {
-      await runT60Ridge({ persist: true, forcePromote, persistRole });
+      await runT60Lgb({ persist: true, forcePromote, persistRole });
     } catch (err) {
       const sum = document.getElementById("quant-t60-summary");
       renderRemStatus(sum, {
@@ -5865,9 +5896,10 @@ export function initQuant(ctx) {
     }
   }
 
-    async function runT75Ridge({ persist = false, forcePromote = false, persistRole = "live" } = {}) {
+    async function runT75Lgb({ persist = false, forcePromote = false, persistRole = "live", holdoutTradingDays = null } = {}) {
     if (_horizonFitBusy.t75) return;
     _horizonFitBusy.t75 = true;
+    if (!persist) markHorizonConsoleSuite("t75", holdoutTradingDays === 0);
     const sum = document.getElementById("quant-t75-summary");
     renderRemStatus(sum, {
       state: "busy",
@@ -5881,16 +5913,16 @@ export function initQuant(ctx) {
     });
     try {
       await watchingPoolLimitReady;
-      const res = await fetch("/api/quant/t75-ridge", {
+      const res = await fetch("/api/quant/t75-lgb", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lookback: readFitLookbackDays("t75"),
           watching_limit: readWatchingLimit(),
-          ridge_lambda: 1.0,
           minute_period: "5",
           ...readTauEndFitParams("t75"),
-          holdout_trading_days: readHoldoutTradingDays("t75"),
+          holdout_trading_days: holdoutTradingDays != null ? holdoutTradingDays : readHoldoutTradingDays("t75"),
+          feature_set: readHzFeatureSet("t75"),
           ...readCrossSectionFitParams("t75"),
           persist: !!persist,
           persist_role: persistRole || "live",
@@ -5905,8 +5937,8 @@ export function initQuant(ctx) {
       const posted = await res.json().catch(() => ({}));
       const awaited = await awaitRidgeFitIfBackground(res, posted, {
         persist: !!persist,
-        jobName: "t75-ridge",
-        modelPath: "/api/quant/t75-ridge/model",
+        jobName: "t75-lgb",
+        modelPath: "/api/quant/t75-lgb/model",
         sumEl: sum,
         label: "ŷ_τ75",
       });
@@ -5968,10 +6000,10 @@ export function initQuant(ctx) {
     }
   }
 
-  on("quant-t75-ridge-run", "click", async (e) => {
+  on("quant-t75-lgb-run", "click", async (e) => {
     e.preventDefault();
     try {
-      await runT75Ridge({ persist: false });
+      await runT75Lgb({ persist: false });
     } catch (err) {
       const sum = document.getElementById("quant-t75-summary");
       renderRemStatus(sum, {
@@ -5983,16 +6015,31 @@ export function initQuant(ctx) {
     }
   });
 
-  on("quant-t75-ridge-persist", "click", onT75PersistClick);
-  on("quant-t75-ridge-persist-research", "click", onT75PersistClick);
+  on("quant-t75-live-fit", "click", async (e) => {
+    e.preventDefault();
+    try {
+      await runT75Lgb({ persist: false, holdoutTradingDays: 0 });
+    } catch (err) {
+      const sum = document.getElementById("quant-t75-summary");
+      renderRemStatus(sum, {
+        state: "error",
+        chip: "失败",
+        message: describeNetworkFetchError(err),
+        error: true,
+      });
+    }
+  });
+
+  on("quant-t75-lgb-persist", "click", onT75PersistClick);
+  on("quant-t75-lgb-persist-research", "click", onT75PersistClick);
   async function onT75PersistClick(e) {
     e.preventDefault();
     const persistRole = (e.currentTarget && e.currentTarget.dataset.persistRole) || "live";
     const gate = _t75PromoteGate;
     const target =
       persistRole === "research"
-        ? "ŷ_τ75 研究套（报告→t75_ridge_model_research.json）"
-        : "ŷ_τ75 执行套（研究槽晋级→t75_ridge_model.json；须先启用研究）";
+        ? "ŷ_τ75 研究套（报告→t75_lgb_model_research.json）"
+        : "ŷ_τ75 执行套（研究槽晋级→t75_lgb_model.json；须先启用研究）";
     let forcePromote = false;
     if (gate && gate.ok === false && persistRole === "research") {
       const blockers = (gate.blockers || []).join("；") || "未过 OOS 闸";
@@ -6010,7 +6057,7 @@ export function initQuant(ctx) {
       return;
     }
     try {
-      await runT75Ridge({ persist: true, forcePromote, persistRole });
+      await runT75Lgb({ persist: true, forcePromote, persistRole });
     } catch (err) {
       const sum = document.getElementById("quant-t75-summary");
       renderRemStatus(sum, {
@@ -6022,9 +6069,10 @@ export function initQuant(ctx) {
     }
   }
 
-    async function runT90Ridge({ persist = false, forcePromote = false, persistRole = "live" } = {}) {
+    async function runT90Lgb({ persist = false, forcePromote = false, persistRole = "live", holdoutTradingDays = null } = {}) {
     if (_horizonFitBusy.t90) return;
     _horizonFitBusy.t90 = true;
+    if (!persist) markHorizonConsoleSuite("t90", holdoutTradingDays === 0);
     const sum = document.getElementById("quant-t90-summary");
     renderRemStatus(sum, {
       state: "busy",
@@ -6038,16 +6086,16 @@ export function initQuant(ctx) {
     });
     try {
       await watchingPoolLimitReady;
-      const res = await fetch("/api/quant/t90-ridge", {
+      const res = await fetch("/api/quant/t90-lgb", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lookback: readFitLookbackDays("t90"),
           watching_limit: readWatchingLimit(),
-          ridge_lambda: 1.0,
           minute_period: "5",
           ...readTauEndFitParams("t90"),
-          holdout_trading_days: readHoldoutTradingDays("t90"),
+          holdout_trading_days: holdoutTradingDays != null ? holdoutTradingDays : readHoldoutTradingDays("t90"),
+          feature_set: readHzFeatureSet("t90"),
           ...readCrossSectionFitParams("t90"),
           persist: !!persist,
           persist_role: persistRole || "live",
@@ -6062,8 +6110,8 @@ export function initQuant(ctx) {
       const posted = await res.json().catch(() => ({}));
       const awaited = await awaitRidgeFitIfBackground(res, posted, {
         persist: !!persist,
-        jobName: "t90-ridge",
-        modelPath: "/api/quant/t90-ridge/model",
+        jobName: "t90-lgb",
+        modelPath: "/api/quant/t90-lgb/model",
         sumEl: sum,
         label: "ŷ_τ90",
       });
@@ -6125,10 +6173,10 @@ export function initQuant(ctx) {
     }
   }
 
-  on("quant-t90-ridge-run", "click", async (e) => {
+  on("quant-t90-lgb-run", "click", async (e) => {
     e.preventDefault();
     try {
-      await runT90Ridge({ persist: false });
+      await runT90Lgb({ persist: false });
     } catch (err) {
       const sum = document.getElementById("quant-t90-summary");
       renderRemStatus(sum, {
@@ -6140,16 +6188,31 @@ export function initQuant(ctx) {
     }
   });
 
-  on("quant-t90-ridge-persist", "click", onT90PersistClick);
-  on("quant-t90-ridge-persist-research", "click", onT90PersistClick);
+  on("quant-t90-live-fit", "click", async (e) => {
+    e.preventDefault();
+    try {
+      await runT90Lgb({ persist: false, holdoutTradingDays: 0 });
+    } catch (err) {
+      const sum = document.getElementById("quant-t90-summary");
+      renderRemStatus(sum, {
+        state: "error",
+        chip: "失败",
+        message: describeNetworkFetchError(err),
+        error: true,
+      });
+    }
+  });
+
+  on("quant-t90-lgb-persist", "click", onT90PersistClick);
+  on("quant-t90-lgb-persist-research", "click", onT90PersistClick);
   async function onT90PersistClick(e) {
     e.preventDefault();
     const persistRole = (e.currentTarget && e.currentTarget.dataset.persistRole) || "live";
     const gate = _t90PromoteGate;
     const target =
       persistRole === "research"
-        ? "ŷ_τ90 研究套（报告→t90_ridge_model_research.json）"
-        : "ŷ_τ90 执行套（研究槽晋级→t90_ridge_model.json；须先启用研究）";
+        ? "ŷ_τ90 研究套（报告→t90_lgb_model_research.json）"
+        : "ŷ_τ90 执行套（研究槽晋级→t90_lgb_model.json；须先启用研究）";
     let forcePromote = false;
     if (gate && gate.ok === false && persistRole === "research") {
       const blockers = (gate.blockers || []).join("；") || "未过 OOS 闸";
@@ -6167,7 +6230,7 @@ export function initQuant(ctx) {
       return;
     }
     try {
-      await runT90Ridge({ persist: true, forcePromote, persistRole });
+      await runT90Lgb({ persist: true, forcePromote, persistRole });
     } catch (err) {
       const sum = document.getElementById("quant-t90-summary");
       renderRemStatus(sum, {
@@ -6664,7 +6727,7 @@ export function initQuant(ctx) {
     await openQuantDialog();
   };
 
-  // DSL 表达式因子 & 实验记录 事件绑定（页面加载即绑定，不依赖 openQuantDialog）
+  // DSL 表达式因子事件绑定（页面加载即绑定，不依赖 openQuantDialog）
   const _exprBtn = document.getElementById("quant-expr-run");
   if (_exprBtn) _exprBtn.addEventListener("click", runExprEval);
   const syncExprExampleActive = () => {
@@ -6689,12 +6752,6 @@ export function initQuant(ctx) {
   const _exprText = document.getElementById("quant-expr-text");
   if (_exprText) _exprText.addEventListener("input", syncExprExampleActive);
   syncExprExampleActive();
-  const _expRefresh = document.getElementById("quant-experiments-refresh");
-  if (_expRefresh) _expRefresh.addEventListener("click", loadExperiments);
-  const _expMt = document.getElementById("quant-experiments-model-type");
-  if (_expMt) _expMt.addEventListener("change", loadExperiments);
-  // quant 页面自动加载实验列表
-  if (document.body.dataset.page === "quant") loadExperiments().catch(() => {});
 
   if (document.body.dataset.page === "quant") {
     const auto = new URLSearchParams(location.search).get("auto");

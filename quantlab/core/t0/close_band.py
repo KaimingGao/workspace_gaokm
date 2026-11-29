@@ -271,7 +271,7 @@ def _pick_y_t30_for_band(
         return y
     raw = scores if isinstance(scores, dict) else {}
     try:
-        from core.research.horizon_ridge import pick_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat
 
         y = pick_y_hat("t30", raw)
         if y is not None:
@@ -290,7 +290,7 @@ def _pick_y_t45_for_band(
         return y
     raw = scores if isinstance(scores, dict) else {}
     try:
-        from core.research.horizon_ridge import pick_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat
 
         y = pick_y_hat("t45", raw)
         if y is not None:
@@ -309,7 +309,7 @@ def _pick_y_t60_for_band(
         return y
     raw = scores if isinstance(scores, dict) else {}
     try:
-        from core.research.horizon_ridge import pick_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat
 
         y = pick_y_hat("t60", raw)
         if y is not None:
@@ -328,7 +328,7 @@ def _pick_y_t75_for_band(
         return y
     raw = scores if isinstance(scores, dict) else {}
     try:
-        from core.research.horizon_ridge import pick_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat
 
         y = pick_y_hat("t75", raw)
         if y is not None:
@@ -347,7 +347,7 @@ def _pick_y_t90_for_band(
         return y
     raw = scores if isinstance(scores, dict) else {}
     try:
-        from core.research.horizon_ridge import pick_y_hat
+        from core.research.horizon_lgb_desk import pick_y_hat
 
         y = pick_y_hat("t90", raw)
         if y is not None:

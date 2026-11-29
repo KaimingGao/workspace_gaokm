@@ -259,7 +259,7 @@ def yhat_r_page() -> HTMLResponse:
 
 @app.get("/yhat-hl")
 def yhat_hl_page() -> HTMLResponse:
-    """模型中心 · Horizon·L：ŷ_τ30…90 Ridge+LightGBM 基线；仅 ⌘⇧K；启用在研究枢纽。"""
+    """模型中心 · Horizon·L：ŷ_τ30…90 LightGBM 基线；仅 ⌘⇧K；启用在研究枢纽。"""
     return HTMLResponse(
         render_tool_html("yhat_hl"),
         headers={"Cache-Control": "no-store"},

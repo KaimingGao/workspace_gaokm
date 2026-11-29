@@ -96,6 +96,7 @@ def _t0_backtest_kwargs(body: T0BacktestRequest) -> Dict[str, Any]:
         "from_paper": from_paper,
         "codes": body.codes,
         "score_model_role": body.score_model_role,
+        "feature_set": body.feature_set,
     }
 
 @router.post("/api/quant/t0-backtest")

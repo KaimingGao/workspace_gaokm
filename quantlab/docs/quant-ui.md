@@ -546,14 +546,14 @@ OMS 级盘口布局仍禁止。
 **研究枢纽主区**
 
 - **概览**：四头选卡。不挂观察池滑条 /「重建并对齐」（在数据中心概览，写入同一份 `watching.json`）。不挂 ŷ_oo / ŷ_τc / 落地三卡。日线覆盖与分钟 Ready 不挂本页（数据中心日线 / 分钟线已有 Coverage · Ready）
-- **四头选卡**：概览 `.quant-desk-head-grid`（oo / τc / oo_rank / τc_rank）。卡右上是 Arm·R / Arm·L / Arm·T 下拉，替换原来的「双套」状态。选中一条臂后，这一头下面的拟合面板换成该臂的参数和版本。默认四头全开，点卡进单头聚焦，再点当前卡回到全开；点下拉不切换聚焦。τ30…90 不进选卡隐藏；日线 / 分钟写库在数据中心；概览不挂 path rail / 视图说明条（交易执行仍经页头 path / 侧栏）
+- **四头选卡**：概览 `.quant-desk-head-grid`（oo / τc / oo_rank / τc_rank）。卡右上是 Arm·R / Arm·L / Arm·T 下拉，替换原来的「双套」状态。选中一条臂后，这一头下面的拟合面板换成该臂的参数和版本。默认四头全开，点卡进单头聚焦，再点当前卡回到全开；点下拉不切换聚焦。日线 / 分钟写库在数据中心；概览不挂 path rail / 视图说明条（交易执行仍经页头 path / 侧栏）
 - **落地条**：对照/启用 · 关闭/回滚/导出/刷新簿/建议重估；探针
 - **模型臂**：概览卡右上角下拉选择 Arm·R / Arm·L / Arm·T，不再在四头下面挂臂徽章。缺省四头都是 Arm·T。选择写在 `live/yhat_hub/arms.json`，页面按这份记录直接画出，刷新不再先闪成 Arm·T。拟合调用所选工厂（`POST /api/quant/yhat-r|l|t/fit`），配置项跟该厂模型中心同一套且可改：Arm·T 是实验 / 数据 / 训练 / 模型，池子与模型中心同为双勾（大池、沪深300）；Arm·L 是数据（大池或沪深300）；Arm·R 再加 λ。运行台：排序头展示 Rank IC / ICIR / NDCG@30 / Top10% y；回归头展示 MSE / Rank IC / ICIR / 命中 / Top10% y。Arm·T 在运行台卡片下面另画训练损失（左轴步均 avg，底轴 step）和 Holdout（左轴 Rank IC，排序头右轴 NDCG@30，回归头右轴 MSE，底轴 epoch）。权重落在该厂版本。历史回测的四头读这份启用指针（研究套 `enabled.research`，执行套 `enabled.live`），按臂用 `load_factory_weights` 打分。没有启用版本或没有 `weights_ref` 的头不打分。ŷ_τ30…90 仍读套槽
-- **四头拟合卡**：ŷ_oo / ŷ_τc / ŷ_oo_rank / ŷ_τc_rank 复用工厂运行条（`.yhat-tf-run`）。每头的臂在概览卡下拉里选，换臂就换这一头的版本列表和参数组。卡底与模型中心同色。概览点一头只展开这一头。无「研究 | 执行」切换。按钮是「拟合研究」「拟合执行」。研究框、执行框各一行，行内是版本、启用、拟合。研究框与该臂模型中心共用同一列表：`GET /api/quant/yhat-r|l|t/versions`（`suite=research`，枢纽 `tau` 对应工厂 `tc`）。执行框不共用，只收 Holdout = 0：`suite=live`，只给 live。拟合执行把 Holdout 固定为 0，这条跑次不进模型中心、研究框和回测中心版本列表。拟合研究用表单 Holdout。选中一条只回放；点「启用」才把该条定为这一套的当前版本（研究套给定回测，执行套给定 live，`POST /api/quant/yhat-{arm}/versions/enable`）。研究套的启用指针与该臂模型中心同一条：模型中心列表读 `enabled_id`。列表右端，已启用的那条是圆点，其余是 ×，研究枢纽和模型中心都能删这条归档。不写套槽 LightGBM。历史回测页的这四头也不再读套槽，只认这里启用的版本和所选臂；ŷ_τc / ŷ_τc_rank 的 Arm·T 按开盘序列打分（本期训练只接受 09:30）。ŷ_τc / ŷ_τc_rank 的前缀滑条在数据区「前缀」行，靠右，替换原来的 09:30 文本。卡体是运行台，不展示因子表。ŷ_τ30…90 不进这张卡，仍是 Ridge / LightGBM 双后端
-- **各头卡**：ŷ_oo / ŷ_τc / ŷ_oo_rank / ŷ_τc_rank；ŷ_τ30…90 在实验记录下面
+- **四头拟合卡**：ŷ_oo / ŷ_τc / ŷ_oo_rank / ŷ_τc_rank 复用工厂运行条（`.yhat-tf-run`）。每头的臂在概览卡下拉里选，换臂就换这一头的版本列表和参数组。卡底与模型中心同色。概览点一头只展开这一头。无「研究 | 执行」切换。按钮是「拟合研究」「拟合执行」。研究框、执行框各一行，行内是版本、启用、拟合。研究框与该臂模型中心共用同一列表：`GET /api/quant/yhat-r|l|t/versions`（`suite=research`，枢纽 `tau` 对应工厂 `tc`）。执行框不共用，只收 Holdout = 0：`suite=live`，只给 live。拟合执行把 Holdout 固定为 0，这条跑次不进模型中心、研究框和回测中心版本列表。拟合研究用表单 Holdout。选中一条只回放；点「启用」才把该条定为这一套的当前版本（研究套给定回测，执行套给定 live，`POST /api/quant/yhat-{arm}/versions/enable`）。研究套的启用指针与该臂模型中心同一条：模型中心列表读 `enabled_id`。列表右端，已启用的那条是圆点，其余是 ×，研究枢纽和模型中心都能删这条归档。不写套槽 LightGBM。历史回测页的这四头也不再读套槽，只认这里启用的版本和所选臂；ŷ_τc / ŷ_τc_rank 的 Arm·T 按开盘序列打分（本期训练只接受 09:30）。ŷ_τc / ŷ_τc_rank 的前缀滑条在数据区「前缀」行，靠右，替换原来的 09:30 文本。卡体是运行台，不展示因子表。ŷ_τ30…90 不进这张卡
+- **各头卡**：ŷ_oo / ŷ_τc / ŷ_oo_rank / ŷ_τc_rank 在概览下面。未选中的头整段隐藏。滚动验证、公式试算在这四头下面；Horizon 概览和 ŷ_τ30…90 在公式试算下面
 - **ŷ_oo_rank**：单头 LambdaRank（样式对齐 ŷ_oo）；标签为日截面 **稠密名次**；鲁棒默认 truncation=30 / z±3 / min_leaf=50 / num_leaves=16 / L2=5；拟合固定全池（训练档下拉已下线）；过入场后买序按相对分；与 τc_rank 共用 `/replay` **rank 阈值**（限制 oo_rank / τc_rank 相对分，不是 y_oo / y_τc）。因子表 KPI **主看 Gate lift**（IC / ICIR / Rank IC 仅对照）。卡头若仍显示旧 Ridge：有同窗 LambdaRank 包则**重新启用研究**即可（不重训）；否则先拟合
 - **ŷ_τc_rank**：同协议（样式对齐 ŷ_τc）；**前缀滑条与 ŷ_τc 同组同步**（默认 09:30）；拟合固定全池；不进 fuse；进合成 rank_score；因子表 KPI 同 ŷ_oo_rank（Gate lift 主）
-- **ŷ_τ30…90**（`#quant-section-t30`…`t90`，在实验记录下面）：`P(窗收益>0)` 双 backend；Holdout AUC 择优；配方验证另见 `/yhat-hl` · `/yhat-ht`
+- **Horizon 概览**（`#quant-section-horizon`，在公式试算下面）：五张选卡 ŷ_τ30…90，卡右上是 Horizon·L / Horizon·T。点一张卡只展开这一头。拟合条对齐四头：研究版本 / 启用 / 拟合研究，执行版本 / 启用 / 拟合执行。Horizon·L 只拟合 LightGBM，不训 Ridge；Horizon·T 展开实验 / 数据 / 训练 / 模型，走 `POST /api/quant/yhat-ht/{head}/fit`。数据区顺序与 ŷ_τc 相同：池子、训练窗、Holdout、前缀。拟合研究的运行台和卡底写 Holdout AUC / Brier / Acc@0.5。拟合执行是全样本，运行台指标格留空、不画 Holdout 曲线，版本名也不写 AUC 或未过闸。刷新后若这头的任务还在跑，运行台回到拟合中，损失和 Holdout 曲线随轮询更新。启用钮与四头相同：所选已是当前版本时禁用；配方验证另见 `/yhat-hl` · `/yhat-ht`
 - **滚动验证**（`#quant-section-roll-gate`）：Walk-forward · **沪深300** lookback 900 · holdout 10×3 · ŷ>0.3% ∧ 当天名次 **<6**（1=最高）等权 · 回归/排序头跟枢纽当前臂（与调仓同一套，每折重训）· 每折落盘即显示 · 不写模型；蓝主按钮 + 上次执行时间；Job `roll-gate`
 
 ### `/yhat-t` · `/yhat-l` · `/yhat-r` 模型中心
@@ -580,8 +580,8 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 |--|--|--|
 | **结构** | 同窗 LightGBM（logistic），Holdout AUC | 盘中 α_τh 钟点近端序列 Transformer · BCE（open→τ 最近 L 步，默认 10），Holdout AUC / Brier；**cosine + warmup**（同 Arm·T；峰值 LR 见下行） |
 | **池子** | 大池 / 沪深300 单选 | 双勾选：只选沪深300 从头训；只选大池 / 链式预训练段 = **观察池全量**（对齐 Arm·T；勿用滑条≤300 的沪深300 前缀）；两套都选 = 大池预训练→沪深300 微调（峰值 LR 1e-3 / 1e-4） |
-| **API** | `/api/quant/t{N}-ridge` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}`（`train_stage=chain|pretrain`） |
-| **落盘** | 套槽 `t{N}_ridge_model*.json`（人审启用在枢纽） | `live/yhat_ht/{head}/last.json` + `versions/{head}/`（Holdout 归档、`.weights`；同 Arm·T） |
+| **API** | `/api/quant/t{N}-lgb` · Job `t{N}-lgb` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}`（`train_stage=chain|pretrain`） |
+| **落盘** | 套槽 `t{N}_lgb_model.json`（研究套 `t{N}_lgb_model_research.json`；人审启用在枢纽） | `live/yhat_ht/{head}/last.json` + `versions/{head}/`（Holdout 归档、`.weights`；同 Arm·T） |
 | **启用** | 研究枢纽套槽 | 工厂 `enabled` 指针（枢纽可写）；本页不铺「拟合执行」；τ* 臂选 Horizon·T 时消费启用权重 |
 | **缺 L1/L2** | 拟合只读；`materialize_required` → console「请先物化」 | 同左（`@consume_materialized`）；训期不做 L2 截面 z（特征包内已有 `z_*` 列） |
 | **运行台** | Job `log_tail` 回放建面板 / L1 / 训练；失败也刷 console | 同左；链式时预训练收束显示「预训练完成」，微调开始后回到「拟合中」；开局日志 `sched=cosine` |

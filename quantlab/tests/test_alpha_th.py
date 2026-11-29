@@ -172,11 +172,11 @@ def test_alpha_th_report_meta():
     assert m["n_alpha_th_features"] == 43
 
 def test_horizon_config_includes_ath():
-    from core.research.horizon_ridge import _horizon_ridge_config
+    from core.research.horizon_lgb_desk import _horizon_head_config
 
-    from core.research.horizon_ridge import T30_EXTRA_FIT_FEATURES
+    from core.research.horizon_lgb_desk import T30_EXTRA_FIT_FEATURES
 
-    cfg = _horizon_ridge_config("t30")
+    cfg = _horizon_head_config("t30")
     assert cfg["schema"] == "t30_ridge_v4"
     assert cfg["feature_pack"] == "alpha_τh"
     assert cfg["feature_pack_formula"] == "z_τh_* ∪ raw_ath_* ∪ z_τc path ∪ raw_atc 5/20"
@@ -191,7 +191,7 @@ def test_horizon_config_includes_ath():
     for name in T30_EXTRA_FIT_FEATURES:
         assert name in zf
     for head in ("t45", "t60", "t75", "t90"):
-        other = list(_horizon_ridge_config(head)["z_features"])
+        other = list(_horizon_head_config(head)["z_features"])
         assert len(other) == 100
         assert "z_τc_path_sign" in other
         assert "raw_atc_PRANK5" in other

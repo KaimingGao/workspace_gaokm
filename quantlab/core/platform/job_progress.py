@@ -87,27 +87,27 @@ _SLOT_STALE_POLICY: Dict[str, Dict[str, Any]] = {
     },
     # 满池 800 只建面板 + LightGBM 常 >15min；stuck_start 过短会误杀。
     # stale_sec：心跳停了才按 updated_at 回收；须 ≥ stuck_start。
-    "t30-ridge": {
+    "t30-lgb": {
         "stale_sec": 5400.0,
         "stuck_start_sec": 5400.0,
         "label": "ŷ_τ30 拟合",
     },
-    "t45-ridge": {
+    "t45-lgb": {
         "stale_sec": 5400.0,
         "stuck_start_sec": 5400.0,
         "label": "ŷ_τ45 拟合",
     },
-    "t60-ridge": {
+    "t60-lgb": {
         "stale_sec": 5400.0,
         "stuck_start_sec": 5400.0,
         "label": "ŷ_τ60 拟合",
     },
-    "t75-ridge": {
+    "t75-lgb": {
         "stale_sec": 5400.0,
         "stuck_start_sec": 5400.0,
         "label": "ŷ_τ75 拟合",
     },
-    "t90-ridge": {
+    "t90-lgb": {
         "stale_sec": 5400.0,
         "stuck_start_sec": 5400.0,
         "label": "ŷ_τ90 拟合",
@@ -169,6 +169,7 @@ _SLOT_STALE_POLICY: Dict[str, Dict[str, Any]] = {
         "label": "滚动验证",
     },
 }
+
 _DEFAULT_STALE_POLICY = {
     "stale_sec": 300.0,
     "stuck_start_sec": 240.0,
@@ -479,7 +480,12 @@ class JobProgress:
                             "error_code": result.get("error_code"),
                             "hint": result.get("hint"),
                         }
-                    elif slot_name.endswith("-ridge") or slot_name in (
+                    elif slot_name in (
+                        "t30-lgb",
+                        "t45-lgb",
+                        "t60-lgb",
+                        "t75-lgb",
+                        "t90-lgb",
                         "tau-lgb",
                         "oo-lgb",
                         "oo-rank",
@@ -945,6 +951,13 @@ class JobRegistry:
                 self._slots[key] = JobProgress(name=key, persist_path=persist_path)
             return self._slots[key]
 
+    def has(self, name: str) -> bool:
+        key = (name or "").strip()
+        if not key:
+            return False
+        with self._lock:
+            return key in self._slots
+
     def list_jobs(self) -> List[Dict[str, Any]]:
         with self._lock:
             return [s.get() for s in self._slots.values()]
@@ -970,11 +983,11 @@ class JobRegistry:
         for name in (
             "paper",
             "chat",
-            "t30-ridge",
-            "t45-ridge",
-            "t60-ridge",
-            "t75-ridge",
-            "t90-ridge",
+            "t30-lgb",
+            "t45-lgb",
+            "t60-lgb",
+            "t75-lgb",
+            "t90-lgb",
             "yhat-ht-t30",
             "yhat-ht-t45",
             "yhat-ht-t60",
@@ -1003,11 +1016,11 @@ try:
         MATERIALIZE_JOB_PATH,
         MINUTE_REFRESH_JOB_PATH,
         PAPER_JOB_PATH,
-        T30_RIDGE_JOB_PATH,
-        T45_RIDGE_JOB_PATH,
-        T60_RIDGE_JOB_PATH,
-        T75_RIDGE_JOB_PATH,
-        T90_RIDGE_JOB_PATH,
+        T30_LGB_JOB_PATH,
+        T45_LGB_JOB_PATH,
+        T60_LGB_JOB_PATH,
+        T75_LGB_JOB_PATH,
+        T90_LGB_JOB_PATH,
         YHAT_HT_T30_JOB_PATH,
         YHAT_HT_T45_JOB_PATH,
         YHAT_HT_T60_JOB_PATH,
@@ -1033,11 +1046,11 @@ try:
         "minute-refresh", persist_path=MINUTE_REFRESH_JOB_PATH
     )
     chat_job = job_registry.slot("chat", persist_path=CHAT_JOB_PATH)
-    t30_ridge_job = job_registry.slot("t30-ridge", persist_path=T30_RIDGE_JOB_PATH)
-    t45_ridge_job = job_registry.slot("t45-ridge", persist_path=T45_RIDGE_JOB_PATH)
-    t60_ridge_job = job_registry.slot("t60-ridge", persist_path=T60_RIDGE_JOB_PATH)
-    t75_ridge_job = job_registry.slot("t75-ridge", persist_path=T75_RIDGE_JOB_PATH)
-    t90_ridge_job = job_registry.slot("t90-ridge", persist_path=T90_RIDGE_JOB_PATH)
+    t30_lgb_job = job_registry.slot("t30-lgb", persist_path=T30_LGB_JOB_PATH)
+    t45_lgb_job = job_registry.slot("t45-lgb", persist_path=T45_LGB_JOB_PATH)
+    t60_lgb_job = job_registry.slot("t60-lgb", persist_path=T60_LGB_JOB_PATH)
+    t75_lgb_job = job_registry.slot("t75-lgb", persist_path=T75_LGB_JOB_PATH)
+    t90_lgb_job = job_registry.slot("t90-lgb", persist_path=T90_LGB_JOB_PATH)
     yhat_ht_t30_job = job_registry.slot(
         "yhat-ht-t30", persist_path=YHAT_HT_T30_JOB_PATH
     )
@@ -1068,11 +1081,11 @@ except Exception:  # noqa: BLE001 — best-effort 降级分支；不阻塞主流
     materialize_job = job_registry.slot("materialize-l1l2")
     minute_refresh_job = job_registry.slot("minute-refresh")
     chat_job = job_registry.slot("chat")
-    t30_ridge_job = job_registry.slot("t30-ridge")
-    t45_ridge_job = job_registry.slot("t45-ridge")
-    t60_ridge_job = job_registry.slot("t60-ridge")
-    t75_ridge_job = job_registry.slot("t75-ridge")
-    t90_ridge_job = job_registry.slot("t90-ridge")
+    t30_lgb_job = job_registry.slot("t30-lgb")
+    t45_lgb_job = job_registry.slot("t45-lgb")
+    t60_lgb_job = job_registry.slot("t60-lgb")
+    t75_lgb_job = job_registry.slot("t75-lgb")
+    t90_lgb_job = job_registry.slot("t90-lgb")
     yhat_ht_t30_job = job_registry.slot("yhat-ht-t30")
     yhat_ht_t45_job = job_registry.slot("yhat-ht-t45")
     yhat_ht_t60_job = job_registry.slot("yhat-ht-t60")

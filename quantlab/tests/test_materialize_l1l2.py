@@ -2088,7 +2088,7 @@ class HorizonL1StitchTests(unittest.TestCase):
         ) as build_panels:
             with self.assertRaises(MaterializeRequired) as ctx:
                 with materialized_consumer():
-                    svc._run_horizon_ridge_experiment(
+                    svc._run_horizon_lgb_experiment(
                         "t30",
                         watching_limit=2,
                         lookback=40,
@@ -2180,7 +2180,7 @@ class HorizonL1StitchTests(unittest.TestCase):
         ) as load_min:
             with self.assertRaises(MaterializeRequired) as ctx:
                 with materialized_consumer():
-                    svc._run_horizon_ridge_experiment(
+                    svc._run_horizon_lgb_experiment(
                         "t30",
                         watching_limit=2,
                         lookback=40,
@@ -2249,7 +2249,7 @@ class HorizonL1StitchTests(unittest.TestCase):
         ) as build_panels:
             with self.assertRaises(MaterializeRequired) as ctx:
                 with materialized_consumer():
-                    svc._run_horizon_ridge_experiment(
+                    svc._run_horizon_lgb_experiment(
                         "t30",
                         watching_limit=len(codes),
                         lookback=40,
@@ -2342,13 +2342,13 @@ class HorizonL1StitchTests(unittest.TestCase):
         ), mock.patch(
             "core.store.load_minute_cache",
         ) as load_min, mock.patch(
-            "core.research.horizon_ridge.enrich_horizon_raw_panels",
+            "core.research.horizon_lgb_desk.enrich_horizon_raw_panels",
             side_effect=lambda h, raw, **kw: list(raw),
         ), mock.patch(
             "core.research.horizon_l1.sync_horizon_head_panel",
             return_value=True,
         ), mock.patch(
-            "core.research.horizon_ridge.prepare_horizon_compact",
+            "core.research.horizon_lgb_desk.prepare_horizon_compact",
             return_value={
                 "compact": {"X": None},
                 "live_hm": "11:00",
@@ -2356,21 +2356,21 @@ class HorizonL1StitchTests(unittest.TestCase):
                 "head": "t30",
             },
         ), mock.patch(
-            "core.research.horizon_ridge.fit_horizon_lgb_report",
+            "core.research.horizon_lgb_desk.fit_horizon_lgb_report",
             return_value=dict(dual),
         ), mock.patch(
-            "core.research.horizon_ridge.save_ridge_last_report",
+            "core.research.horizon_lgb_desk.save_lgb_last_report",
         ), mock.patch(
-            "core.research.horizon_ridge.ridge_model_path",
+            "core.research.horizon_lgb_desk.lgb_model_path",
             return_value="/tmp/t30.json",
         ), mock.patch(
-            "core.research.horizon_ridge.load_ridge_model",
+            "core.research.horizon_lgb_desk.load_lgb_model",
             return_value=None,
         ), mock.patch(
             "quant.services.quant_service_factors._attach_ridge_role_flags",
             side_effect=lambda r, *a, **k: r,
         ):
-            out = svc._run_horizon_ridge_experiment(
+            out = svc._run_horizon_lgb_experiment(
                 "t30",
                 watching_limit=2,
                 lookback=40,

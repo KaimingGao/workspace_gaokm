@@ -258,13 +258,16 @@ def resolve_tree_engine(return_model: Optional[Dict[str, Any]]) -> Optional[str]
     """树引擎名（仅 lightgbm）。
 
     包级择优 ``backend=tree`` ≠ 引擎名。晋级曾把 ``return_model.backend`` 误写成
-    ``tree``，推理若只认 ``lightgbm`` 会整头空分；此处把 tree/lgb/空+booster 归一。
+    ``tree`` 或 ``ridge``，推理若只认 ``lightgbm`` 会整头空分；有 booster、
+    无系数时把 tree/lgb/ridge/空 归一成 lightgbm。
     """
     rm = return_model if isinstance(return_model, dict) else {}
     eng = str(rm.get("backend") or "").strip().lower()
+    booster = isinstance(rm.get("booster"), dict)
+    coef = isinstance(rm.get("coefficients"), dict)
     if eng in ("lightgbm", "lgb"):
         return "lightgbm"
-    if eng in ("tree", "") and isinstance(rm.get("booster"), dict):
+    if booster and not coef and eng in ("tree", "ridge", ""):
         return "lightgbm"
     if eng == "tree":
         return "lightgbm"
@@ -571,8 +574,6 @@ def persist_tree_model_doc(
         "note": note or f"{head}_tree promote",
         "return_model": rm,
         "oos": report.get("oos"),
-        "ridge_oos": report.get("ridge_oos"),
-        "delta_vs_ridge": report.get("delta_vs_ridge"),
         "sample_count": report.get("sample_count"),
         "stock_count": report.get("stock_count"),
         "schema": report.get("schema"),
@@ -675,17 +676,17 @@ def predict_tree_from_features(
 
 def _horizon_tree_config(head: str) -> Dict[str, Any]:
     """按 head 解析树头训练所需的 horizon 特定配置。"""
-    from core.research.horizon_ridge import _horizon_ridge_config
+    from core.research.horizon_lgb_desk import _horizon_head_config
 
     h = str(head or "").strip().lower()
     if h not in HORIZON_TREE_HEADS:
         raise ValueError(f"unsupported horizon tree head: {head!r}")
-    ridge_cfg = _horizon_ridge_config(h)
-    num = ridge_cfg["num"]
-    z_features = ridge_cfg["z_features"]
-    relabel_fn = ridge_cfg["relabel_fn"]
-    train_tau_grid = ridge_cfg["train_tau_grid"]
-    offsets = ridge_cfg["offsets"]
+    head_cfg = _horizon_head_config(h)
+    num = head_cfg["num"]
+    z_features = head_cfg["z_features"]
+    relabel_fn = head_cfg["relabel_fn"]
+    train_tau_grid = head_cfg["train_tau_grid"]
+    offsets = head_cfg["offsets"]
     return {
         "head": h,
         "num": num,
@@ -703,7 +704,6 @@ def fit_horizon_tree_report(
     head: str,
     stock_bars: Sequence[Dict[str, Any]],
     *,
-    ridge_lambda: float = 1.0,
     min_history: int = 12,
     gap_trigger_pct: float = 2.0,
     theme_boost: float = 1.5,
@@ -719,22 +719,19 @@ def fit_horizon_tree_report(
     enriched_panels: Optional[Sequence[Dict[str, Any]]] = None,
     compact_panel: Optional[Dict[str, Any]] = None,
     calendar_dates: Optional[Sequence[str]] = None,
-    skip_ridge_baseline: bool = False,
     num_threads: Optional[int] = None,
 ) -> Dict[str, Any]:
     """按 head 拟合 horizon 树头。不写 live / 研究套模型。
 
     ``enriched_panels``：预建面板（入模前折 float64）。
     ``compact_panel``：已折好的紧凑矩阵（优先）。
-    ``skip_ridge_baseline``：Horizon·L 只训 LightGBM 时跳过树内 Ridge OOS。
     ``num_threads``：LightGBM 线程；默认 ``resolve_lgb_num_threads()``。
     """
     import time
 
     import numpy as np
 
-    from core.research.horizon_compact import compact_subset
-    from core.research.horizon_ridge import prepare_horizon_compact
+    from core.research.horizon_lgb_desk import prepare_horizon_compact
     from core.research.tc_model import _theme_counts
     from core.signal.factors.z_th import Z_TH_FIT_DROP_ALIASES
     from core.research.horizon_lgb import (
@@ -742,9 +739,7 @@ def fit_horizon_tree_report(
         DEFAULT_MAX_DEPTH,
         DEFAULT_N_ESTIMATORS,
         DEFAULT_SUBSAMPLE,
-        _delta_oos,
         _fit_lightgbm,
-        _fit_ridge_oos,
         _importance_rows,
         _horizon_lgb_hyper,
         _lgb_train_kwargs,
@@ -772,7 +767,7 @@ def fit_horizon_tree_report(
     head_label = cfg["head_label"]
     target = cfg["target"]
     offsets = cfg["offsets"]
-    tree_z_features = tuple(z_features)  # 与 Ridge 同 X（alpha_τh）
+    tree_z_features = tuple(z_features)  # 与套槽同 X（alpha_τh）
 
     from core.research.horizon_prob import binary_labels
     from core.research.tau_panel import theme_sample_weights
@@ -818,7 +813,7 @@ def fit_horizon_tree_report(
         attach_holdout_meta,
         calendar_dates_from_stock_bars,
         refuse_insufficient_holdout,
-        resolve_ridge_split,
+        resolve_holdout_split,
     )
 
     try:
@@ -830,7 +825,7 @@ def fit_horizon_tree_report(
         if calendar_dates is not None
         else calendar_dates_from_stock_bars(stock_bars)
     )
-    train_idx, test_idx, split_meta = resolve_ridge_split(
+    train_idx, test_idx, split_meta = resolve_holdout_split(
         dates,
         holdout_trading_days=hold_n,
         calendar_dates=cal,
@@ -840,7 +835,6 @@ def fit_horizon_tree_report(
         blocked_split["task"] = f"{h}_tree"
         return blocked_split
     feat_names = [k for k in tree_z_features if k not in Z_TH_FIT_DROP_ALIASES]
-    ridge_feat_names = [k for k in z_features if k not in Z_TH_FIT_DROP_ALIASES]
     ys_tr = [ys[i] for i in train_idx]
     ys_te = [ys[i] for i in test_idx]
     metas_tr = [metas[i] for i in train_idx]
@@ -997,40 +991,7 @@ def fit_horizon_tree_report(
         target=target,
     )
 
-    t_ridge0 = time.perf_counter()
-    ridge_preds: List[Optional[float]] = []
-    if skip_ridge_baseline:
-        # 双训：Ridge 腿已产出 OOS，树内不再 compact_subset + 重训
-        ridge_preds = [None] * len(ys_te)
-    else:
-        xs_tr, _, _, _ = compact_subset(compact, train_idx, names=ridge_feat_names)
-        xs_te, _, _, _ = compact_subset(compact, test_idx, names=ridge_feat_names)
-        ridge_fit, ridge_preds = _fit_ridge_oos(
-            xs_tr,
-            ys_tr,
-            xs_te,
-            ys_te,
-            metas_tr,
-            ridge_feat_names,
-            ridge_lambda=ridge_lambda,
-            theme_boost=theme_boost,
-            use_theme_weights=use_theme_weights,
-            kind="prob",
-            dates_tr=groups_tr,
-            dates_te=groups_te,
-        )
-    ridge_s = round(time.perf_counter() - t_ridge0, 2)
     oos_boost = _oos_pack(boost_preds, ys_te, metas_te, use_minute=True, kind="prob")
-    if skip_ridge_baseline:
-        oos_ridge = {}
-    elif not ridge_fit.get("success"):
-        oos_ridge = {
-            "success": False,
-            "error": ridge_fit.get("error") or "ridge baseline failed",
-        }
-        ridge_preds = []
-    else:
-        oos_ridge = _oos_pack(ridge_preds, ys_te, metas_te, use_minute=True, kind="prob")
     oos_boost.update(
         {
             "n_train": len(ys_tr),
@@ -1047,12 +1008,6 @@ def fit_horizon_tree_report(
             "l2_rows_dropped": l2_rows_dropped,
         }
     )
-    if oos_ridge:
-        oos_ridge["n_train"] = len(ys_tr)
-        oos_ridge["n_test"] = len(ys_te)
-        oos_ridge["holdout_trading_days"] = hold_n
-        oos_ridge["target"] = target
-
     from core.signal.factors.alpha_th import alpha_th_report_meta
 
     n_ath = sum(1 for k in feat_names if str(k).startswith("raw_ath_"))
@@ -1067,7 +1022,7 @@ def fit_horizon_tree_report(
             ys_spec["feature_pack"] = pack_meta["feature_pack"]
             ys_spec["feature_pack_formula"] = pack_meta["feature_pack_formula"]
             return_model["y_spec"] = ys_spec
-        from core.research.horizon_ridge import stamp_t30_feature_pack
+        from core.research.horizon_lgb_desk import stamp_t30_feature_pack
 
         stamp_t30_feature_pack(return_model)
 
@@ -1093,24 +1048,17 @@ def fit_horizon_tree_report(
         "timing": {
             "panel_s": panel_s,
             "tree_s": tree_s,
-            "ridge_s": ridge_s,
             "fit_s": round(time.perf_counter() - t0, 2),
         },
         "feature_names": list(feat_names),
-        "ridge_feature_names": list(ridge_feat_names),
         "feature_importance": _importance_rows(feat_names, gain),
         "tree_return_model": return_model,
         "oos": oos_boost,
-        "ridge_oos": oos_ridge or None,
-        "delta_vs_ridge": (
-            None if skip_ridge_baseline else _delta_oos(oos_boost, oos_ridge)
-        ),
-        "skip_ridge_baseline": bool(skip_ridge_baseline),
         "live_hook": False,
         "backtest_hook": True,
         "persisted": {"success": False, "skipped": True, "reason": "fit_only"},
         "note": (
-            f"ŷ_τ{num}_tree：X 与 Ridge 同包（alpha_τh）；"
+            f"ŷ_τ{num}_tree：X 为 alpha_τh；"
             f"正式路径由 fit_horizon_lgb_report 调用（仅 LightGBM）。"
         ),
     }

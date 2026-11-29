@@ -815,83 +815,77 @@ const HORIZON_COMPACT_SPEC = {
     hasTerms: hasT30FormulaTerms,
     realKeys: ["y_t30_realized", "t30_realized"],
     specKeys: ["y_spec_τ30", "y_spec_t30"],
-    formula: "mean(price[τ+25m],price[τ+30m],price[τ+35m])/price[τ]−1",
     label: "I(mean(price(τ⊕25/30/35))/price(τ)−1 > 0)",
     realLabel: "真实 τ⊕25/30/35均",
-    hero: "ŷ_τ30 · P(窗>0)",
-    layer: "t30",
   },
   t45: {
     resolve: resolveYT45Score,
     hasTerms: hasT45FormulaTerms,
     realKeys: ["y_t45_realized", "t45_realized"],
     specKeys: ["y_spec_τ45", "y_spec_t45"],
-    formula: "mean(price[τ+40m],price[τ+45m],price[τ+50m])/price[τ]−1",
     label: "I(mean(price(τ⊕40/45/50))/price(τ)−1 > 0)",
     realLabel: "真实 τ⊕40/45/50均",
-    hero: "ŷ_τ45 · P(窗>0)",
-    layer: "t45",
   },
   t60: {
     resolve: resolveYT60Score,
     hasTerms: hasT60FormulaTerms,
     realKeys: ["y_t60_realized", "t60_realized"],
     specKeys: ["y_spec_τ60", "y_spec_t60"],
-    formula: "mean(price[τ+55m],price[τ+60m],price[τ+65m])/price[τ]−1",
     label: "I(mean(price(τ⊕55/60/65))/price(τ)−1 > 0)",
     realLabel: "真实 τ⊕55/60/65均",
-    hero: "ŷ_τ60 · P(窗>0)",
-    layer: "t60",
   },
   t75: {
     resolve: resolveYT75Score,
     hasTerms: hasT75FormulaTerms,
     realKeys: ["y_t75_realized", "t75_realized"],
     specKeys: ["y_spec_τ75", "y_spec_t75"],
-    formula: "mean(price[τ+70m],price[τ+75m],price[τ+80m])/price[τ]−1",
     label: "I(mean(price(τ⊕70/75/80))/price(τ)−1 > 0)",
     realLabel: "真实 τ⊕70/75/80均",
-    hero: "ŷ_τ75 · P(窗>0)",
-    layer: "t75",
   },
   t90: {
     resolve: resolveYT90Score,
     hasTerms: hasT90FormulaTerms,
     realKeys: ["y_t90_realized", "t90_realized"],
     specKeys: ["y_spec_τ90", "y_spec_t90"],
-    formula: "mean(price[τ+85m],price[τ+90m],price[τ+95m])/price[τ]−1",
     label: "I(mean(price(τ⊕85/90/95))/price(τ)−1 > 0)",
     realLabel: "真实 τ⊕85/90/95均",
-    hero: "ŷ_τ90 · P(窗>0)",
-    layer: "t90",
   },
 };
 
-/** ŷ_τ* tip：启用套是 tree（LightGBM）还是 Ridge。 */
-function horizonTipBackendLabel(raw, head) {
-  const expl = formulaExpl(raw, head);
-  const role = String((expl && expl.model_role) || "").toLowerCase();
-  if (role === "tree" || role === "lightgbm" || role === "lgb") return "LightGBM";
-  const srcKeys = [
-    `y_τ${String(head || "").replace(/^t/, "")}_source`,
-    `y_${head}_source`,
-  ];
-  for (const k of srcKeys) {
-    const s = String((raw && raw[k]) || "").toLowerCase();
-    if (s === "tree" || s === "lightgbm" || s === "lgb") return "LightGBM";
+function horizonHeadSource(raw, head) {
+  if (!raw) return "";
+  const num = String(head || "").replace(/^t/i, "");
+  const keys = [`y_τ${num}_source`, `y_t${num}_source`, `y_${head}_source`];
+  for (const k of keys) {
+    const s = String(raw[k] || "").trim().toLowerCase();
+    if (s) return s;
   }
-  return "logistic Ridge";
+  return "";
 }
 
-/** ŷ_τ* 列 tip：P(窗收益>0)；Ridge 或 LightGBM（pred_contrib）。 */
+function horizonTipIsTransformer(raw, head) {
+  return horizonHeadSource(raw, head).startsWith("horizon_t");
+}
+
+/** ŷ_τ30…90 tip：臂 T 标 Horizon·T；套槽 LightGBM 才标 pred_contrib。 */
+function horizonTipBackendLabel(raw, head) {
+  return horizonTipIsTransformer(raw, head) ? "Horizon·T" : "LightGBM";
+}
+
+function horizonFormulaSection(raw, key) {
+  if (horizonTipIsTransformer(raw, key)) return "";
+  return formatFormulaTermsSection(raw, { key });
+}
+
+/** ŷ_τ* 列 tip：与调仓 y_τc 同构（短名 + 概率 + 一行口径）。LightGBM 另附 pred_contrib。 */
 function formatCompactHorizonProbTip(raw, head) {
   const spec = HORIZON_COMPACT_SPEC[head];
   if (!spec) return "";
   const fit = spec.resolve(raw);
   const fitTxt = fit == null ? "—" : fmtHorizonProb(fit);
   const tau = formatTauClockLabel(raw);
-  const hasTerms = spec.hasTerms(raw);
-  const feat = (raw && raw.features_tau) || {};
+  const transformer = horizonTipIsTransformer(raw, head);
+  const hasTerms = spec.hasTerms(raw) && !transformer;
   let real = null;
   for (const k of spec.realKeys) {
     const v = raw && raw[k];
@@ -910,64 +904,38 @@ function formatCompactHorizonProbTip(raw, head) {
       ? `I((${specObj.formula})>0)`
       : specObj.formula) ||
     spec.label;
-  const rows = [];
+  const num = String(head || "").replace(/^t/i, "");
+  const solverHint = hasTerms
+    ? "LightGBM · pred_contrib"
+    : horizonTipBackendLabel(raw, head);
+  const hint = `ŷ_τ${num} · τ=${escapeText(tau)} · ${escapeText(String(ySpec))} · ${escapeText(solverHint)}`;
+  const line = (k, v, cls) =>
+    `<div class="score-layer-row"><span>${escapeText(k)}</span><span class="num${
+      cls ? ` ${cls}` : ""
+    }">${v}</span></div>`;
+  const rows = [
+    line("口径", escapeText(String(ySpec))),
+    line("模型", escapeText(solverHint)),
+  ];
   if (real != null) {
     const agree =
       fit != null ? ((fit > 0.5) === (real > 0) ? "同号" : "异号") : "";
     rows.push(
-      `<div class="score-layer-row"><span>${escapeText(spec.realLabel)}</span>` +
-        `<span class="num ${signCls(real)}">${escapeText(fmtSigned(real, 3))}%${
-          agree ? ` · ${agree}` : ""
-        }</span></div>`
+      line(
+        spec.realLabel,
+        `${escapeText(fmtSigned(real, 3))}%${agree ? ` · ${agree}` : ""}`,
+        signCls(real)
+      )
     );
   }
-  const gap = raw && resolveGapPct(raw);
-  if (gap != null && Number.isFinite(Number(gap))) {
-    rows.push(
-      `<div class="score-layer-row"><span>跳空缺口</span>` +
-        `<span class="num ${signCls(gap)}">${escapeText(
-          fmtSigned(Number(gap), 2)
-        )}%</span></div>`
-    );
-  }
-  if (!hasTerms) {
-    for (const [k, label] of Object.entries(TAU_FEAT_LABELS)) {
-      if (k === "gap_pct") continue;
-      const v = feat[k];
-      if (v == null || v === "") continue;
-      if (typeof v === "boolean") {
-        rows.push(
-          `<div class="score-layer-row"><span>${escapeText(label)}</span><span>${
-            v ? "是" : "否"
-          }</span></div>`
-        );
-        continue;
-      }
-      const n = Number(v);
-      const txt = Number.isFinite(n) ? fmtSigned(n, 2) : String(v);
-      rows.push(
-        `<div class="score-layer-row"><span>${escapeText(label)}</span><span class="num ${
-          Number.isFinite(n) ? signCls(n) : ""
-        }">${escapeText(txt)}</span></div>`
-      );
-    }
-  }
-  const backendLbl = horizonTipBackendLabel(raw, head);
-  const solverHint =
-    backendLbl === "LightGBM" ? "LightGBM · pred_contrib" : "logistic Ridge";
-  const hint = hasTerms
-    ? `τ=${escapeText(tau)} · ${escapeText(String(ySpec))} · ${escapeText(solverHint)} · 做 T 进 ŷ_τw 票`
-    : `τ=${escapeText(tau)} · ${escapeText(String(ySpec))} · 做 T 进 ŷ_τw 票，不单独选向`;
   return (
-    `<div class="score-layer score-layer-${spec.layer}">` +
+    `<div class="score-layer score-layer-eod">` +
     `<div class="score-layer-head">` +
-    `<div class="score-hero-label">${escapeText(spec.hero)}</div>` +
+    `<div class="score-hero-label">y_τ${num}</div>` +
     `<div class="score-hero-value ${probCls(fit)}">${escapeText(fitTxt)}</div>` +
     `</div>` +
     `<div class="score-hero-hint">${hint}</div>` +
-    (rows.length
-      ? `<div class="score-layer-compose">${rows.join("")}</div>`
-      : "") +
+    `<div class="score-layer-compose">${rows.join("")}</div>` +
     `</div>`
   );
 }
@@ -1067,7 +1035,7 @@ function formatCompactTWTip(raw) {
   return (
     `<div class="score-layer score-layer-tw">` +
     `<div class="score-layer-head">` +
-    `<div class="score-hero-label">ŷ_τw · 窗口</div>` +
+    `<div class="score-hero-label">y_τw</div>` +
     `<div class="score-hero-value ${signCls(fit)}">${escapeText(fitTxt)}</div>` +
     `</div>` +
     `<div class="score-hero-hint">${hint}</div>` +
@@ -2681,7 +2649,7 @@ export function createScoreTooltipController() {
     if (tipMode === "t30") {
       const parts = [
         formatCompactT30Tip(raw),
-        formatFormulaTermsSection(raw, { key: "t30" }),
+        horizonFormulaSection(raw, "t30"),
       ].filter(Boolean);
       showCompactScoreTip(cell, parts.join(""), { sticky });
       return;
@@ -2690,7 +2658,7 @@ export function createScoreTooltipController() {
     if (tipMode === "t45") {
       const parts = [
         formatCompactT45Tip(raw),
-        formatFormulaTermsSection(raw, { key: "t45" }),
+        horizonFormulaSection(raw, "t45"),
       ].filter(Boolean);
       showCompactScoreTip(cell, parts.join(""), { sticky });
       return;
@@ -2699,7 +2667,7 @@ export function createScoreTooltipController() {
     if (tipMode === "t60") {
       const parts = [
         formatCompactT60Tip(raw),
-        formatFormulaTermsSection(raw, { key: "t60" }),
+        horizonFormulaSection(raw, "t60"),
       ].filter(Boolean);
       showCompactScoreTip(cell, parts.join(""), { sticky });
       return;
@@ -2708,7 +2676,7 @@ export function createScoreTooltipController() {
     if (tipMode === "t75") {
       const parts = [
         formatCompactT75Tip(raw),
-        formatFormulaTermsSection(raw, { key: "t75" }),
+        horizonFormulaSection(raw, "t75"),
       ].filter(Boolean);
       showCompactScoreTip(cell, parts.join(""), { sticky });
       return;
@@ -2717,7 +2685,7 @@ export function createScoreTooltipController() {
     if (tipMode === "t90") {
       const parts = [
         formatCompactT90Tip(raw),
-        formatFormulaTermsSection(raw, { key: "t90" }),
+        horizonFormulaSection(raw, "t90"),
       ].filter(Boolean);
       showCompactScoreTip(cell, parts.join(""), { sticky });
       return;

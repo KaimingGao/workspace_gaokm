@@ -1,6 +1,6 @@
 """量化研究台 API — factor research。"""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
@@ -13,11 +13,11 @@ from web.schemas import (
     FactorOlsPoolRequest,
     OoRankRequest,
     TcRankRequest,
-    T30RidgeRequest,
-    T45RidgeRequest,
-    T60RidgeRequest,
-    T75RidgeRequest,
-    T90RidgeRequest,
+    T30LgbRequest,
+    T45LgbRequest,
+    T60LgbRequest,
+    T75LgbRequest,
+    T90LgbRequest,
     YhatHtEnableRequest,
     YhatHtFitRequest,
     TcLgbRequest,
@@ -445,18 +445,17 @@ def quant_research_universe_rebuild_and_reconcile() -> Dict[str, Any]:
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.post("/api/quant/t30-ridge")
+@router.post("/api/quant/t30-lgb")
 
-def quant_t30_ridge(body: T30RidgeRequest) -> Dict[str, Any]:
+def quant_t30_lgb(body: T30LgbRequest) -> Dict[str, Any]:
     """ŷ_τ30：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
 
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t30-ridge``。
+    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t30-lgb``。
     """
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
         feature_set=body.feature_set,
-        ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
         tau_hm=body.tau_hm,
@@ -470,32 +469,31 @@ def quant_t30_ridge(body: T30RidgeRequest) -> Dict[str, Any]:
     )
     try:
         if body.persist or body.sync:
-            return deps.quant.run_t30_ridge_experiment(**kwargs)
-        return deps.quant.start_t30_ridge_job(**kwargs)
+            return deps.quant.run_t30_lgb_experiment(**kwargs)
+        return deps.quant.start_t30_lgb_job(**kwargs)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.get("/api/quant/t30-ridge/model")
+@router.get("/api/quant/t30-lgb/model")
 
-def quant_t30_ridge_model() -> Dict[str, Any]:
+def quant_t30_lgb_model() -> Dict[str, Any]:
     """读取已 promote 的 ŷ_τ30 模型（若有）。"""
     try:
-        return deps.quant.get_t30_ridge_model()
+        return deps.quant.get_t30_lgb_model()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.post("/api/quant/t45-ridge")
+@router.post("/api/quant/t45-lgb")
 
-def quant_t45_ridge(body: T45RidgeRequest) -> Dict[str, Any]:
+def quant_t45_lgb(body: T45LgbRequest) -> Dict[str, Any]:
     """ŷ_τ45：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
 
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t45-ridge``。
+    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t45-lgb``。
     """
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
         feature_set=body.feature_set,
-        ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
         tau_hm=body.tau_hm,
@@ -509,32 +507,31 @@ def quant_t45_ridge(body: T45RidgeRequest) -> Dict[str, Any]:
     )
     try:
         if body.persist or body.sync:
-            return deps.quant.run_t45_ridge_experiment(**kwargs)
-        return deps.quant.start_t45_ridge_job(**kwargs)
+            return deps.quant.run_t45_lgb_experiment(**kwargs)
+        return deps.quant.start_t45_lgb_job(**kwargs)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.get("/api/quant/t45-ridge/model")
+@router.get("/api/quant/t45-lgb/model")
 
-def quant_t45_ridge_model() -> Dict[str, Any]:
+def quant_t45_lgb_model() -> Dict[str, Any]:
     """读取已 promote 的 ŷ_τ45 模型（若有）。"""
     try:
-        return deps.quant.get_t45_ridge_model()
+        return deps.quant.get_t45_lgb_model()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.post("/api/quant/t60-ridge")
+@router.post("/api/quant/t60-lgb")
 
-def quant_t60_ridge(body: T60RidgeRequest) -> Dict[str, Any]:
+def quant_t60_lgb(body: T60LgbRequest) -> Dict[str, Any]:
     """ŷ_τ60：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
 
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t60-ridge``。
+    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t60-lgb``。
     """
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
         feature_set=body.feature_set,
-        ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
         tau_hm=body.tau_hm,
@@ -548,32 +545,31 @@ def quant_t60_ridge(body: T60RidgeRequest) -> Dict[str, Any]:
     )
     try:
         if body.persist or body.sync:
-            return deps.quant.run_t60_ridge_experiment(**kwargs)
-        return deps.quant.start_t60_ridge_job(**kwargs)
+            return deps.quant.run_t60_lgb_experiment(**kwargs)
+        return deps.quant.start_t60_lgb_job(**kwargs)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.get("/api/quant/t60-ridge/model")
+@router.get("/api/quant/t60-lgb/model")
 
-def quant_t60_ridge_model() -> Dict[str, Any]:
+def quant_t60_lgb_model() -> Dict[str, Any]:
     """读取已 promote 的 ŷ_τ60 模型（若有）。"""
     try:
-        return deps.quant.get_t60_ridge_model()
+        return deps.quant.get_t60_lgb_model()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.post("/api/quant/t75-ridge")
+@router.post("/api/quant/t75-lgb")
 
-def quant_t75_ridge(body: T75RidgeRequest) -> Dict[str, Any]:
+def quant_t75_lgb(body: T75LgbRequest) -> Dict[str, Any]:
     """ŷ_τ75：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
 
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t75-ridge``。
+    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t75-lgb``。
     """
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
         feature_set=body.feature_set,
-        ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
         tau_hm=body.tau_hm,
@@ -587,32 +583,31 @@ def quant_t75_ridge(body: T75RidgeRequest) -> Dict[str, Any]:
     )
     try:
         if body.persist or body.sync:
-            return deps.quant.run_t75_ridge_experiment(**kwargs)
-        return deps.quant.start_t75_ridge_job(**kwargs)
+            return deps.quant.run_t75_lgb_experiment(**kwargs)
+        return deps.quant.start_t75_lgb_job(**kwargs)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.get("/api/quant/t75-ridge/model")
+@router.get("/api/quant/t75-lgb/model")
 
-def quant_t75_ridge_model() -> Dict[str, Any]:
+def quant_t75_lgb_model() -> Dict[str, Any]:
     """读取已 promote 的 ŷ_τ75 模型（若有）。"""
     try:
-        return deps.quant.get_t75_ridge_model()
+        return deps.quant.get_t75_lgb_model()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.post("/api/quant/t90-ridge")
+@router.post("/api/quant/t90-lgb")
 
-def quant_t90_ridge(body: T90RidgeRequest) -> Dict[str, Any]:
+def quant_t90_lgb(body: T90LgbRequest) -> Dict[str, Any]:
     """ŷ_τ90：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
 
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t90-ridge``。
+    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t90-lgb``。
     """
     kwargs = dict(
         lookback=body.lookback,
         watching_limit=body.watching_limit,
         feature_set=body.feature_set,
-        ridge_lambda=body.ridge_lambda,
         gap_trigger_pct=body.gap_trigger_pct,
         minute_period=body.minute_period,
         tau_hm=body.tau_hm,
@@ -626,17 +621,17 @@ def quant_t90_ridge(body: T90RidgeRequest) -> Dict[str, Any]:
     )
     try:
         if body.persist or body.sync:
-            return deps.quant.run_t90_ridge_experiment(**kwargs)
-        return deps.quant.start_t90_ridge_job(**kwargs)
+            return deps.quant.run_t90_lgb_experiment(**kwargs)
+        return deps.quant.start_t90_lgb_job(**kwargs)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
-@router.get("/api/quant/t90-ridge/model")
+@router.get("/api/quant/t90-lgb/model")
 
-def quant_t90_ridge_model() -> Dict[str, Any]:
+def quant_t90_lgb_model() -> Dict[str, Any]:
     """读取已 promote 的 ŷ_τ90 模型（若有）。"""
     try:
-        return deps.quant.get_t90_ridge_model()
+        return deps.quant.get_t90_lgb_model()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -757,12 +752,12 @@ def quant_yhat_ht_delete_version(
 
 @router.delete("/api/quant/yhat-hl/{head}/versions")
 def quant_yhat_hl_delete_version(head: str) -> Dict[str, Any]:
-    """删 Horizon·L 研究草稿（``{head}_ridge_last_report.json``）；不动 live。"""
+    """删 Horizon·L 研究草稿（``{head}_lgb_last_report.json``）；不动 live。"""
     h = str(head or "").strip().lower()
     if h not in _YHATH_HT_HEADS:
         raise HTTPException(status_code=404, detail=f"unknown head: {head}")
     try:
-        return deps.quant.delete_horizon_ridge_last(h)
+        return deps.quant.delete_horizon_lgb_last(h)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -903,17 +898,5 @@ def quant_research_task(body: ResearchTaskRequest) -> Dict[str, Any]:
     """按注册表跑一个研究头，并写入实验记录。"""
     try:
         return deps.quant.run_research_task(body.head, **(body.params or {}))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
-
-@router.get("/api/quant/experiments")
-
-def quant_experiments(
-    model_type: Optional[str] = None,
-    limit: int = 50,
-) -> Dict[str, Any]:
-    """列出实验追踪器中的实验记录。"""
-    try:
-        return deps.quant.list_experiments(model_type=model_type, limit=limit)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e

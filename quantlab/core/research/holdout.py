@@ -399,6 +399,14 @@ def split_by_holdout_days(
     return train_idx, test_idx, meta
 
 
+def resolve_holdout_split(
+    *args: Any,
+    **kwargs: Any,
+) -> Tuple[List[int], List[int], Dict[str, Any]]:
+    """Holdout 切分。``resolve_ridge_split`` 是旧名。"""
+    return resolve_ridge_split(*args, **kwargs)
+
+
 def resolve_ridge_split(
     dates: Sequence[str],
     *,

@@ -1,6 +1,7 @@
 """底仓做 T 回测（仅 5m 第一触达；已删除日线模拟）。"""
 
 
+import functools
 import logging
 
 logger = logging.getLogger(__name__)
@@ -214,6 +215,18 @@ def _slot_round_tally(day: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+def _enter_ht_row_cache(fn):
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        from core.t0.score_policy import ht_row_cache_pass
+
+        with ht_row_cache_pass():
+            return fn(*args, **kwargs)
+
+    return wrapped
+
+
+@_enter_ht_row_cache
 def backtest_t0_on_bars(
     bars: List[dict],
     *,

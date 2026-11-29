@@ -391,7 +391,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("quant-tau-lgb-persist-research", panel)
         self.assertNotIn("quant-tc-rank-persist-research", panel)
         self.assertIn("quant-oo-rank-persist", panel)
-        self.assertIn(">拟合</button>", panel)
+        self.assertNotIn(">拟合</button>", panel)
         self.assertIn(">拟合研究</button>", panel)
         self.assertIn(">拟合执行</button>", panel)
         self.assertNotIn("须先有研究套", panel)
@@ -402,7 +402,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn('"执行全样本"', quant_js.replace('msg.includes("执行全样本")', ""))
         self.assertIn('点「拟合」', quant_js)
         self.assertNotIn("先拟合研究再拟合执行", quant_js)
-        self.assertIn(">启用研究</button>", panel)  # τ* 仍可见
+        self.assertNotIn(">启用研究</button>", panel)
         self.assertNotIn(">落盘影子</button>", panel)
         self.assertNotIn("无影子模型", quant_js)
         self.assertNotIn("只训 A 档", panel)
@@ -505,8 +505,8 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("Holdout OOS 见研究套", quant_js)
         self.assertNotIn("因子表仍为研究套 Holdout OOS", quant_js)
         self.assertNotIn("renderOoRankOosCompare", quant_js)
-        # τ30…90 仍保留双 backend 对照板；排序头 OOS 只挂因子表
-        self.assertIn("quant-oos-board", quant_js)
+        # τ30…90 对照板已撤；排序头 OOS 条仍在
+        self.assertNotIn("quant-oos-board", quant_js)
         self.assertIn("quant-oos-bar", quant_js)
         self.assertIn("Arm·T Holdout", panel)
         self.assertNotIn("研究 Gate lift · 执行全样本", panel)
@@ -576,9 +576,9 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("backends 仅当 fitted_at 对齐才用", quant_js)
         self.assertIn("_ooRankLooksRidge", quant_js)
         self.assertIn("feature_importance", quant_js)
-        # τ30…90 仍用双头对照板；rank 卡已清空 result
-        self.assertIn('headCard("tree"', quant_js)
-        self.assertIn('headCard("ridge"', quant_js)
+        # τ30…90 只留 LightGBM Holdout；rank 卡已清空 result
+        self.assertIn('aria-label="LightGBM Holdout"', quant_js)
+        self.assertNotIn('headCard("ridge"', quant_js)
         css = self._read("web", "static", "css", "quant.css")
         self.assertNotIn(".quant-page .quant-fold-panel", css)
         self.assertNotIn(".quant-page .quant-oos-semantics", css)
@@ -591,34 +591,17 @@ class TestWebQuantJsGuards(unittest.TestCase):
             "  text-align: left;",
             css,
         )
-        self.assertIn(".quant-oos-board-card.is-tree", css)
-        self.assertIn(".quant-oos-board-card.is-ridge", css)
+        self.assertNotIn(".quant-oos-board", css)
         self.assertNotIn(
-            "#quant-oo-rank-result .quant-oos-board-card.is-tree",
-            css,
-        )
-        self.assertNotIn(
-            "#quant-tc-rank-result .quant-oos-board-card.is-tree",
-            css,
-        )
-        self.assertIn(
             "#quant-t30-result .quant-oos-board-card.is-tree",
             css,
         )
         self.assertNotIn(
-            "#quant-oo-rank-result .quant-oos-board-card.is-ridge",
-            css,
-        )
-        self.assertNotIn(
-            "#quant-tc-rank-result .quant-oos-board-card.is-ridge",
-            css,
-        )
-        self.assertIn(
             "#quant-t30-result .quant-oos-board-card.is-ridge",
             css,
         )
-        self.assertIn('headCard("tree", "概率头", "LightGBM"', quant_js)
-        self.assertIn('headCard("ridge", "回归头", "Ridge"', quant_js)
+        self.assertNotIn('headCard("ridge", "回归头", "Ridge"', quant_js)
+        self.assertNotIn('aria-label="LightGBM vs Ridge"', quant_js)
         self.assertIn("var(--rank-lr-bg, #e6f4ff)", css)
         self.assertIn("var(--rank-rg-bg, #fffbe6)", css)
         self.assertNotIn("is-win", quant_js)
@@ -648,9 +631,10 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn('aria-label="ŷ_τ30 因子系数表"', panel)
         self.assertNotIn("ΔTopK=", quant_js)
         self.assertNotIn("不进 ranking / C_τ", panel)
-        self.assertIn("P(窗收益>0) · 双 backend", panel)
-        self.assertIn('href="/yhat-hl"', panel)
-        self.assertIn('href="/yhat-ht"', panel)
+        self.assertIn("P(窗收益>0) · τ⊕25/30/35", panel)
+        self.assertNotIn("双 backend", panel)
+        self.assertNotIn('href="/yhat-hl"', panel)
+        self.assertNotIn('href="/yhat-ht"', panel)
         self.assertNotIn("对齐 ŷ_oo_rank · P(窗收益>0)", panel)
         self.assertNotIn("Ridge / oo_rank / τ 双训", self._read("docs", "quant.md"))
         self.assertNotIn(
@@ -711,10 +695,10 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn('id="quant-section-r"', panel)
         self.assertNotIn("price(τ)→close(T) · 做 T residual / ĉ · 不进 ranking", panel)
         self.assertNotIn("主字段 <code>y_τc</code>", panel)
-        self.assertIn("/api/quant/t30-ridge", quant_js)
-        self.assertIn('jobName: "t30-ridge"', quant_js)
-        self.assertIn("/api/quant/t60-ridge", quant_js)
-        self.assertIn('jobName: "t60-ridge"', quant_js)
+        self.assertIn("/api/quant/t30-lgb", quant_js)
+        self.assertIn('jobName: "t30-lgb"', quant_js)
+        self.assertIn("/api/quant/t60-lgb", quant_js)
+        self.assertIn('jobName: "t60-lgb"', quant_js)
         self.assertNotIn('jobName: "tc-ridge"', quant_js)
         self.assertNotIn('jobName: "tc-lgb"', quant_js)
         self.assertIn('jobName: "tau-lgb"', quant_js)
@@ -797,23 +781,23 @@ class TestWebQuantJsGuards(unittest.TestCase):
         await_fn = await_fn.split("async function ", 1)[0]
         self.assertIn("persisted_truncated", await_fn)
         self.assertIn("连接中断", quant_js)
-        self.assertIn("quant-t30-ridge-run", panel)
+        self.assertIn("quant-t30-lgb-run", panel)
         self.assertIn("quant-section-t30", panel)
         self.assertIn("ŷ_τ30", panel)
-        self.assertIn("quant-t60-ridge-run", panel)
+        self.assertIn("quant-t60-lgb-run", panel)
         self.assertIn("quant-section-t60", panel)
         self.assertIn("ŷ_τ60", panel)
-        self.assertIn("quant-t45-ridge-run", panel)
+        self.assertIn("quant-t45-lgb-run", panel)
         self.assertIn("quant-section-t45", panel)
         self.assertIn("ŷ_τ45", panel)
-        self.assertIn("quant-t75-ridge-run", panel)
+        self.assertIn("quant-t75-lgb-run", panel)
         self.assertIn("quant-section-t75", panel)
         self.assertIn("ŷ_τ75", panel)
-        self.assertIn("/api/quant/t45-ridge", quant_js)
-        self.assertIn('jobName: "t45-ridge"', quant_js)
-        self.assertIn("/api/quant/t75-ridge", quant_js)
-        self.assertIn('jobName: "t75-ridge"', quant_js)
-        self.assertIn("quant-t90-ridge-run", panel)
+        self.assertIn("/api/quant/t45-lgb", quant_js)
+        self.assertIn('jobName: "t45-lgb"', quant_js)
+        self.assertIn("/api/quant/t75-lgb", quant_js)
+        self.assertIn('jobName: "t75-lgb"', quant_js)
+        self.assertIn("quant-t90-lgb-run", panel)
         self.assertIn("quant-section-t90", panel)
         self.assertIn("ŷ_τ90", panel)
         tau_feats = self._read("core", "signal", "minute_tau_feats.py")
@@ -873,8 +857,9 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn('id="quant-oo-coef-table"', panel)
         self.assertIn('id="quant-tau-coef-table"', panel)
         self.assertIn(">拟合</", panel)
-        self.assertIn("启用研究", panel)
-        self.assertIn("启用执行", panel)
+        self.assertIn("quant-t30-lgb-persist-research", panel)
+        self.assertIn(">拟合研究</button>", panel)
+        self.assertIn(">拟合执行</button>", panel)
         self.assertIn('id="quant-ols-summary"', panel)
         self.assertIn("quant-rem-status", panel)
         self.assertIn(">ŷ_τc</", panel)
@@ -1595,11 +1580,11 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn('data-version-for="tc_rank"', panel)
         self.assertNotIn("研究模型", panel)
         self.assertNotIn("执行模型", panel)
-        self.assertEqual(panel.count('data-version-role="research"'), 4)
-        self.assertEqual(panel.count('data-version-role="live"'), 4)
+        self.assertEqual(panel.count('data-version-role="research"'), 9)
+        self.assertEqual(panel.count('data-version-role="live"'), 9)
         self.assertNotIn("quant-suite-fit-id", panel)
         self.assertNotIn("quant-suite-fit-enable", panel)
-        self.assertEqual(panel.count(">启用</button>"), 8)
+        self.assertEqual(panel.count(">启用</button>"), 18)
         self.assertIn("ui oo_rank fit-research", quant_js)
         self.assertIn("commitResearch: true", quant_js)
         self.assertIn("commit_research: !!commitResearch", quant_js)
@@ -1615,11 +1600,17 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("quant-suite-toggle", panel)
         self.assertIn("data-suite-action", panel)
         self.assertIn("syncSuiteChrome", quant_js)
-        # 概览四头选卡（对齐模型中心）；研究|执行双 panel 保留
+        # 概览四头 + ŷ_τ30…90 选卡（对齐模型中心）；研究|执行双 panel 保留
         self.assertIn("quant-desk-head-grid", panel)
+        self.assertIn("quant-desk-hz-grid", panel)
         self.assertIn('data-head-select="oo"', panel)
         self.assertIn('data-head-select="tau"', panel)
+        self.assertIn('data-head-select="t30"', panel)
+        self.assertIn('data-head-select="t90"', panel)
         self.assertIn('data-head-section="oo"', panel)
+        self.assertIn('data-head-section="t30"', panel)
+        self.assertEqual(panel.count('data-hub-layout="H"'), 0)
+        self.assertEqual(panel.count('data-hub-layout="L"'), 5)
         self.assertNotIn('id="quant-desk-toggle-view"', panel)
         self.assertNotIn("quant-desk-view-bar", panel)
         self.assertIn("syncDeskHeadMatrix", quant_js)
@@ -1668,17 +1659,17 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("yhat-tf-version", panel)
         self.assertIn('data-version-for="oo"', panel)
         self.assertIn('class="yhat-tf-version-btn"', panel)
-        self.assertEqual(panel.count(">研究</span>"), 4)
-        self.assertEqual(panel.count(">执行</span>"), 4)
+        self.assertEqual(panel.count(">研究</span>"), 9)
+        self.assertEqual(panel.count(">执行</span>"), 9)
         self.assertNotIn(">跑次</span>", panel)
         self.assertNotIn("quant-suite-fit-id", panel)
         self.assertNotIn('data-suite-fit-head="oo"', panel)
         self.assertNotIn("quant-suite-fit-enable", panel)
-        self.assertEqual(panel.count('data-version-enable="research"'), 4)
-        self.assertEqual(panel.count('data-version-enable="live"'), 4)
+        self.assertEqual(panel.count('data-version-enable="research"'), 9)
+        self.assertEqual(panel.count('data-version-enable="live"'), 9)
         self.assertNotIn(">研究模型</span>", panel)
         self.assertNotIn(">执行模型</span>", panel)
-        self.assertIn(">启用研究</button>", panel)
+        self.assertNotIn(">启用研究</button>", panel)
         self.assertIn('btn.classList.toggle("primary", !liveOn)', quant_js)
         self.assertIn('btn.classList.toggle("warn", liveOn)', quant_js)
         self.assertNotIn('<time class="quant-suite-fit-id"', panel)
@@ -2976,9 +2967,11 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("function pickTauRealized", table_js)
         self.assertNotIn("function clockTauRealizedNum", table_js)
         self.assertNotIn('data-score-tip="tau"', table_js)
-        self.assertIn("function scanTipFeatHost", table_js)
+        self.assertNotIn("function scanTipFeatHost", table_js)
         self.assertIn("t30ScanTipItem", table_js)
-        self.assertIn("scanRow.gap_pct", table_js)
+        self.assertNotIn("gap_pct: (scanRow && scanRow.gap_pct)", table_js)
+        self.assertNotIn("features_tau: it.features_tau", table_js)
+        self.assertNotIn("features_tau: feats", table_js)
         self.assertIn("sr.features_tau", table_js)
         self.assertNotIn('data-score-tip="r"', table_js)
         self.assertNotIn('data-score-tip="rtau"', table_js)
@@ -3007,14 +3000,17 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("function formatCompactT60Tip", tip_js)
         self.assertIn("function formatCompactT75Tip", tip_js)
         self.assertIn("function formatCompactTWTip", tip_js)
-        self.assertIn("ŷ_τ30 · P(窗>0)", tip_js)
-        self.assertIn("ŷ_τ45 · P(窗>0)", tip_js)
-        self.assertIn("ŷ_τ60 · P(窗>0)", tip_js)
-        self.assertIn("ŷ_τ75 · P(窗>0)", tip_js)
-        self.assertIn("ŷ_τ90 · P(窗>0)", tip_js)
+        self.assertIn('score-hero-label">y_τ${num}', tip_js)
+        self.assertIn('line("口径"', tip_js)
+        self.assertIn('line("模型"', tip_js)
+        self.assertNotIn("ŷ_τ30 · P(窗>0)", tip_js)
+        self.assertNotIn("不单独选向", tip_js)
         self.assertIn("function formatCompactHorizonProbTip", tip_js)
         self.assertIn("function horizonTipBackendLabel", tip_js)
-        self.assertIn("logistic Ridge", tip_js)
+        self.assertIn("function horizonTipIsTransformer", tip_js)
+        self.assertIn('? "Horizon·T" : "LightGBM"', tip_js)
+        self.assertIn("function horizonFormulaSection", tip_js)
+        self.assertNotIn("logistic Ridge", tip_js)
         self.assertIn("LightGBM · pred_contrib", tip_js)
         self.assertIn("function eodModelHint", tip_js)
         self.assertIn("function armScoreSource", tip_js)
@@ -3032,7 +3028,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("与表列 p_up 同口径", tip_js)
         self.assertIn("logit → p_up", tip_js)
         self.assertNotIn("ŷ_τ30 · Ridge", tip_js)
-        self.assertIn("ŷ_τw · 窗口", tip_js)
+        self.assertIn('score-hero-label">y_τw</div>', tip_js)
         self.assertIn("f(x)=1 if x>0 else −1", tip_js)
         self.assertIn("弃权", tip_js)
         self.assertIn("|p−mid|≤${mPp}pp 不投票", tip_js)
@@ -3570,6 +3566,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("initial_cash: sizing.cash", replay_js)
         self.assertIn("t0_stop_on_close: true", replay_js)
         self.assertIn("score_model_role: readScoreModelRole", replay_js)
+        self.assertIn("feature_set: readFeatureSet()", replay_js)
         self.assertIn("/api/jobs/t0-backtest", replay_js)
         self.assertIn("pollT0BacktestJob", replay_js)
         self.assertIn("resumeReplayT0JobIfRunning", replay_js)
@@ -3670,27 +3667,18 @@ class TestWebQuantJsGuards(unittest.TestCase):
             self.assertNotIn(f"t{n}TreeBusyHint", js)
             self.assertNotIn(f"quant-t{n}-tree-persist", panel)
         self.assertIn("renderHorizonOosCompare", js)
-        self.assertIn("Holdout AUC", js)
-        self.assertIn('"Acc@0.5"', js)
-        self.assertIn('"Prec@0.5"', js)
-        self.assertIn('"Rec@0.5"', js)
-        self.assertIn('"Pred≥0.5"', js)
-        self.assertIn("precision_at_50", js)
-        self.assertIn("recall_at_50", js)
-        self.assertIn('fmt === "pct"', js)
-        # ŷ_τ* 对照 meta：训/测行数都挂（不只「测」）
-        self.assertIn("训 ${Number(oos.n_train)", js)
-        self.assertIn("测 ${Number(oos.n_test)", js)
-        self.assertIn("择优=AUC（打平→Ridge）", js)
-        self.assertIn("schemaStale", js)
-        self.assertIn("请重拟合", js)
-        self.assertIn("quant-t45-ridge-persist-research", panel)
-        self.assertIn("quant-t75-ridge-persist-research", panel)
+        self.assertIn('aria-label="LightGBM Holdout"', js)
+        self.assertIn("旧 Ridge 包已停用，请重拟合 LightGBM", js)
+        self.assertNotIn("择优=AUC（打平→Ridge）", js)
+        self.assertNotIn("LightGBM vs Ridge", js)
+        self.assertIn("quant-t45-lgb-persist-research", panel)
+        self.assertIn("quant-t75-lgb-persist-research", panel)
         self.assertNotIn("quant-tc-lgb-persist-research", panel)
-        self.assertIn("quant-t30-ridge-persist-research", panel)
-        self.assertIn("quant-t60-ridge-persist-research", panel)
-        self.assertIn("启用研究", panel)
-        self.assertIn("启用执行", panel)
+        self.assertIn("quant-t30-lgb-persist-research", panel)
+        self.assertIn("quant-t60-lgb-persist-research", panel)
+        self.assertIn("quant-t30-lgb-persist-research", panel)
+        self.assertIn(">拟合研究</button>", panel)
+        self.assertIn(">拟合执行</button>", panel)
         self.assertIn("persist_role", js)
         self.assertIn("paintRidgeEnableStatus", js)
         self.assertNotIn("coFitBusyHint", js)
@@ -3756,9 +3744,9 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("applyRecipeParams", hub_arm)
         self.assertIn("fit_params", hub_arm)
         self.assertIn("holdout", hub_arm)
-        self.assertEqual(panel.count('data-recipe-replay hidden'), 4)
-        self.assertEqual(panel.count('data-recipe-replay-log'), 4)
-        self.assertEqual(panel.count("quant-card-head--fit yhat-tf-run"), 4)
+        self.assertEqual(panel.count('data-recipe-replay hidden'), 9)
+        self.assertEqual(panel.count('data-recipe-replay-log'), 9)
+        self.assertEqual(panel.count("quant-card-head--fit yhat-tf-run"), 9)
         self.assertIn('id="quant-holdout-days"', panel)
         self.assertIn('id="quant-holdout-days" type="number" min="5" max="90" step="1" value="60"', panel)
         self.assertIn('id="quant-holdout-days-tc"', panel)
@@ -3867,14 +3855,18 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("与 ŷ_τc 独立", panel)
         self.assertNotIn("前缀固定 09:30", panel)
         self.assertIn("无拟合记录默认 11:00", panel)
-        # ŷ_τc / ŷ_τc_rank 前缀滑条在 Holdout 右侧的「前缀」行；ŷ_τ* 仍在 Holdout 左侧
+        # ŷ_τc / ŷ_τc_rank / ŷ_τ* 前缀都在训练窗、Holdout 下面
         self.assertGreater(
             panel.index('id="quant-fit-tau-end-tc"'),
             panel.index('id="quant-holdout-days-tc"'),
         )
         for _hz in ("t30", "t45", "t60", "t75", "t90"):
             self.assertIn(f'id="quant-fit-tau-end-{_hz}"', panel)
-            self.assertLess(
+            self.assertGreater(
+                panel.index(f'id="quant-fit-tau-end-{_hz}"'),
+                panel.index(f'id="quant-fit-lookback-{_hz}"'),
+            )
+            self.assertGreater(
                 panel.index(f'id="quant-fit-tau-end-{_hz}"'),
                 panel.index(f'id="quant-holdout-days-{_hz}"'),
             )
@@ -3936,7 +3928,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("quant-inline-num", panel)
         self.assertIn("quant-card-head--fit", panel)
         self.assertIn("quant-fit-params", panel)
-        self.assertIn("quant-fit-actions", panel)
+        self.assertNotIn("quant-fit-actions", panel)
         # ŷ_τ*：拟合/启用研究/启用执行 横排单行；suite 叠层 grid 仅限 .quant-fit-tools
         self.assertIn(
             ".quant-card-head--fit .quant-fit-tools .quant-fit-actions {",
@@ -4065,7 +4057,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("...csFit", suggest)
         self.assertIn('readCrossSectionFitParams("oo")', suggest)
         self.assertNotIn("cross_section_zscore: true", suggest)
-        self.assertIn("训练窗见左侧", panel)
+        self.assertIn("按当前配置拟合 Horizon·L", panel)
         self.assertNotIn("日截面 Z 见左侧", panel)
         self.assertNotIn("quant-tau-lgb-status", panel)
         self.assertNotIn("quant-return-model-status", panel)
@@ -4215,18 +4207,53 @@ class TestWebQuantJsGuards(unittest.TestCase):
         kept = _stamp_quant_hub_arms(edited, {"tc_rank": "L"})
         self.assertIn('data-param="lookback" value="800"', kept)
 
+    def test_horizon_fit_status_stays_on_the_button_row(self):
+        hub = self._read("web", "static", "js", "quant", "hub_arm_t.js")
+        css = self._read("web", "static", "css", "quant.css")
+        quant_js = self._read("web", "static", "js", "quant.js")
+        self.assertIn("function setHzFitBusy", hub)
+        self.assertIn("setHzFitBusy(head, true)", hub)
+        self.assertIn("root.hidden = !next", hub)
+        self.assertNotIn("#quant-t30-summary", css)
+        self.assertIn("if (hzHead) {\n      el.hidden = true;", quant_js)
+        self.assertIn("opts.logTail", quant_js)
+        self.assertIn("job.log_tail || job.message", hub)
+        self.assertNotIn("paintCardMessage(spec, job.message", hub)
+        self.assertNotIn("paintCardMessage(spec, `${armName(spec)} 拟合中`)", hub)
+        self.assertNotIn('paintCardMessage(spec, `${armName(spec)} 失败`)', hub)
+        self.assertNotIn('paintCardMessage(spec, `${armName(spec)} 拟合完成`)', hub)
+        self.assertIn('if (HZ_HEADS.includes(spec.ui) && role === "live")', hub)
+        self.assertIn("paintConsoleLog(logEl, text)", hub)
+        self.assertIn("paintConsoleLog(logEl, text)", quant_js)
+        console_log = self._read("web", "static", "js", "quant", "console_log.js")
+        self.assertIn('class="ytf-k"', console_log)
+        self.assertIn('class="ytf-m"', console_log)
+        self.assertIn("log: streamed || detail", hub)
+        self.assertIn("clockFrom: startedAt", hub)
+        self.assertIn("dur: spentDur(startedAt", hub)
+        self.assertIn("raw < 1e12 ? raw * 1000 : raw", hub)
+        self.assertIn(r"/^\d+(\.\d+)?$/", hub)
+        self.assertIn('querySelectorAll("[data-recipe-replay-state][data-clock-from]")', hub)
+        self.assertIn("opts.startedAt", quant_js)
+        self.assertIn('new CustomEvent("quant-console-clock")', quant_js)
+        self.assertIn('box.dataset.hzSuite = "live"', hub)
+        self.assertIn('markHorizonConsoleSuite("t30", holdoutTradingDays === 0)', quant_js)
+        self.assertIn('if (liveLocked) return;', quant_js)
+        self.assertIn('[data-hz-suite="live"] [data-curve-holdout]', css)
+        self.assertIn("function paintHzMetrics", hub)
+        self.assertIn("function resumeHzJob", hub)
+        self.assertIn('job.status !== "running" && job.status !== "queued"', hub)
+        self.assertIn("function paintHzBoard", hub)
+        self.assertIn("paintHzBoard(head, await readHzLiveCurve(head))", hub)
+        self.assertIn("function blankHorizonMetricCells", quant_js)
+        self.assertIn("full-sample done", self._read("core", "research", "horizon_ht_desk.py"))
+
     def test_hub_shadow_and_bypass_heads_are_folded(self):
         panel = self._read("web", "static", "partials", "quant_panel.html")
-        # τ30…90 / 滚动验证 / 公式试算 / 实验记录：无 secondary 外壳 + quant-primary-fold（默认收起）
+        # 滚动验证 / 公式试算：无 secondary 外壳 + quant-primary-fold（默认收起）
         for sid in (
-            "quant-section-t30",
-            "quant-section-t45",
-            "quant-section-t60",
-            "quant-section-t75",
-            "quant-section-t90",
             "quant-section-roll-gate",
             "quant-section-expr",
-            "quant-section-experiments",
         ):
             self.assertRegex(
                 panel,
@@ -4258,6 +4285,11 @@ class TestWebQuantJsGuards(unittest.TestCase):
             "quant-section-tau",
             "quant-section-oo-rank",
             "quant-section-tc-rank",
+            "quant-section-t30",
+            "quant-section-t45",
+            "quant-section-t60",
+            "quant-section-t75",
+            "quant-section-t90",
         ):
             self.assertRegex(
                 panel,
@@ -4282,7 +4314,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
             "quant-section-tc-rank",
             "quant-section-roll-gate",
             "quant-section-expr",
-            "quant-section-experiments",
+            "quant-section-horizon",
             "quant-section-t30",
             "quant-section-t45",
             "quant-section-t60",
@@ -4292,17 +4324,22 @@ class TestWebQuantJsGuards(unittest.TestCase):
         idxs = [panel.find(f'id="{sid}"') for sid in order]
         self.assertTrue(all(i >= 0 for i in idxs), idxs)
         self.assertEqual(idxs, sorted(idxs))
+        self.assertIn(
+            'id="quant-section-horizon-title" class="dashboard-section-title">Horizon 概览</h3>',
+            panel,
+        )
         self.assertIn('href="#quant-section-roll-gate">滚动验证</a>', panel)
         self.assertIn(
             'id="quant-section-roll-gate-title" class="dashboard-section-title">滚动验证</h3>',
             panel,
         )
         self.assertNotIn("闸门 Top1 滚动验证", panel)
-        # 滚动验证 / 公式试算 / 实验记录：标题旁无小字副标题
+        self.assertNotIn('id="quant-section-experiments"', panel)
+        self.assertNotIn(">实验记录</h3>", panel)
+        # 滚动验证 / 公式试算：标题旁无小字副标题
         for sid, title in (
             ("quant-section-roll-gate", "滚动验证"),
             ("quant-section-expr", "公式试算"),
-            ("quant-section-experiments", "实验记录"),
         ):
             i = panel.find(f'id="{sid}"')
             self.assertGreaterEqual(i, 0, sid)

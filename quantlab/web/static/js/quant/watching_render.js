@@ -10,6 +10,20 @@ import { fitTierBadgeForCode } from "./fit_tier_ui.js";
 /** y_oo / y_τc tip 同一因子条数。 */
 const Y_HEAD_FACTOR_N = 24;
 
+function horizonWindowTerms(it, num, primaryKey, altKey) {
+  const src = String(
+    (it && (it[`y_τ${num}_source`] || it[`y_t${num}_source`])) || ""
+  )
+    .trim()
+    .toLowerCase();
+  if (src.startsWith("horizon_t")) return null;
+  return slimFormulaTerms((it && (it[primaryKey] || it[altKey])) || null, 12);
+}
+
+function horizonWindowSource(it, num) {
+  return (it && (it[`y_τ${num}_source`] || it[`y_t${num}_source`])) || null;
+}
+
 export function watchingScoreDetail(it) {
   // ŷ_oo / ŷ_τc 放前：data-score-detail 过长时避免被截掉
   const terms = slimFormulaTerms(
@@ -163,14 +177,10 @@ export function watchingScoreDetail(it) {
     t30_realized: it && (it.t30_realized != null ? it.t30_realized : it.y_t30_realized),
     y_spec_τ30: (it && (it.y_spec_τ30 || it.y_spec_t30)) || null,
     y_spec_t30: (it && (it.y_spec_t30 || it.y_spec_τ30)) || null,
-    formula_terms_t30: slimFormulaTerms(
-      (it && (it.formula_terms_t30 || it.score_formula_terms_t30)) || null,
-      12
-    ),
-    score_formula_terms_t30: slimFormulaTerms(
-      (it && (it.score_formula_terms_t30 || it.formula_terms_t30)) || null,
-      12
-    ),
+    formula_terms_t30: horizonWindowTerms(it, "30", "formula_terms_t30", "score_formula_terms_t30"),
+    score_formula_terms_t30: horizonWindowTerms(it, "30", "score_formula_terms_t30", "formula_terms_t30"),
+    y_τ30_source: horizonWindowSource(it, "30"),
+    y_t30_source: horizonWindowSource(it, "30"),
     "y_τ45":
       it &&
       (it["y_τ45"] != null
@@ -193,14 +203,10 @@ export function watchingScoreDetail(it) {
     t45_realized: it && (it.t45_realized != null ? it.t45_realized : it.y_t45_realized),
     y_spec_τ45: (it && (it.y_spec_τ45 || it.y_spec_t45)) || null,
     y_spec_t45: (it && (it.y_spec_t45 || it.y_spec_τ45)) || null,
-    formula_terms_t45: slimFormulaTerms(
-      (it && (it.formula_terms_t45 || it.score_formula_terms_t45)) || null,
-      12
-    ),
-    score_formula_terms_t45: slimFormulaTerms(
-      (it && (it.score_formula_terms_t45 || it.formula_terms_t45)) || null,
-      12
-    ),
+    formula_terms_t45: horizonWindowTerms(it, "45", "formula_terms_t45", "score_formula_terms_t45"),
+    score_formula_terms_t45: horizonWindowTerms(it, "45", "score_formula_terms_t45", "formula_terms_t45"),
+    y_τ45_source: horizonWindowSource(it, "45"),
+    y_t45_source: horizonWindowSource(it, "45"),
     "y_τ60":
       it &&
       (it["y_τ60"] != null
@@ -223,14 +229,10 @@ export function watchingScoreDetail(it) {
     t60_realized: it && (it.t60_realized != null ? it.t60_realized : it.y_t60_realized),
     y_spec_τ60: (it && (it.y_spec_τ60 || it.y_spec_t60)) || null,
     y_spec_t60: (it && (it.y_spec_t60 || it.y_spec_τ60)) || null,
-    formula_terms_t60: slimFormulaTerms(
-      (it && (it.formula_terms_t60 || it.score_formula_terms_t60)) || null,
-      12
-    ),
-    score_formula_terms_t60: slimFormulaTerms(
-      (it && (it.score_formula_terms_t60 || it.formula_terms_t60)) || null,
-      12
-    ),
+    formula_terms_t60: horizonWindowTerms(it, "60", "formula_terms_t60", "score_formula_terms_t60"),
+    score_formula_terms_t60: horizonWindowTerms(it, "60", "score_formula_terms_t60", "formula_terms_t60"),
+    y_τ60_source: horizonWindowSource(it, "60"),
+    y_t60_source: horizonWindowSource(it, "60"),
     "y_τ75":
       it &&
       (it["y_τ75"] != null
@@ -253,14 +255,10 @@ export function watchingScoreDetail(it) {
     t75_realized: it && (it.t75_realized != null ? it.t75_realized : it.y_t75_realized),
     y_spec_τ75: (it && (it.y_spec_τ75 || it.y_spec_t75)) || null,
     y_spec_t75: (it && (it.y_spec_t75 || it.y_spec_τ75)) || null,
-    formula_terms_t75: slimFormulaTerms(
-      (it && (it.formula_terms_t75 || it.score_formula_terms_t75)) || null,
-      12
-    ),
-    score_formula_terms_t75: slimFormulaTerms(
-      (it && (it.score_formula_terms_t75 || it.formula_terms_t75)) || null,
-      12
-    ),
+    formula_terms_t75: horizonWindowTerms(it, "75", "formula_terms_t75", "score_formula_terms_t75"),
+    score_formula_terms_t75: horizonWindowTerms(it, "75", "score_formula_terms_t75", "formula_terms_t75"),
+    y_τ75_source: horizonWindowSource(it, "75"),
+    y_t75_source: horizonWindowSource(it, "75"),
     "y_τ90":
       it &&
       (it["y_τ90"] != null
@@ -283,14 +281,10 @@ export function watchingScoreDetail(it) {
     t90_realized: it && (it.t90_realized != null ? it.t90_realized : it.y_t90_realized),
     y_spec_τ90: (it && (it.y_spec_τ90 || it.y_spec_t90)) || null,
     y_spec_t90: (it && (it.y_spec_t90 || it.y_spec_τ90)) || null,
-    formula_terms_t90: slimFormulaTerms(
-      (it && (it.formula_terms_t90 || it.score_formula_terms_t90)) || null,
-      12
-    ),
-    score_formula_terms_t90: slimFormulaTerms(
-      (it && (it.score_formula_terms_t90 || it.formula_terms_t90)) || null,
-      12
-    ),
+    formula_terms_t90: horizonWindowTerms(it, "90", "formula_terms_t90", "score_formula_terms_t90"),
+    score_formula_terms_t90: horizonWindowTerms(it, "90", "score_formula_terms_t90", "formula_terms_t90"),
+    y_τ90_source: horizonWindowSource(it, "90"),
+    y_t90_source: horizonWindowSource(it, "90"),
     ret_open_to_tau:
       it &&
       (it.features_tau && it.features_tau.ret_open_to_tau != null

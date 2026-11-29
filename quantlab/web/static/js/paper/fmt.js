@@ -308,23 +308,23 @@ export const Y_τc_TITLE =
 export const Y_TC_TITLE = Y_τc_TITLE;
 export const Y_R_TITLE = Y_τc_TITLE;
 export const Y_T30_TITLE =
-  "ŷ_τ30 · P(mean(price(τ⊕25/30/35))/price(τ)−1>0) · 做 T 进 ŷ_τw 票，不单独选向";
+  "ŷ_τ30 · P(mean(price(τ⊕25/30/35))/price(τ)−1>0)";
 export const T30_REALIZED_TITLE =
   "τ30实 · mean(price(τ⊕25/30/35))/price(τ)−1（与 ŷ_τ30 同标签）";
 export const Y_T45_TITLE =
-  "ŷ_τ45 · P(mean(price(τ⊕40/45/50))/price(τ)−1>0) · 做 T 进 ŷ_τw 票，不单独选向";
+  "ŷ_τ45 · P(mean(price(τ⊕40/45/50))/price(τ)−1>0)";
 export const T45_REALIZED_TITLE =
   "τ45实 · mean(price(τ⊕40/45/50))/price(τ)−1（与 ŷ_τ45 同标签）";
 export const Y_T60_TITLE =
-  "ŷ_τ60 · P(mean(price(τ⊕55/60/65))/price(τ)−1>0) · 做 T 进 ŷ_τw 票，不单独选向";
+  "ŷ_τ60 · P(mean(price(τ⊕55/60/65))/price(τ)−1>0)";
 export const T60_REALIZED_TITLE =
   "τ60实 · mean(price(τ⊕55/60/65))/price(τ)−1（与 ŷ_τ60 同标签）";
 export const Y_T75_TITLE =
-  "ŷ_τ75 · P(mean(price(τ⊕70/75/80))/price(τ)−1>0) · 做 T 进 ŷ_τw 票，不单独选向";
+  "ŷ_τ75 · P(mean(price(τ⊕70/75/80))/price(τ)−1>0)";
 export const T75_REALIZED_TITLE =
   "τ75实 · mean(price(τ⊕70/75/80))/price(τ)−1（与 ŷ_τ75 同标签）";
 export const Y_T90_TITLE =
-  "ŷ_τ90 · P(mean(price(τ⊕85/90/95))/price(τ)−1>0) · 做 T 进 ŷ_τw 票，不单独选向";
+  "ŷ_τ90 · P(mean(price(τ⊕85/90/95))/price(τ)−1>0)";
 export const T90_REALIZED_TITLE =
   "τ90实 · mean(price(τ⊕85/90/95))/price(τ)−1（与 ŷ_τ90 同标签）";
 /** τ 后窗口符号和：ŷ_τw = f(ŷ_τ30)+…+f(ŷ_τ90)；f=sign(p_up−mid)；mid 默认 50%；近中位点弃权% 可配 */
@@ -434,7 +434,7 @@ export function resolveTcScore(it) {
   return resolveYτcScore(it);
 }
 
-/** ŷ_τ30：Ridge 预估 P(mean(price(τ⊕25/30/35))/price(τ)−1>0)。 */
+/** ŷ_τ30：LightGBM 预估 P(mean(price(τ⊕25/30/35))/price(τ)−1>0)。 */
 export function resolveYT30Score(it) {
   if (!it || typeof it !== "object") return null;
   if (isHeuristicScoreScale(it)) return null;
@@ -445,7 +445,7 @@ export function resolveYT30Score(it) {
   return null;
 }
 
-/** ŷ_τ45：Ridge 预估 P(mean(price(τ⊕40/45/50))/price(τ)−1>0)。 */
+/** ŷ_τ45：LightGBM 预估 P(mean(price(τ⊕40/45/50))/price(τ)−1>0)。 */
 export function resolveYT45Score(it) {
   if (!it || typeof it !== "object") return null;
   if (isHeuristicScoreScale(it)) return null;
@@ -456,7 +456,7 @@ export function resolveYT45Score(it) {
   return null;
 }
 
-/** ŷ_τ60：Ridge 预估 P(mean(price(τ⊕55/60/65))/price(τ)−1>0)。 */
+/** ŷ_τ60：LightGBM 预估 P(mean(price(τ⊕55/60/65))/price(τ)−1>0)。 */
 export function resolveYT60Score(it) {
   if (!it || typeof it !== "object") return null;
   if (isHeuristicScoreScale(it)) return null;
@@ -467,7 +467,7 @@ export function resolveYT60Score(it) {
   return null;
 }
 
-/** ŷ_τ75：Ridge 预估 P(mean(price(τ⊕70/75/80))/price(τ)−1>0)。 */
+/** ŷ_τ75：LightGBM 预估 P(mean(price(τ⊕70/75/80))/price(τ)−1>0)。 */
 export function resolveYT75Score(it) {
   if (!it || typeof it !== "object") return null;
   if (isHeuristicScoreScale(it)) return null;
@@ -477,7 +477,7 @@ export function resolveYT75Score(it) {
   }
   return null;
 }
-/** ŷ_τ90：Ridge 预估 P(mean(price(τ⊕85/90/95))/price(τ)−1>0)。 */
+/** ŷ_τ90：LightGBM 预估 P(mean(price(τ⊕85/90/95))/price(τ)−1>0)。 */
 export function resolveYT90Score(it) {
   if (!it || typeof it !== "object") return null;
   if (isHeuristicScoreScale(it)) return null;

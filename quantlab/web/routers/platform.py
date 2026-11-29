@@ -77,6 +77,9 @@ def get_job(name: str, progress: int = 0) -> Dict[str, Any]:
     )
     from core.signal.score_display import json_safe
 
+    name = str(name or "").strip()
+    if not job_registry.has(name):
+        raise HTTPException(status_code=404, detail="unknown job")
     out = deps.platform.get_job(name)
     if name == "materialize-l1l2":
         last = job_registry.slot(name).last_terminal_public()
@@ -101,6 +104,9 @@ def cancel_job(name: str, force: bool = False) -> Dict[str, Any]:
     """取消运行中任务。``force=true`` 时立即标失败并释放槽位（卡住的拉数线程仍可能在后台收尾）。"""
     from core.platform.job_progress import job_registry
 
+    name = str(name or "").strip()
+    if not job_registry.has(name):
+        raise HTTPException(status_code=404, detail="unknown job")
     slot = job_registry.slot(name)
     if force:
         ok = slot.force_fail("用户强制结束")

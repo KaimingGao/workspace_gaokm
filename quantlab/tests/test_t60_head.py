@@ -1,4 +1,4 @@
-"""ŷ_τ60：交易时钟 ⊕60m、标签 relabel、Ridge、做 T 旁路闸。"""
+"""ŷ_τ60：交易时钟 ⊕60m、标签 relabel、LightGBM、做 T 旁路闸。"""
 
 from __future__ import annotations
 
@@ -365,60 +365,17 @@ class RelabelT60Tests(unittest.TestCase):
         )
         self.assertLess(elapsed, 6.0, msg=f"collect too slow: {elapsed:.2f}s n={len(ys)}")
 
-class T60RidgeFitTests(unittest.TestCase):
-    def test_fit_report_runs_on_synthetic(self):
-        from core.research.horizon_ridge import (
-            _horizon_ridge_config,
-            fit_horizon_ridge_report,
-        )
-        T60_Z_FEATURES = _horizon_ridge_config("t60")["z_features"]
+class T60LgbFitTests(unittest.TestCase):
+    def test_feature_pack_is_alpha_th(self):
+        from core.research.horizon_lgb_desk import _horizon_head_config
 
-        d0 = date(2025, 6, 2)
-        daily = []
-        minutes = []
-        px = 10.0
-        times = _times_am_pm()
-        for i in range(45):
-            day = d0 + timedelta(days=i)
-            if day.weekday() >= 5:
-                continue
-            dkey = day.isoformat()
-            bars_m = []
-            for j, hm in enumerate(times):
-                c = px + (0.04 if j % 2 else 0.0) + j * 0.002
-                bars_m.append(_bar(dkey, hm, c, open_px=px))
-            minutes.extend(bars_m)
-            close = bars_m[-1]["close"]
-            daily.append(
-                {
-                    "date": dkey,
-                    "open": px,
-                    "high": max(px, close) * 1.01,
-                    "low": min(px, close) * 0.99,
-                    "close": close,
-                    "volume": 1e6,
-                    "prev_close": px * 0.995,
-                }
-            )
-            px = close
-        report = fit_horizon_ridge_report(
-            "t60",
-            [{"code": "600000", "bars": daily, "minute_bars": minutes}],
-            ridge_lambda=1.0,
-            tau_grid=["09:35", "09:50", "11:00"],
-            holdout_trading_days=5,
-        )
-        self.assertTrue(report.get("success"), msg=report)
-        self.assertEqual(report.get("schema"), "t60_ridge_v4")
-        self.assertEqual(report.get("dual_score_head"), "y_t60")
-        self.assertEqual(report.get("target"), "price_tau_plus_60")
-        y_spec = (report.get("return_model") or {}).get("y_spec") or {}
-        self.assertIn("60", str(y_spec.get("formula") or ""))
-        extras = (report.get("return_model") or {}).get("extra_features") or []
-        self.assertEqual(list(extras), list(T60_Z_FEATURES))
+        extras = list(_horizon_head_config("t60")["z_features"])
         for k in extras:
             self.assertTrue(
-                str(k).startswith("z_τh_") or str(k).startswith("raw_ath_"),
+                str(k).startswith("z_τh_")
+                or str(k).startswith("z_τc_")
+                or str(k).startswith("raw_ath_")
+                or str(k).startswith("raw_atc_"),
                 msg=k,
             )
         for k in (
@@ -438,9 +395,9 @@ class T60RidgeFitTests(unittest.TestCase):
             "z_τh_tau_lag1",
         ):
             self.assertIn(k, extras)
-        self.assertNotIn("crosses_lunch", extras)
-        self.assertNotIn("raw_ath_CROSSES_LUNCH", extras)
         for k in (
+            "crosses_lunch",
+            "raw_ath_CROSSES_LUNCH",
             "ret_last_5m",
             "t60_lag1",
             "bounce_from_low",
@@ -451,8 +408,9 @@ class T60RidgeFitTests(unittest.TestCase):
         ):
             self.assertNotIn(k, extras)
 
+
     def test_explain_t60_prediction_head(self):
-        from core.research.horizon_ridge import explain_ridge_prediction
+        from core.research.horizon_lgb_desk import explain_lgb_prediction
 
         model = {
             "model_role": "research",
@@ -464,10 +422,8 @@ class T60RidgeFitTests(unittest.TestCase):
                 "active_features": ["gap_pct"],
             },
         }
-        expl = explain_ridge_prediction("t60", {"gap_pct": 2.0}, model_doc=model)
-        self.assertIsNotNone(expl)
-        self.assertEqual(expl.get("head"), "t60")
-        self.assertAlmostEqual(float(expl.get("total")), 1.1, places=5)
+        expl = explain_lgb_prediction("t60", {"gap_pct": 2.0}, model_doc=model)
+        self.assertIsNone(expl)
 
 class T60GateTests(unittest.TestCase):
     def test_t60_enter_keys_dropped(self):
@@ -571,15 +527,15 @@ class T60GateTests(unittest.TestCase):
         self.assertAlmostEqual(float(row930.get("t60_realized")), 5.0, places=3)
         self.assertAlmostEqual(float(row930.get("y_τ60")), 1.2, places=3)
 
-    def test_start_t60_ridge_job_returns_background(self):
+    def test_start_t60_lgb_job_returns_background(self):
         import time
 
-        from core.job_progress import t60_ridge_job
+        from core.job_progress import t60_lgb_job
         from quant.services.quant_service_factors import QuantFactorMixin
 
         # 勿 force_fail 真实运行中的拟合槽（会冲掉 UI 进度）
-        if t60_ridge_job.is_running():
-            self.skipTest("t60_ridge_job already running")
+        if t60_lgb_job.is_running():
+            self.skipTest("t60_lgb_job already running")
         svc = QuantFactorMixin()
         started = {"n": 0}
 
@@ -588,19 +544,19 @@ class T60GateTests(unittest.TestCase):
             time.sleep(0.25)
             return {"success": True, "return_model": {"intercept": 0.0}}
 
-        svc.run_t60_ridge_experiment = _fake
-        with isolated_live_slot(t60_ridge_job):
+        svc.run_t60_lgb_experiment = _fake
+        with isolated_live_slot(t60_lgb_job):
             t0 = time.time()
-            out = svc.start_t60_ridge_job(watching_limit=2)
+            out = svc.start_t60_lgb_job(watching_limit=2)
             self.assertLess(time.time() - t0, 0.2)
             self.assertTrue(out.get("background"))
             self.assertTrue(out.get("success"))
             job_id = (out.get("job") or {}).get("id")
             self.assertTrue(job_id)
             deadline = time.time() + 4
-            while time.time() < deadline and t60_ridge_job.is_running():
+            while time.time() < deadline and t60_lgb_job.is_running():
                 time.sleep(0.05)
-            snap = t60_ridge_job.get()
+            snap = t60_lgb_job.get()
             self.assertEqual(snap.get("status"), "done")
             self.assertEqual(started["n"], 1)
             self.assertEqual(snap.get("id"), job_id)

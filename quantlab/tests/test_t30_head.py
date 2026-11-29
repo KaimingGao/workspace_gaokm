@@ -1,4 +1,4 @@
-"""ŷ_τ30：交易时钟 ⊕30m、标签 relabel、Ridge、做 T 旁路闸。"""
+"""ŷ_τ30：交易时钟 ⊕30m、标签 relabel、LightGBM、做 T 旁路闸。"""
 
 from __future__ import annotations
 
@@ -370,109 +370,19 @@ class RelabelT30Tests(unittest.TestCase):
         )
         self.assertLess(elapsed, 6.0, msg=f"collect too slow: {elapsed:.2f}s n={len(ys)}")
 
-class T30RidgeFitTests(unittest.TestCase):
+class T30LgbFitTests(unittest.TestCase):
     def test_fit_rejects_global_z(self):
-        from core.research.horizon_ridge import fit_horizon_ridge_report
+        from core.research.horizon_lgb_desk import fit_horizon_lgb_report
 
-        out = fit_horizon_ridge_report("t30", [], cross_section_zscore=False)
+        out = fit_horizon_lgb_report("t30", [], cross_section_zscore=False)
         self.assertFalse(out.get("success"))
         self.assertIn("全局 μ/σ", str(out.get("error") or ""))
 
-    def test_fit_report_runs_on_synthetic(self):
-        import os
-        from unittest import mock
 
-        import numpy as np
+    def test_feature_pack_is_alpha_th(self):
+        from core.research.horizon_lgb_desk import _horizon_head_config
 
-        from core.research.feature_standardize import cross_section_zscore_matrix
-        from core.research.horizon_ridge import (
-            _horizon_ridge_config,
-            fit_horizon_ridge_report,
-        )
-
-        T30_Z_FEATURES = _horizon_ridge_config("t30")["z_features"]
-
-        # 合成路径：关 L1 命中；截面 z 走批内 stub（免本地 Cube/湖）
-        d0 = date(2026, 4, 1)
-        daily = []
-        minutes = []
-        px = 10.0
-        times = _times_am_pm()
-        for i in range(90):
-            day = d0 + timedelta(days=i)
-            if day.weekday() >= 5:
-                continue
-            dkey = day.isoformat()
-            bars_m = []
-            for j, hm in enumerate(times):
-                c = px + (0.04 if j % 2 else 0.0) + j * 0.002
-                bars_m.append(_bar(dkey, hm, c, open_px=px))
-            minutes.extend(bars_m)
-            close = bars_m[-1]["close"]
-            daily.append(
-                {
-                    "date": dkey,
-                    "open": px,
-                    "high": max(px, close) * 1.01,
-                    "low": min(px, close) * 0.99,
-                    "close": close,
-                    "volume": 1e6,
-                    "prev_close": px * 0.995,
-                }
-            )
-            px = close
-        env = {
-            "QUANTLAB_FEATURE_LAKE": "0",
-            "QUANTLAB_DAY_CUBE": "0",
-        }
-
-        def _pass_filter(groups, parallel_cols=None, **_kw):
-            cols = list(parallel_cols or [])
-            return list(groups or []), cols, []
-
-        def _apply_l2(raw, names, groups, **_kw):
-            z = cross_section_zscore_matrix(raw, groups)
-            return np.where(np.isfinite(z), z, 0.0), {"ok": True}
-
-        def _cs_prefer(raw, names, groups, **_kw):
-            z = cross_section_zscore_matrix(raw, groups)
-            return np.where(np.isfinite(z), z, 0.0)
-
-        with mock.patch.dict(os.environ, env, clear=False), mock.patch(
-            "core.research.materialize.cube_z.filter_rows_to_day_cube",
-            side_effect=_pass_filter,
-        ), mock.patch(
-            "core.research.materialize.cube_z.apply_day_cube_mu_sigma_matrix",
-            side_effect=_apply_l2,
-        ), mock.patch(
-            "core.research.materialize.cube_z.cs_z_matrix_prefer_cube",
-            side_effect=_cs_prefer,
-        ), mock.patch(
-            "core.research.materialize.cube_z.groups_with_day_cube",
-            side_effect=lambda groups, **_kw: (
-                np.ones(len(groups or []), dtype=bool),
-                [],
-            ),
-        ):
-            report = fit_horizon_ridge_report(
-                "t30",
-                [{"code": "SYN_T30", "bars": daily, "minute_bars": minutes}],
-                ridge_lambda=1.0,
-                tau_grid=["09:35", "09:50", "11:00"],
-                holdout_trading_days=5,
-                cross_section_zscore=True,
-            )
-        self.assertTrue(report.get("success"), msg=report)
-        self.assertEqual(report.get("schema"), "t30_ridge_v4")
-        self.assertEqual(
-            (report.get("return_model") or {}).get("schema"), "t30_ridge_v4"
-        )
-        self.assertEqual(report.get("dual_score_head"), "y_t30")
-        self.assertEqual(report.get("target"), "price_tau_plus_30")
-        y_spec = (report.get("return_model") or {}).get("y_spec") or {}
-        self.assertIn("30", str(y_spec.get("formula") or ""))
-        extras = (report.get("return_model") or {}).get("extra_features") or []
-        self.assertEqual(list(extras), list(T30_Z_FEATURES))
+        extras = list(_horizon_head_config("t30")["z_features"])
         for k in extras:
             self.assertTrue(
                 str(k).startswith("z_τh_")
@@ -509,11 +419,12 @@ class T30RidgeFitTests(unittest.TestCase):
         ):
             self.assertNotIn(k, extras)
 
+
     def test_t30_z_drops_oc_path_shape(self):
-        from core.research.horizon_ridge import _horizon_ridge_config
+        from core.research.horizon_lgb_desk import _horizon_head_config
         from core.research.tc_model_compact import TAU_HORIZON_DROP_OC_SHAPE
 
-        T30_Z_FEATURES = _horizon_ridge_config("t30")["z_features"]
+        T30_Z_FEATURES = _horizon_head_config("t30")["z_features"]
 
         for k in TAU_HORIZON_DROP_OC_SHAPE:
             self.assertNotIn(k, T30_Z_FEATURES)
@@ -536,7 +447,7 @@ class T30RidgeFitTests(unittest.TestCase):
         self.assertAlmostEqual(float(lags["t30_ma5"]), 0.8, places=6)
 
     def test_explain_t30_prediction_head(self):
-        from core.research.horizon_ridge import explain_ridge_prediction
+        from core.research.horizon_lgb_desk import explain_lgb_prediction
 
         model = {
             "model_role": "research",
@@ -548,18 +459,8 @@ class T30RidgeFitTests(unittest.TestCase):
                 "active_features": ["gap_pct"],
             },
         }
-        expl = explain_ridge_prediction("t30", {"gap_pct": 2.0}, model_doc=model)
-        self.assertIsNotNone(expl)
-        self.assertEqual(expl.get("head"), "t30")
-        self.assertEqual(expl.get("head_kind"), "prob")
-        self.assertEqual(expl.get("model_role"), "research")
-        self.assertAlmostEqual(float(expl.get("total")), 1.1, places=5)
-        self.assertAlmostEqual(float(expl.get("logit")), 1.1, places=5)
-        import math
-
-        self.assertAlmostEqual(
-            float(expl.get("p_up")), 1.0 / (1.0 + math.exp(-1.1)), places=5
-        )
+        expl = explain_lgb_prediction("t30", {"gap_pct": 2.0}, model_doc=model)
+        self.assertIsNone(expl)
 
 class T30GateTests(unittest.TestCase):
     def test_t30_enter_keys_dropped(self):
@@ -610,15 +511,15 @@ class T30GateTests(unittest.TestCase):
         self.assertAlmostEqual(float(row930.get("t30_realized")), 5.0, places=3)
         self.assertAlmostEqual(float(row930.get("y_τ30")), 1.2, places=3)
 
-    def test_start_t30_ridge_job_returns_background(self):
+    def test_start_t30_lgb_job_returns_background(self):
         import time
 
-        from core.job_progress import t30_ridge_job
+        from core.job_progress import t30_lgb_job
         from quant.services.quant_service_factors import QuantFactorMixin
 
         # 勿 force_fail 真实运行中的拟合槽（会冲掉 UI 进度）
-        if t30_ridge_job.is_running():
-            self.skipTest("t30_ridge_job already running")
+        if t30_lgb_job.is_running():
+            self.skipTest("t30_lgb_job already running")
         svc = QuantFactorMixin()
         started = {"n": 0, "kwargs": None}
 
@@ -628,10 +529,10 @@ class T30GateTests(unittest.TestCase):
             time.sleep(0.25)
             return {"success": True, "return_model": {"intercept": 0.0}}
 
-        svc.run_t30_ridge_experiment = _fake
-        with isolated_live_slot(t30_ridge_job):
+        svc.run_t30_lgb_experiment = _fake
+        with isolated_live_slot(t30_lgb_job):
             t0 = time.time()
-            out = svc.start_t30_ridge_job(
+            out = svc.start_t30_lgb_job(
                 watching_limit=2,
                 tau_end_hm="10:00",
                 cross_section_zscore=True,
@@ -642,9 +543,9 @@ class T30GateTests(unittest.TestCase):
             job_id = (out.get("job") or {}).get("id")
             self.assertTrue(job_id)
             deadline = time.time() + 4
-            while time.time() < deadline and t30_ridge_job.is_running():
+            while time.time() < deadline and t30_lgb_job.is_running():
                 time.sleep(0.05)
-            snap = t30_ridge_job.get()
+            snap = t30_lgb_job.get()
             self.assertEqual(snap.get("status"), "done")
             self.assertEqual(started["n"], 1)
             self.assertEqual(snap.get("id"), job_id)
@@ -664,12 +565,12 @@ class T30GateTests(unittest.TestCase):
 
         svc = QuantFactorMixin()
         with patch(
-            "core.research.horizon_ridge.save_ridge_last_report"
+            "core.research.horizon_lgb_desk.save_lgb_last_report"
         ) as save_last, patch(
             "core.research_universe.resolve_model_fit_codes",
             return_value={"ok": True, "codes": ["A", "B"], "source": "watching"},
         ):
-            out = svc._run_horizon_ridge_experiment(
+            out = svc._run_horizon_lgb_experiment(
                 "t30",
                 watching_limit=2,
                 job_alive_cb=lambda: False,

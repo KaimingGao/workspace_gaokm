@@ -355,7 +355,7 @@ L1 存的是特征行和拟合标签 y，不存可成交价格。消费方仍读
 | oo collect | `oo_model_compact.py` |
 | τc collect | `panel_matrix.py` |
 | oo_rank | `oo_rank_panel.py` |
-| ŷ_τ* / LGB | `horizon_ridge.py` · `horizon_prob.py` · `horizon_lgb.py` |
+| ŷ_τ* / LGB | `horizon_lgb_desk.py` · `horizon_prob.py` · `horizon_lgb.py` |
 | 回测 | `paper_replay.py` · `replay_scoring.py` |
 | 调仓 | `watching_matrix.py` |
 | T0 | `t0/score_policy.py` · `t0/slots.py`（扫槽复用） |

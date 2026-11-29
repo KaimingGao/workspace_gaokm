@@ -919,7 +919,7 @@ def aux_yhat_fields(
     out: Dict[str, Any] = {}
     if include_tau_horizons:
         try:
-            from core.research.horizon_ridge import pick_y_hat, pick_y_label
+            from core.research.horizon_lgb_desk import pick_y_hat, pick_y_label
             from core.t0.close_band import blend_y_tw
         except Exception:  # noqa: BLE001
             logger.debug("aux yhat tau imports failed", exc_info=True)

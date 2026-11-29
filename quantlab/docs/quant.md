@@ -421,7 +421,7 @@ open(t) ──y_τ(t)──► close(t) ──隔夜──► open(t+1)
 
 ## 3. 训练链（现行）
 
-日线 / 分钟面板由 `bars_*` / `minute_*` 增量物化（见 [bars-update-cache](internal/bars-update-cache.md)）；ŷ 头按 [§2.5](#25-双层-predicted_scoreŷ_oo-ŷ_τ) 分标签独立训练：ŷ_oo（`oo_lgb` LightGBM）、ŷ_τc（`tc_lgb` / `tc_model_compact`）、ŷ_τ30…90（Ridge / LightGBM）。
+日线 / 分钟面板由 `bars_*` / `minute_*` 增量物化（见 [bars-update-cache](internal/bars-update-cache.md)）；ŷ 头按 [§2.5](#25-双层-predicted_scoreŷ_oo-ŷ_τ) 分标签独立训练：ŷ_oo（`oo_lgb` LightGBM）、ŷ_τc（`tc_lgb` / `tc_model_compact`）、ŷ_τ30…90（LightGBM / Transformer）。
 
 产物落 `data/live/*_model.json`；OOS 与样本指纹过闸后**人工启用**，现网分研究套 / 执行套两槽（详见 §4）。
 
@@ -524,16 +524,16 @@ score_stock(code) 续——
 
 正式拟合路径 **仅 LightGBM**（`fit_horizon_lgb_report`）。标签为窗收益符号 → `P(窗收益>0)`；进 ŷ_τw 投票；不进 fuse。
 特征包 **alpha_τh := z_τh_* ∪ raw_ath_***（`z_th.py` + `alpha_th.py`；相对 `raw_atc_*` 砍全量 ROLL/TC_LAG/完整 PREFIX；保留 GAP/YK 轻量 + 短窗动量/会话升格 + 本头 `H_LAG1`/`H_MA5`；schema `t{N}_ridge_v4`；系数键变更需重拟合）。**y_τ30…90** 五头另加同一组 45 列（`T30_EXTRA_FIT_FEATURES`：7 列 `z_τc` 路径，以及 `raw_atc` 的 5/20 日滚动和 `TC_LAG1`）。因子表在该头下一次拟合落盘后才会列出新列。
-**启用研究 / 启用执行**仍走套槽 `t{N}_ridge_model*.json`（人审晋级；不重训）。旧包可能仍带 `backend` / `backends`（ridge|tree）；新训默认 LightGBM。
+**启用研究 / 启用执行**走套槽 `t{N}_lgb_model.json` 与 `t{N}_lgb_model_research.json`（人审晋级；不重训）。旧包可能仍带 `backend` / `backends`（ridge|tree）；新训默认 LightGBM。
 
 | | Horizon·L | Horizon·T |
 |--|--|--|
-| 训练 | `POST /api/quant/t{N}-ridge` 拟合写 last report（LightGBM）；人审「启用研究 / 启用执行」 | `POST /api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}`；`train_stage=chain|pretrain` 时大池预训练→沪深300微调（同 Arm·T）；AdamW **cosine+warmup**；版本名时间本地墙钟（同 Arm·T） |
+| 训练 | `POST /api/quant/t{N}-lgb` · Job `t{N}-lgb` 拟合写 last report（LightGBM）；人审「启用研究 / 启用执行」 | `POST /api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}`；`train_stage=chain|pretrain` 时大池预训练→沪深300微调（同 Arm·T）；AdamW **cosine+warmup**；版本名时间本地墙钟（同 Arm·T） |
 | 回测 / live | 加载已启用模型（读包内 `backend`，缺省 tree）；挂 `y_τ{N}` + `y_τ{N}_source`；live/回测打分前注入 `raw_ath_*` 并 `stamp_z_th_aliases`（裸名/`z_τc_*`→`z_τh_*`）。做 T 回测 / live 均跟启用套 `backend` | 枢纽 τ* 臂选 T 时读 `yhat_ht` 启用版本权重；本页不写 live |
 | OOS | **AUC** / **Brier** / acc@0.5 / IC；晋级闸 AUC≥0.52 或 acc≥0.52，n≥80 | Holdout AUC / Brier / Acc；版本徽标含「预」预训练 |
 | 前缀滑条 | ŷ_τ* 共用一组（**09:35…11:00**，默认 **11:00**；仅分钟钟，靠分钟线物化 L2）；与 ŷ_τc 滑条（默认 **09:30** 开盘点）独立；缺分钟 L2 时整单失败（提示分钟线物化） | 同左（五头共用） |
 
-实现：`core/research/horizon_ridge.py`（`fit_horizon_lgb_report` / `prepare_horizon_compact`）· `horizon_ht_desk.py` · `horizon_compact.py` · `horizon_l1.py` · `horizon_tree.py` · `horizon_lgb.py` · `alpha_th.py` · `z_th.py`。面板折 float64 后入模；抽 Holdout 日历后释放日线 `bars`。服务层建面板 **L1-first**：`hz_*` → stitch `tc_HHMM`（须 `M`/`price_tau*`）→ 个别票再读本地 5m（`skip_l1_stitch` + ProcessPool，`TAU_RIDGE_WORKERS` 顶 4）。产品路径 **fail-closed**（Horizon·L `run_t*_ridge_experiment` / Horizon·T `run_yhat_ht_experiment` 均 `@consume_materialized`；回测同只读）：`l1_tau_coverage` cold / 探测失败 / 实际 L1 命中过低 → `materialize_required`，不对整池静默啃 5m。Job 槽经 `progress_cb` 报「L1命中 / 5m回退」。研究枢纽无独立 tree 卡 / standalone tree API。
+实现：`core/research/horizon_lgb_desk.py`（`fit_horizon_lgb_report` / `prepare_horizon_compact`）· `horizon_ht_desk.py` · `horizon_compact.py` · `horizon_l1.py` · `horizon_tree.py` · `horizon_lgb.py` · `alpha_th.py` · `z_th.py`。面板折 float64 后入模；抽 Holdout 日历后释放日线 `bars`。服务层建面板 **L1-first**：`hz_*` → stitch `tc_HHMM`（须 `M`/`price_tau*`）→ 个别票再读本地 5m（`skip_l1_stitch` + ProcessPool，`TAU_RIDGE_WORKERS` 顶 4）。产品路径 **fail-closed**（Horizon·L `run_t*_lgb_experiment` / Horizon·T `run_yhat_ht_experiment` 均 `@consume_materialized`；回测同只读）：`l1_tau_coverage` cold / 探测失败 / 实际 L1 命中过低 → `materialize_required`，不对整池静默啃 5m。Job 槽经 `progress_cb` 报「L1命中 / 5m回退」。研究枢纽无独立 tree 卡 / standalone tree API。
 
 ### 4.4 双层完整调用链
 

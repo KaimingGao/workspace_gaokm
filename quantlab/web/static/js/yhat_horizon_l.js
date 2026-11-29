@@ -591,7 +591,7 @@ async function pollJob(jobName, { jobId, head, label } = {}) {
 }
 
 async function loadHeadModel(head) {
-  const { ok, data } = await apiFetch(`/api/quant/${head}-ridge/model`);
+  const { ok, data } = await apiFetch(`/api/quant/${head}-lgb/model`);
   if (!ok || !data || typeof data !== "object") {
     paintStatus(head, {
       state: "idle",
@@ -681,7 +681,7 @@ async function runFit(head) {
   renderFitConsole(head, null, { running: true, message: startMsg });
   try {
     await watchingPoolLimitReady;
-    const res = await fetch(`/api/quant/${head}-ridge`, {
+    const res = await fetch(`/api/quant/${head}-lgb`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -702,12 +702,12 @@ async function runFit(head) {
     }
     let data = posted;
     if (posted && posted.background) {
-      data = await pollJob(`${head}-ridge`, {
+      data = await pollJob(`${head}-lgb`, {
         jobId: posted.job && posted.job.id,
         head,
         label,
       });
-      const model = await apiFetch(`/api/quant/${head}-ridge/model`);
+      const model = await apiFetch(`/api/quant/${head}-lgb/model`);
       if (model.ok && model.data && typeof model.data === "object") {
         data = { ...model.data, ...data };
       }
@@ -744,7 +744,7 @@ async function resumeRunningJobs() {
   for (const head of HEADS) {
     if (busy[head]) continue;
     try {
-      const { ok, data } = await apiFetch(`/api/jobs/${head}-ridge?progress=1`);
+      const { ok, data } = await apiFetch(`/api/jobs/${head}-lgb?progress=1`);
       if (!ok) continue;
       const job = (data && data.job) || {};
       if (job.status !== "running" && job.status !== "queued") continue;
@@ -761,7 +761,7 @@ async function resumeRunningJobs() {
         logTail: job.log_tail || "",
       });
       const label = HEAD_LABEL[head];
-      const result = await pollJob(`${head}-ridge`, {
+      const result = await pollJob(`${head}-lgb`, {
         jobId: job.id,
         head,
         label,
@@ -776,7 +776,7 @@ async function resumeRunningJobs() {
         renderFitConsole(head, result);
         continue;
       }
-      const model = await apiFetch(`/api/quant/${head}-ridge/model`);
+      const model = await apiFetch(`/api/quant/${head}-lgb/model`);
       const dataOut =
         model.ok && model.data && typeof model.data === "object"
           ? { ...model.data, ...result }

@@ -278,35 +278,53 @@ def _attach_ridge_role_flags(
     accept_research: Optional[Any] = None,
     suite_research_doc: Optional[Dict[str, Any]] = None,
     suite_live_doc: Optional[Dict[str, Any]] = None,
+    probe_live_paths: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
-    """给 ŷ_* GET/POST 打上执行套 / 研究套是否已落盘及各自拟合时间标识。"""
+    """给 ŷ_* GET/POST 打上执行套 / 研究套是否已落盘及各自拟合时间标识。
+
+    ``probe_live_paths`` 给出同一槽的多个文件名（新路径在前、旧路径在后）。
+    研究套和执行套各自取第一份已落盘的文件，不必是同一个文件名。
+    """
     from core.research.holdout import research_model_path, research_sidecar_flags
 
-    flags = research_sidecar_flags(
-        live_path,
-        accept=accept_research,
-    )
+    paths: List[str] = []
+    for p in list(probe_live_paths or []):
+        if p and p not in paths:
+            paths.append(p)
+    if live_path and live_path not in paths:
+        paths.append(live_path)
+    if not paths:
+        paths = [live_path]
+
+    flags = None
+    for p in paths:
+        one = research_sidecar_flags(p, accept=accept_research)
+        if one.get("research_exists"):
+            flags = one
+            break
+    if flags is None:
+        flags = research_sidecar_flags(paths[0], accept=accept_research)
     out["research_exists"] = bool(flags.get("research_exists"))
     out["research_path"] = flags.get("research_path")
-    research_path = str(flags.get("research_path") or research_model_path(live_path) or "")
+    research_path = str(flags.get("research_path") or research_model_path(paths[0]) or "")
     research_fit = flags.get("research_fitted_at") or _peek_model_stamp(research_path)
     out["research_fitted_at"] = research_fit
     out["research_promoted_at"] = flags.get("research_promoted_at")
+    existing = next((p for p in paths if p and os.path.isfile(p)), "")
     if live_present is None:
-        live_present = bool(live_path and os.path.isfile(live_path))
+        live_present = bool(existing)
     out["live_model_present"] = bool(live_present)
-    live_fit = _peek_model_stamp(live_path) if live_path and os.path.isfile(live_path) else None
+    live_fit = _peek_model_stamp(existing) if existing else None
     out["live_fitted_at"] = live_fit
-    live_promoted = (
-        _peek_json_key(live_path, "promoted_at")
-        if live_path and os.path.isfile(live_path)
-        else None
-    )
+    live_promoted = _peek_json_key(existing, "promoted_at") if existing else None
     out["live_promoted_at"] = live_promoted
     fitted = out.get("fitted_at")
     if not fitted:
-        last_path = _last_report_path_from_live(live_path)
-        fitted = _peek_model_stamp(last_path) or _file_mtime_iso(last_path)
+        for p in paths:
+            last_path = _last_report_path_from_live(p)
+            fitted = _peek_model_stamp(last_path) or _file_mtime_iso(last_path)
+            if fitted:
+                break
     if fitted:
         out["fitted_at"] = fitted
     # 同页研究/执行切换：调用方显式传入双套文档时附带压缩包
@@ -319,6 +337,21 @@ def _attach_ridge_role_flags(
         if pack_l is not None:
             out["suite_live"] = pack_l
     return out
+
+
+def _horizon_disk_flags(out: Dict[str, Any], horizon: str, **kwargs: Any) -> Dict[str, Any]:
+    """Horizon·L 落盘标记：只认 ``*_lgb_model.json``。"""
+    from core.research.horizon_lgb_desk import horizon_live_probe_paths, readable_live_path
+
+    path = readable_live_path(horizon)
+    if isinstance(out, dict):
+        out["path"] = path
+    return _attach_ridge_role_flags(
+        out,
+        path,
+        probe_live_paths=horizon_live_probe_paths(horizon),
+        **kwargs,
+    )
 
 
 def commit_research_after_fit(
@@ -397,8 +430,14 @@ def _start_ridge_fit_job(
         total = max(job_total, tot_i if tot_i > 1 else job_total)
         text = str(msg or message)
         kind_s = str(kind or "")
-        # Horizon·L（*_ridge）与 Horizon·T（yhat-ht-*）都攒 log_tail，供运行台回放
-        keep_log = kind_s.startswith("yhat-ht-") or kind_s.endswith("_ridge")
+        # Horizon·L（t30_lgb…）与 Horizon·T（yhat-ht-*）都攒 log_tail，供运行台回放
+        keep_log = kind_s.startswith("yhat-ht-") or kind_s in {
+            "t30_lgb",
+            "t45_lgb",
+            "t60_lgb",
+            "t75_lgb",
+            "t90_lgb",
+        }
         slot.update(
             current=max(0, int(cur or 0)),
             total=max(1, total),
@@ -684,23 +723,6 @@ class QuantFactorMixin:
             "series": series_points,
             "recent": recent,
             **cs,
-        }
-
-    def list_experiments(
-        self,
-        model_type: Optional[str] = None,
-        *,
-        limit: int = 50,
-    ) -> Dict[str, Any]:
-        """列出实验追踪器中的实验记录。"""
-        from core import experiment_tracker as et
-
-        exps = et.list_experiments(model_type, limit=limit)
-        return {
-            "success": True,
-            "model_type": model_type,
-            "count": len(exps),
-            "experiments": exps,
         }
 
     def build_factor_panel(
@@ -2102,13 +2124,12 @@ class QuantFactorMixin:
         )
 
 
-    def _run_horizon_ridge_experiment(
+    def _run_horizon_lgb_experiment(
         self,
         horizon: str,
         *,
         lookback: int = 120,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
-        ridge_lambda: float = 1.0,
         gap_trigger_pct: float = 2.0,
         minute_period: str = "5",
         tau_hm: Optional[str] = None,
@@ -2138,7 +2159,7 @@ class QuantFactorMixin:
 
         ``structure="T"``：Horizon·T（盘中 α_τh 序列 Transformer · BCE）；
         归档到 ``live/yhat_ht/versions/``（研究/执行双套）。
-        产品入口须经 ``@consume_materialized``（``run_t*_ridge_experiment`` /
+        产品入口须经 ``@consume_materialized``（``run_t*_lgb_experiment`` /
         ``run_yhat_ht_experiment``）：cold / 探测失败 / L1 命中过低 →
         ``materialize_required``，不整池静默啃 5m。脚本/单测未开只读时仍可
         L1-first 后个别票回退本地 5m。
@@ -2157,17 +2178,17 @@ class QuantFactorMixin:
         训练行全部没有立方才 ``materialize_required``。报告里的 ``minute_days``/
         ``minute_span`` 仍记宇宙够格窗，仅作对照。
         ``progress_cb(cur, tot, msg)``：job 槽刷新（流式建面板 + 截面/训练阶段）。
-        ``job_alive_cb()``：False 时跳过 ``save_ridge_last_report``（槽已被接替/取消）。
+        ``job_alive_cb()``：False 时跳过 ``save_lgb_last_report``（槽已被接替/取消）。
         ``train_stage`` / ``init_state`` / ``run_id_override``：Horizon·T 预训练与微调。
         """
         from core.research.horizon_prob import horizon_promote_gate
-        from core.research.horizon_ridge import (
+        from core.research.horizon_lgb_desk import (
             fit_horizon_lgb_report,
-            load_ridge_last_report,
-            load_ridge_model,
-            persist_ridge_model,
-            ridge_model_path,
-            save_ridge_last_report,
+            load_lgb_last_report,
+            load_lgb_model,
+            persist_lgb_model,
+            lgb_model_path,
+            save_lgb_last_report,
         )
         from core.research.materialize.consumer import (
             MaterializeRequired,
@@ -2184,7 +2205,7 @@ class QuantFactorMixin:
         hn = horizon[1:]
         structure_u = str(structure or "L").strip().upper() or "L"
         ht_mode = structure_u == "T"
-        task = f"yhat-ht-{horizon}" if ht_mode else f"{horizon}_ridge"
+        task = f"yhat-ht-{horizon}" if ht_mode else f"{horizon}_lgb"
 
         fit_log: List[str] = []
 
@@ -2226,7 +2247,7 @@ class QuantFactorMixin:
             # Horizon·T 不写 Ridge 套槽；启用走 versions/enable
             return {
                 "success": False,
-                "error": "Horizon·T 请用 versions/enable 启用，不写 t*_ridge_model 套槽",
+                "error": "Horizon·T 请用 versions/enable 启用，不写 t*_lgb_model 套槽",
                 "task": task,
                 "structure": "T",
                 "factory": "HT",
@@ -2234,9 +2255,9 @@ class QuantFactorMixin:
             }
 
         if persist:
-            last = load_ridge_last_report(horizon)
+            last = load_lgb_last_report(horizon)
             if last:
-                saved = persist_ridge_model(
+                saved = persist_lgb_model(
                     horizon,
                     last,
                     note=note or f"persist last {horizon} report",
@@ -2250,7 +2271,7 @@ class QuantFactorMixin:
                 out["from_last_report"] = True
                 if not out.get("promote_gate"):
                     out["promote_gate"] = horizon_promote_gate(last)
-                return _attach_ridge_role_flags(out, ridge_model_path(horizon))
+                return _horizon_disk_flags(out, horizon)
 
         from core.watching.store import MODEL_FIT_MAX_SIZE
         from core.universe.feature_sets import normalize_feature_set
@@ -2285,7 +2306,7 @@ class QuantFactorMixin:
                 "error": (
                     "沪深300成分不足"
                     if fs == "hs300"
-                    else f"研究池至少 2 只才可跑 ŷ_τ{hn} Ridge"
+                    else f"研究池至少 2 只才可跑 ŷ_τ{hn} LightGBM"
                 ),
                 "task": task,
                 "feature_set": fs,
@@ -2331,7 +2352,7 @@ class QuantFactorMixin:
             try_load_horizon_head_panel,
             try_stitch_horizon_l1_panel,
         )
-        from core.research.horizon_ridge import (
+        from core.research.horizon_lgb_desk import (
             enrich_horizon_raw_panels,
             horizon_panel_keep_names,
         )
@@ -2757,7 +2778,7 @@ class QuantFactorMixin:
         _progress(n_codes, n_codes, f"ŷ_τ{hn} 折矩阵…")
         from core.research.holdout import clip_calendar_lookback
         from core.research.horizon_compact import take_calendar_and_release
-        from core.research.horizon_ridge import prepare_horizon_compact
+        from core.research.horizon_lgb_desk import prepare_horizon_compact
 
         prepared = prepare_horizon_compact(
             horizon,
@@ -2903,7 +2924,7 @@ class QuantFactorMixin:
             if ht_mode:
                 report["structure"] = "T"
                 return report
-            return _attach_ridge_role_flags(report, ridge_model_path(horizon))
+            return _horizon_disk_flags(report, horizon)
         if ht_mode:
             from core.research.horizon_ht_desk import archive_ht_run, save_ht_last
             from core.research.yhat_factory_weights import ENV_RUN_ID
@@ -2958,12 +2979,12 @@ class QuantFactorMixin:
             os.environ.pop(ENV_RUN_ID, None)
             return report
         if report.get("success"):
-            save_ridge_last_report(horizon, report)
+            save_lgb_last_report(horizon, report)
         if persist and report.get("success"):
-            saved = persist_ridge_model(
+            saved = persist_lgb_model(
                 horizon,
                 report,
-                note=note or f"api {horizon}-ridge persist",
+                note=note or f"api {horizon}-lgb persist",
                 force=bool(force_promote),
                 role=persist_role,
             )
@@ -2974,32 +2995,32 @@ class QuantFactorMixin:
                 report["promote_gate"] = horizon_promote_gate(report)
         else:
             report["persisted"] = {"success": False, "skipped": True}
-            live = load_ridge_model(horizon)
+            live = load_lgb_model(horizon)
             report["live_model_present"] = bool(live)
             if report.get("success") and not report.get("promote_gate"):
                 report["promote_gate"] = horizon_promote_gate(report)
-        return _attach_ridge_role_flags(report, ridge_model_path(horizon))
+        return _horizon_disk_flags(report, horizon)
 
-    def _get_horizon_ridge_model(self, horizon: str) -> Dict[str, Any]:
+    def _get_horizon_lgb_model(self, horizon: str) -> Dict[str, Any]:
         from core.research.horizon_prob import horizon_promote_gate
-        from core.research.horizon_ridge import (
-            load_ridge_last_report,
-            load_ridge_model,
-            ridge_model_path,
+        from core.research.horizon_lgb_desk import (
+            load_lgb_last_report,
+            load_lgb_model,
+            lgb_model_path,
         )
         from core.research.holdout import model_fit_id
 
         hn = horizon[1:]
-        doc = load_ridge_model(horizon)
-        last = load_ridge_last_report(horizon)
+        doc = load_lgb_model(horizon)
+        last = load_lgb_last_report(horizon)
         chosen, use_last = _select_ridge_desk_doc(doc, last)
         if not chosen:
             out = {
                 "success": False,
                 "exists": False,
-                "path": ridge_model_path(horizon),
+                "path": lgb_model_path(horizon),
                 "last_report_exists": bool(last),
-                "note": f"尚无 ŷ_τ{hn} 模型；POST /api/quant/{horizon}-ridge persist=true",
+                "note": f"尚无 ŷ_τ{hn} 模型；POST /api/quant/{horizon}-lgb persist=true",
             }
             if last:
                 out["promote_gate"] = horizon_promote_gate(last)
@@ -3011,13 +3032,13 @@ class QuantFactorMixin:
                 for k in ("tau_end_hm", "fitted_at", "y_spec", "tau_grid", "zero_prefix"):
                     if last.get(k) is not None and out.get(k) is None:
                         out[k] = last.get(k)
-            return _attach_ridge_role_flags(out, ridge_model_path(horizon), live_present=False)
+            return _horizon_disk_flags(out, horizon, live_present=False)
         gate_src = last if use_last else (doc if not doc.get("_shadow") else (last or doc))
         packed = {
             **chosen,
             "success": True,
             "exists": True,
-            "path": ridge_model_path(horizon),
+            "path": lgb_model_path(horizon),
             "promoted": (not use_last) and not bool(chosen.get("_shadow")),
             "shadow": bool(use_last) or bool(chosen.get("_shadow")),
             "last_report_exists": bool(last),
@@ -3058,8 +3079,6 @@ class QuantFactorMixin:
             elif use_last and isinstance(packed.get("oos"), dict) and oos_last:
                 # 补嵌套对照：落盘常只有胜出侧扁平 oos，缺 oos.tree / oos.ridge
                 oos_out = dict(packed["oos"])
-                if "ridge" not in oos_out and isinstance(oos_last.get("ridge"), dict):
-                    oos_out["ridge"] = oos_last["ridge"]
                 if "tree" not in oos_out and isinstance(oos_last.get("tree"), dict):
                     oos_out["tree"] = oos_last["tree"]
                 packed["oos"] = oos_out
@@ -3078,20 +3097,13 @@ class QuantFactorMixin:
                     last.get("tree_oos"), dict
                 ):
                     packed["tree_oos"] = last["tree_oos"]
-                if packed.get("ridge_oos") is None and isinstance(
-                    last.get("ridge_oos"), dict
-                ):
-                    packed["ridge_oos"] = last["ridge_oos"]
-                # 扁平 oos 缺训/测行数时从嵌套对照侧回填（旧落盘 / 仅胜出侧）
+                # 扁平 oos 缺训/测行数时从树侧回填
                 if isinstance(packed.get("oos"), dict):
                     oos_fix = packed["oos"]
                     if oos_fix.get("n_train") is None or oos_fix.get("n_test") is None:
                         for side in (
-                            oos_fix.get("ridge"),
                             oos_fix.get("tree"),
-                            packed.get("ridge_oos"),
                             packed.get("tree_oos"),
-                            last.get("ridge_oos"),
                             last.get("tree_oos"),
                         ):
                             if not isinstance(side, dict):
@@ -3155,28 +3167,28 @@ class QuantFactorMixin:
             packed["return_model_research"] = dict(rm_main)
         elif isinstance(packed.get("return_model_research"), dict):
             packed["return_model"] = dict(packed["return_model_research"])
-        backend = (
-            packed.get("backend")
-            or packed.get("recommended_backend")
-            or (
-                rm_main.get("backend")
-                if isinstance(rm_main, dict)
-                else None
-            )
-            or "ridge"
-        )
-        packed["backend"] = backend
-        packed["recommended_backend"] = packed.get("recommended_backend") or backend
-        return _attach_ridge_role_flags(packed, ridge_model_path(horizon))
+        from core.research.horizon_lgb_desk import _doc_backend
 
-    def _start_horizon_ridge_job(
+        backend = _doc_backend(packed)
+        if backend:
+            packed["backend"] = backend
+            rec = str(packed.get("recommended_backend") or "").strip().lower()
+            if rec in ("", "ridge"):
+                packed["recommended_backend"] = backend
+        else:
+            if str(packed.get("backend") or "").strip().lower() == "ridge":
+                packed["backend"] = ""
+            if str(packed.get("recommended_backend") or "").strip().lower() == "ridge":
+                packed["recommended_backend"] = ""
+        return _horizon_disk_flags(packed, horizon)
+
+    def _start_horizon_lgb_job(
         self,
         horizon: str,
         *,
         lookback: int = 120,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         feature_set: str = "pool",
-        ridge_lambda: float = 1.0,
         gap_trigger_pct: float = 2.0,
         minute_period: str = "5",
         tau_hm: Optional[str] = None,
@@ -3193,14 +3205,13 @@ class QuantFactorMixin:
         from core import job_progress
 
         hn = horizon[1:]
-        slot = getattr(job_progress, f"{horizon}_ridge_job")
-        run_fn = getattr(self, f"run_{horizon}_ridge_experiment")
+        slot = getattr(job_progress, f"{horizon}_lgb_job")
+        run_fn = getattr(self, f"run_{horizon}_lgb_experiment")
 
         kwargs = dict(
             lookback=lookback,
             watching_limit=watching_limit,
             feature_set=feature_set,
-            ridge_lambda=ridge_lambda,
             gap_trigger_pct=gap_trigger_pct,
             minute_period=minute_period,
             tau_hm=tau_hm,
@@ -3212,7 +3223,7 @@ class QuantFactorMixin:
         )
         return _start_ridge_fit_job(
             slot=slot,
-            kind=f"{horizon}_ridge",
+            kind=f"{horizon}_lgb",
             message=f"ŷ_τ{hn} 拟合中…",
             watching_limit=int(watching_limit or WATCHING_MAX_SIZE),
             worker_fn=lambda progress_cb=None, job_alive_cb=None: run_fn(
@@ -3222,67 +3233,67 @@ class QuantFactorMixin:
             ),
         )
 
-    @records_experiment("t30_ridge")
+    @records_experiment("t30_lgb")
     @consume_materialized
-    def run_t30_ridge_experiment(self, **kwargs):
-        return self._run_horizon_ridge_experiment("t30", **kwargs)
+    def run_t30_lgb_experiment(self, **kwargs):
+        return self._run_horizon_lgb_experiment("t30", **kwargs)
 
-    def get_t30_ridge_model(self):
-        return self._get_horizon_ridge_model("t30")
+    def get_t30_lgb_model(self):
+        return self._get_horizon_lgb_model("t30")
 
-    def delete_horizon_ridge_last(self, head: str) -> Dict[str, Any]:
+    def delete_horizon_lgb_last(self, head: str) -> Dict[str, Any]:
         """删 Horizon·L 研究草稿；不动 live 执行槽。"""
-        from core.research.horizon_ridge import clear_ridge_last_report
+        from core.research.horizon_lgb_desk import clear_lgb_last_report
 
         h = str(head or "").strip().lower()
-        return clear_ridge_last_report(h)
+        return clear_lgb_last_report(h)
 
-    def start_t30_ridge_job(self, **kwargs):
-        return self._start_horizon_ridge_job("t30", **kwargs)
+    def start_t30_lgb_job(self, **kwargs):
+        return self._start_horizon_lgb_job("t30", **kwargs)
 
-    @records_experiment("t45_ridge")
+    @records_experiment("t45_lgb")
     @consume_materialized
-    def run_t45_ridge_experiment(self, **kwargs):
-        return self._run_horizon_ridge_experiment("t45", **kwargs)
+    def run_t45_lgb_experiment(self, **kwargs):
+        return self._run_horizon_lgb_experiment("t45", **kwargs)
 
-    def get_t45_ridge_model(self):
-        return self._get_horizon_ridge_model("t45")
+    def get_t45_lgb_model(self):
+        return self._get_horizon_lgb_model("t45")
 
-    def start_t45_ridge_job(self, **kwargs):
-        return self._start_horizon_ridge_job("t45", **kwargs)
+    def start_t45_lgb_job(self, **kwargs):
+        return self._start_horizon_lgb_job("t45", **kwargs)
 
-    @records_experiment("t60_ridge")
+    @records_experiment("t60_lgb")
     @consume_materialized
-    def run_t60_ridge_experiment(self, **kwargs):
-        return self._run_horizon_ridge_experiment("t60", **kwargs)
+    def run_t60_lgb_experiment(self, **kwargs):
+        return self._run_horizon_lgb_experiment("t60", **kwargs)
 
-    def get_t60_ridge_model(self):
-        return self._get_horizon_ridge_model("t60")
+    def get_t60_lgb_model(self):
+        return self._get_horizon_lgb_model("t60")
 
-    def start_t60_ridge_job(self, **kwargs):
-        return self._start_horizon_ridge_job("t60", **kwargs)
+    def start_t60_lgb_job(self, **kwargs):
+        return self._start_horizon_lgb_job("t60", **kwargs)
 
-    @records_experiment("t75_ridge")
+    @records_experiment("t75_lgb")
     @consume_materialized
-    def run_t75_ridge_experiment(self, **kwargs):
-        return self._run_horizon_ridge_experiment("t75", **kwargs)
+    def run_t75_lgb_experiment(self, **kwargs):
+        return self._run_horizon_lgb_experiment("t75", **kwargs)
 
-    def get_t75_ridge_model(self):
-        return self._get_horizon_ridge_model("t75")
+    def get_t75_lgb_model(self):
+        return self._get_horizon_lgb_model("t75")
 
-    def start_t75_ridge_job(self, **kwargs):
-        return self._start_horizon_ridge_job("t75", **kwargs)
+    def start_t75_lgb_job(self, **kwargs):
+        return self._start_horizon_lgb_job("t75", **kwargs)
 
-    @records_experiment("t90_ridge")
+    @records_experiment("t90_lgb")
     @consume_materialized
-    def run_t90_ridge_experiment(self, **kwargs):
-        return self._run_horizon_ridge_experiment("t90", **kwargs)
+    def run_t90_lgb_experiment(self, **kwargs):
+        return self._run_horizon_lgb_experiment("t90", **kwargs)
 
-    def get_t90_ridge_model(self):
-        return self._get_horizon_ridge_model("t90")
+    def get_t90_lgb_model(self):
+        return self._get_horizon_lgb_model("t90")
 
-    def start_t90_ridge_job(self, **kwargs):
-        return self._start_horizon_ridge_job("t90", **kwargs)
+    def start_t90_lgb_job(self, **kwargs):
+        return self._start_horizon_lgb_job("t90", **kwargs)
 
     def _get_horizon_ht_model(self, horizon: str) -> Dict[str, Any]:
         from core.research.horizon_ht_desk import ht_fit_curve_path, load_ht_last
@@ -3382,7 +3393,12 @@ class QuantFactorMixin:
             msg = f"ŷ_τ{hn} 大池预训练|沪深300微调…"
         elif stage == "pretrain":
             msg = f"ŷ_τ{hn} 大池预训练…"
-        job_params = {"feature_set": fs, "lookback": int(lookback or 120)}
+        job_params = {
+            "feature_set": fs,
+            "lookback": int(lookback or 120),
+            "suite": suite_role,
+            "holdout_trading_days": int(holdout),
+        }
         if stage:
             job_params["train_stage"] = stage
         return _start_ridge_fit_job(
@@ -3427,7 +3443,7 @@ class QuantFactorMixin:
                 logger.debug("yhat-ht chain progress_cb failed", exc_info=True)
 
         if stage != "chain":
-            return self._run_horizon_ridge_experiment(h, **kwargs)
+            return self._run_horizon_lgb_experiment(h, **kwargs)
 
         import time as _time
 
@@ -3454,7 +3470,7 @@ class QuantFactorMixin:
             2,
             f"==== 大池预训练 ==== · pool≤{int(MODEL_FIT_MAX_SIZE)}",
         )
-        pre = self._run_horizon_ridge_experiment(
+        pre = self._run_horizon_lgb_experiment(
             h,
             **{
                 **shared,
@@ -3495,7 +3511,7 @@ class QuantFactorMixin:
         _chain_progress(
             1, 2, f"HorizonT finetune from {pretrain_vid}"
         )
-        fin = self._run_horizon_ridge_experiment(
+        fin = self._run_horizon_lgb_experiment(
             h,
             **shared,
             feature_set="hs300",

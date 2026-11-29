@@ -12,6 +12,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+from core.libomp_pin import pin_lightgbm_libomp
+
+pin_lightgbm_libomp(ROOT)
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 

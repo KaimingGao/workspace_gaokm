@@ -988,10 +988,23 @@ function predRealizedAgreeCls(pr, showRealized) {
   return "";
 }
 
+function horizonSrc(host, num) {
+  if (!host || typeof host !== "object") return "";
+  return host[`y_τ${num}_source`] || host[`y_t${num}_source`] || "";
+}
+
+function horizonSourceFields(primary, num, fallback) {
+  const src = horizonSrc(primary, num) || horizonSrc(fallback, num);
+  if (!src) return {};
+  return {
+    [`y_τ${num}_source`]: src,
+    [`y_t${num}_source`]: src,
+  };
+}
+
 /** 成交明细 y_τ30 tip：单独瘦 payload，避免共用 data-score-detail 过长截断。 */
 function t30TipPayload(it) {
   if (!it || typeof it !== "object") return {};
-  const feat = it.features_tau && typeof it.features_tau === "object" ? it.features_tau : null;
   const yhat =
     it["y_τ30"] ?? it.y_t30 ?? it.predicted_score_t30 ?? it.y_t30_hat ?? null;
   const real = it.y_t30_realized ?? it.t30_realized ?? null;
@@ -1008,10 +1021,9 @@ function t30TipPayload(it) {
     y_spec_t30: it.y_spec_t30 || spec,
     formula_terms_t30: terms,
     score_formula_terms_t30: it.score_formula_terms_t30 || terms,
-    features_tau: feat,
     as_of_tau: it.as_of_tau || it.rem_tau || it.hm || null,
     rem_tau: it.rem_tau || it.as_of_tau || it.hm || null,
-    gap_pct: it.gap_pct ?? (feat && feat.gap_pct) ?? null,
+    ...horizonSourceFields(it, "30"),
   };
 }
 
@@ -1020,20 +1032,6 @@ function t30TipDetailAttr(it) {
 }
 
 /** 扫描行 tip：有该钟 ŷ 时不用日级 formula_terms（否则各钟 tip 组成/合计都一样）。 */
-function scanTipFeatHost(scanRow, day) {
-  const scores =
-    (day && day.scores && typeof day.scores === "object" ? day.scores : {}) || {};
-  const feats =
-    (scanRow && scanRow.features_tau) ||
-    scores.features_tau ||
-    (day &&
-      day.direction_features &&
-      typeof day.direction_features === "object" &&
-      day.direction_features.features_tau) ||
-    null;
-  return { scores, feats };
-}
-
 function scanTipTerms(scanRow, dayScores, termKeys, hatKeys) {
   const scored =
     scanRow &&
@@ -1049,7 +1047,8 @@ function scanTipTerms(scanRow, dayScores, termKeys, hatKeys) {
 }
 
 function t30ScanTipItem(scanRow, day) {
-  const { scores, feats } = scanTipFeatHost(scanRow, day);
+  const scores =
+    (day && day.scores && typeof day.scores === "object" ? day.scores : {}) || {};
   const terms = scanTipTerms(
     scanRow,
     scores,
@@ -1068,9 +1067,8 @@ function t30ScanTipItem(scanRow, day) {
     y_spec_τ30:
       (scanRow && (scanRow.y_spec_τ30 || scanRow.y_spec_t30)) ||
       (terms ? null : scores.y_spec_τ30),
-    features_tau: feats,
     as_of_tau: (scanRow && (scanRow.hm || scanRow.as_of_tau)) || scores.as_of_tau,
-    gap_pct: (scanRow && scanRow.gap_pct) ?? (feats && feats.gap_pct) ?? scores.gap_pct ?? null,
+    ...horizonSourceFields(scanRow, "30", scores),
   };
 }
 
@@ -1283,9 +1281,8 @@ function t60TipPayload(it) {
     y_spec_t60: it.y_spec_t60 || spec,
     formula_terms_t60: terms,
     score_formula_terms_t60: it.score_formula_terms_t60 || terms,
-    features_tau: it.features_tau || null,
     as_of_tau: it.as_of_tau || it.rem_tau || null,
-    gap_pct: it.gap_pct ?? null,
+    ...horizonSourceFields(it, "60"),
   };
 }
 
@@ -1316,9 +1313,8 @@ function t60ScanTipItem(scanRow, day) {
     y_spec_t60:
       (scanRow && (scanRow.y_spec_t60 || scanRow.y_spec_τ60)) ||
       (terms ? null : scores.y_spec_t60),
-    features_tau: (scanRow && scanRow.features_tau) || scores.features_tau,
     as_of_tau: (scanRow && (scanRow.hm || scanRow.as_of_tau)) || scores.as_of_tau,
-    gap_pct: (scanRow && scanRow.gap_pct) ?? scores.gap_pct ?? null,
+    ...horizonSourceFields(scanRow, "60", scores),
   };
 }
 
@@ -1357,9 +1353,8 @@ function t45TipPayload(it) {
     y_spec_t45: it.y_spec_t45 || spec,
     formula_terms_t45: terms,
     score_formula_terms_t45: it.score_formula_terms_t45 || terms,
-    features_tau: it.features_tau || null,
     as_of_tau: it.as_of_tau || it.rem_tau || null,
-    gap_pct: it.gap_pct ?? null,
+    ...horizonSourceFields(it, "45"),
   };
 }
 
@@ -1390,9 +1385,8 @@ function t45ScanTipItem(scanRow, day) {
     y_spec_t45:
       (scanRow && (scanRow.y_spec_t45 || scanRow.y_spec_τ45)) ||
       (terms ? null : scores.y_spec_t45),
-    features_tau: (scanRow && scanRow.features_tau) || scores.features_tau,
     as_of_tau: (scanRow && (scanRow.hm || scanRow.as_of_tau)) || scores.as_of_tau,
-    gap_pct: (scanRow && scanRow.gap_pct) ?? scores.gap_pct ?? null,
+    ...horizonSourceFields(scanRow, "45", scores),
   };
 }
 
@@ -1541,9 +1535,8 @@ function t90TipPayload(it) {
     y_spec_t90: it.y_spec_t90 || spec,
     formula_terms_t90: terms,
     score_formula_terms_t90: it.score_formula_terms_t90 || terms,
-    features_tau: it.features_tau || null,
     as_of_tau: it.as_of_tau || it.rem_tau || null,
-    gap_pct: it.gap_pct ?? null,
+    ...horizonSourceFields(it, "90"),
   };
 }
 
@@ -1574,9 +1567,8 @@ function t90ScanTipItem(scanRow, day) {
     y_spec_t90:
       (scanRow && (scanRow.y_spec_t90 || scanRow.y_spec_τ90)) ||
       (terms ? null : scores.y_spec_t90),
-    features_tau: (scanRow && scanRow.features_tau) || scores.features_tau,
     as_of_tau: (scanRow && (scanRow.hm || scanRow.as_of_tau)) || scores.as_of_tau,
-    gap_pct: (scanRow && scanRow.gap_pct) ?? scores.gap_pct ?? null,
+    ...horizonSourceFields(scanRow, "90", scores),
   };
 }
 
@@ -1615,9 +1607,8 @@ function t75TipPayload(it) {
     y_spec_t75: it.y_spec_t75 || spec,
     formula_terms_t75: terms,
     score_formula_terms_t75: it.score_formula_terms_t75 || terms,
-    features_tau: it.features_tau || null,
     as_of_tau: it.as_of_tau || it.rem_tau || null,
-    gap_pct: it.gap_pct ?? null,
+    ...horizonSourceFields(it, "75"),
   };
 }
 
@@ -1648,9 +1639,8 @@ function t75ScanTipItem(scanRow, day) {
     y_spec_t75:
       (scanRow && (scanRow.y_spec_t75 || scanRow.y_spec_τ75)) ||
       (terms ? null : scores.y_spec_t75),
-    features_tau: (scanRow && scanRow.features_tau) || scores.features_tau,
     as_of_tau: (scanRow && (scanRow.hm || scanRow.as_of_tau)) || scores.as_of_tau,
-    gap_pct: (scanRow && scanRow.gap_pct) ?? scores.gap_pct ?? null,
+    ...horizonSourceFields(scanRow, "75", scores),
   };
 }
 
@@ -1994,6 +1984,12 @@ function applyScanTipFieldsToScores(scores, scanRow) {
     if (!anyTerm) {
       for (const tk of pack.terms) delete scores[tk];
     }
+  }
+  for (const num of ["30", "45", "60", "75", "90"]) {
+    const src = horizonSrc(scanRow, num);
+    if (!src) continue;
+    scores[`y_τ${num}_source`] = src;
+    scores[`y_t${num}_source`] = src;
   }
   for (const k of Object.keys(scanRow)) {
     if (
