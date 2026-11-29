@@ -1598,6 +1598,12 @@ export function initQuant(ctx) {
   }
 
   async function paintHeadSuiteCoef(head) {
+    if (
+      _armRecipe &&
+      (head === "oo" || head === "tau" || head === "oo_rank" || head === "tc_rank")
+    ) {
+      return;
+    }
     const view = normalizeSuiteView(_suiteViewByHead[head] || "research");
     // 预览刷面板时不 refresh 版本列表，避免选中弹回当前槽
     syncSuiteChromeShell(head);
@@ -3716,8 +3722,9 @@ export function initQuant(ctx) {
     }
   })();
 
-  // 轻量预填 ŷ_τc 状态（不阻塞）
+  // 轻量预填 ŷ_τc 状态（不阻塞）。枢纽页四头不读套槽。
   void (async () => {
+    if (_armRecipe) return;
     try {
       const res = await fetch("/api/quant/tc-lgb/model");
       const data = await res.json().catch(() => ({}));
@@ -3775,6 +3782,7 @@ export function initQuant(ctx) {
 
   // 轻量预填 ŷ_oo_rank 研究/执行状态
   void (async () => {
+    if (_armRecipe) return;
     try {
       const res = await fetch("/api/quant/oo-rank/model");
       const data = await res.json().catch(() => ({}));
@@ -3789,6 +3797,7 @@ export function initQuant(ctx) {
 
   // 轻量预填 ŷ_τc_rank 研究/执行状态
   void (async () => {
+    if (_armRecipe) return;
     try {
       const res = await fetch("/api/quant/tc-rank/model");
       const data = await res.json().catch(() => ({}));
@@ -4063,8 +4072,8 @@ export function initQuant(ctx) {
       if (hasReplay && page !== "replay") {
         background.push(backtest.loadLastBacktestSnapshot().catch(() => {}));
       }
-      // 研究枢纽：拉取全局 ŷ live/草稿状态；日线/分钟条在数据中心由各自 UI 拉
-      if (page === "quant" && (els.quantFactorList || els.quantOlsSummary)) {
+      // 四头套槽状态不再预填；枢纽页只看所选工厂臂。
+      if (page === "quant" && (els.quantFactorList || els.quantOlsSummary) && !_armRecipe) {
         background.push(suggest.refreshReturnModelStatus().catch(() => {}));
       }
       Promise.all(background)
@@ -4344,6 +4353,7 @@ export function initQuant(ctx) {
   });
 
   on("quant-return-model-fit", "click", async (e) => {
+    if (_armRecipe) return;
     e.preventDefault();
     const btn = e.currentTarget;
     if (btn) btn.disabled = true;
@@ -4362,6 +4372,7 @@ export function initQuant(ctx) {
   });
 
   on("quant-return-model-promote", "click", async (e) => {
+    if (_armRecipe) return;
     e.preventDefault();
     const btn = e.currentTarget;
     if (btn) btn.disabled = true;
@@ -4768,10 +4779,12 @@ export function initQuant(ctx) {
   const _horizonFitBusy = {};
 
   if (document.body.dataset.page === "quant") {
-    void resumeTauLgbJobIfRunning();
-    void resumeOoLgbJobIfRunning();
-    void resumeRankFitJobIfRunning("oo-rank", "oo_rank", "/api/quant/oo-rank/model", "ŷ_oo_rank");
-    void resumeRankFitJobIfRunning("tc-rank", "tc_rank", "/api/quant/tc-rank/model", "ŷ_τc_rank");
+    if (!_armRecipe) {
+      void resumeTauLgbJobIfRunning();
+      void resumeOoLgbJobIfRunning();
+      void resumeRankFitJobIfRunning("oo-rank", "oo_rank", "/api/quant/oo-rank/model", "ŷ_oo_rank");
+      void resumeRankFitJobIfRunning("tc-rank", "tc_rank", "/api/quant/tc-rank/model", "ŷ_τc_rank");
+    }
     for (const horizonHead of ["t30", "t45", "t60", "t75", "t90"]) {
       void resumeHorizonJobIfRunning(horizonHead);
     }
@@ -6168,6 +6181,7 @@ export function initQuant(ctx) {
 
   
   on("quant-tau-lgb-run", "click", async (e) => {
+    if (_armRecipe) return;
     e.preventDefault();
     const holdN = readHoldoutTradingDays("tc");
     try {
@@ -6198,6 +6212,7 @@ export function initQuant(ctx) {
 
   on("quant-tau-lgb-persist", "click", onTauPersistClick);
   async function onTauPersistClick(e) {
+    if (_armRecipe) return;
     e.preventDefault();
     try {
       const fitOk = await runTauLgb({
@@ -6241,6 +6256,7 @@ export function initQuant(ctx) {
   }
 
   on("quant-oo-rank-run", "click", async (e) => {
+    if (_armRecipe) return;
     e.preventDefault();
     const holdN = readHoldoutTradingDays("oo_rank");
     try {
@@ -6275,6 +6291,7 @@ export function initQuant(ctx) {
 
   on("quant-oo-rank-persist", "click", onOoRankPersistClick);
   async function onOoRankPersistClick(e) {
+    if (_armRecipe) return;
     e.preventDefault();
     try {
       const fitOk = await runOoRank({
@@ -6318,6 +6335,7 @@ export function initQuant(ctx) {
 
   
   on("quant-tc-rank-run", "click", async (e) => {
+    if (_armRecipe) return;
     e.preventDefault();
     const holdN = readHoldoutTradingDays("tc_rank");
     try {
@@ -6352,6 +6370,7 @@ export function initQuant(ctx) {
 
   on("quant-tc-rank-persist", "click", onTcRankPersistClick);
   async function onTcRankPersistClick(e) {
+    if (_armRecipe) return;
     e.preventDefault();
     try {
       const fitOk = await runTcRank({

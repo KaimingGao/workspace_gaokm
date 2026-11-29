@@ -161,7 +161,7 @@ _SLOT_STALE_POLICY: Dict[str, Dict[str, Any]] = {
         "allow_zero_progress": True,
         "label": "物化",
     },
-    # 滚动验证（rank_score · top_n）：单折拟合仍可能较久、无 current 递增
+    # 滚动验证：单折重训四头仍可能较久、无 current 递增
     "roll-gate": {
         "stale_sec": 7200.0,
         "stuck_start_sec": 7200.0,

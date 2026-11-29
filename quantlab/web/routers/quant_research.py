@@ -121,31 +121,12 @@ def quant_factor_ols_pool(body: FactorOlsPoolRequest) -> Dict[str, Any]:
 @router.post("/api/quant/tc-lgb")
 
 def quant_tc_lgb(body: TcLgbRequest) -> Dict[str, Any]:
-    """ŷ_τc LightGBM + 时间 OOS；可选 persist 到 live/tau_lgb_model.json。
-
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/tau-lgb``。
-    """
-    kwargs = dict(
-        lookback=body.lookback,
-        watching_limit=body.watching_limit,
-        gap_trigger_pct=body.gap_trigger_pct,
-        theme_boost=body.theme_boost,
-        persist=body.persist,
-        note=body.note,
-        tau_hm=body.tau_hm,
-        tau_end_hm=body.tau_end_hm,
-        force_promote=body.force_promote,
-        persist_role=body.persist_role,
-        deploy_full_sample=bool(getattr(body, "deploy_full_sample", False)),
-        holdout_trading_days=body.holdout_trading_days,
-        cross_section_zscore=bool(body.cross_section_zscore),
+    """ŷ_τc 套槽拟合已下线。研究枢纽按所选臂走工厂拟合。"""
+    del body
+    raise HTTPException(
+        status_code=410,
+        detail="ŷ_τc 套槽拟合已下线。请在研究枢纽选择 Arm·R / L / T 后拟合。",
     )
-    try:
-        if body.persist or body.sync:
-            return deps.quant.run_tau_lgb_experiment(**kwargs)
-        return deps.quant.start_tau_lgb_job(**kwargs)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
 
 @router.post("/api/quant/yhat-residual/shadow")
 
@@ -171,32 +152,12 @@ def quant_tc_lgb_model() -> Dict[str, Any]:
 @router.post("/api/quant/oo-rank")
 
 def quant_oo_rank(body: OoRankRequest) -> Dict[str, Any]:
-    """ŷ_oo_rank：单头 LambdaRank（成交 oo_rank=1..n；进合成 rank_score）。
-
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/oo-rank``。
-    """
-    kwargs = dict(
-        lookback=body.lookback,
-        watching_limit=body.watching_limit,
-        holdout_trading_days=body.holdout_trading_days,
-        topk_track=body.topk_track,
-        ndcg_k=body.ndcg_k,
-        l2=body.l2,
-        backend=body.backend,
-        persist=body.persist,
-        persist_role=body.persist_role,
-        deploy_full_sample=bool(getattr(body, "deploy_full_sample", False)),
-        note=body.note,
-        cross_section_zscore=bool(body.cross_section_zscore),
+    """ŷ_oo_rank 套槽拟合已下线。研究枢纽按所选臂走工厂拟合。"""
+    del body
+    raise HTTPException(
+        status_code=410,
+        detail="ŷ_oo_rank 套槽拟合已下线。请在研究枢纽选择 Arm·R / L / T 后拟合。",
     )
-    try:
-        if body.persist or body.sync:
-            return deps.quant.run_oo_rank_experiment(**kwargs)
-        return deps.quant.start_oo_rank_job(
-            **kwargs, commit_research=bool(body.commit_research)
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
 
 @router.get("/api/quant/oo-rank/model")
 
@@ -210,33 +171,12 @@ def quant_oo_rank_model() -> Dict[str, Any]:
 @router.post("/api/quant/tc-rank")
 
 def quant_tc_rank(body: TcRankRequest) -> Dict[str, Any]:
-    """ŷ_τc_rank：单头 LambdaRank（标签 price[τ]→close[T]；前缀与 ŷ_τc 同组）。
-
-    ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/tc-rank``。
-    """
-    kwargs = dict(
-        lookback=body.lookback,
-        watching_limit=body.watching_limit,
-        holdout_trading_days=body.holdout_trading_days,
-        topk_track=body.topk_track,
-        ndcg_k=body.ndcg_k,
-        l2=body.l2,
-        backend=body.backend,
-        persist=body.persist,
-        persist_role=body.persist_role,
-        deploy_full_sample=bool(getattr(body, "deploy_full_sample", False)),
-        note=body.note,
-        cross_section_zscore=bool(body.cross_section_zscore),
-        tau_end_hm=body.tau_end_hm,
+    """ŷ_τc_rank 套槽拟合已下线。研究枢纽按所选臂走工厂拟合。"""
+    del body
+    raise HTTPException(
+        status_code=410,
+        detail="ŷ_τc_rank 套槽拟合已下线。请在研究枢纽选择 Arm·R / L / T 后拟合。",
     )
-    try:
-        if body.persist or body.sync:
-            return deps.quant.run_tc_rank_experiment(**kwargs)
-        return deps.quant.start_tc_rank_job(
-            **kwargs, commit_research=bool(body.commit_research)
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
 
 @router.get("/api/quant/tc-rank/model")
 
@@ -420,16 +360,11 @@ def quant_roll_gate_progress() -> Dict[str, Any]:
 @router.get("/api/quant/roll-gate/last")
 def quant_roll_gate_last() -> Dict[str, Any]:
     """读取上次滚动验证结果（含逐日明细）。"""
-    from core.research.roll_gate import (
-        attach_saved_at,
-        last_path,
-        load_last,
-        resolved_last_path,
-    )
+    from core.research.roll_gate import attach_saved_at, last_path, load_last
 
     try:
         last = load_last()
-        path = resolved_last_path() if last else last_path()
+        path = last_path()
         if not last:
             return {
                 "success": False,

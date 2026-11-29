@@ -6,7 +6,7 @@ import {
   jobTimings,
 } from "./cluster_job_ui.js";
 
-/** 研究枢纽 · 滚动验证（沪深300 walk-forward 相对分闸门，不写模型） */
+/** 研究枢纽 · 滚动验证（沪深300 walk-forward，ŷ>0.3% ∧ 名次<6，不写模型） */
 export function installRollGateUi(q) {
   const { on, apiFetch, escapeHtml } = q;
   const chip = document.getElementById("quant-rg-chip");
@@ -98,7 +98,7 @@ export function installRollGateUi(q) {
     if (/排队|启动|入队/.test(msg)) {
       return { chip: "QUEUE", label: "排队", stage: "queue", step: 0 };
     }
-    if (/拉\s*A\s*档|日线/.test(msg) && !/fold/.test(low)) {
+    if (/日线/.test(msg) && !/fold/.test(low)) {
       return { chip: "LOAD", label: "拉日线", stage: "prep", step: 0 };
     }
     if (/建\s*oo|oo\s*日面板/.test(msg)) {
@@ -168,7 +168,7 @@ export function installRollGateUi(q) {
   function prepPctHint(stage, message) {
     const msg = String(message || "");
     if (stage === "queue") return 4;
-    if (/拉\s*A\s*档|日线/.test(msg)) return 10;
+    if (/日线/.test(msg)) return 10;
     if (/建\s*oo|oo\s*日面板/.test(msg)) return 22;
     if (/建\s*τc|建\s*tc|τc\s*日面板/.test(msg)) return 36;
     if (stage === "prep") return 16;
@@ -391,18 +391,7 @@ export function installRollGateUi(q) {
     const bits = [];
     if (win.start && win.end) bits.push(`${win.start} → ${win.end}`);
     if (win.n_test_days != null) bits.push(`${win.n_test_days} 决策日`);
-    const uni = String(params.universe || "");
-    const nPool = win.n_pool != null ? win.n_pool : win.n_tier_a;
-    if (nPool != null) {
-      const oldA = uni === "tier_a" || uni === "a";
-      bits.push(
-        oldA
-          ? `A档(旧) ${nPool}`
-          : uni === "hs300"
-            ? `沪深300 ${nPool}`
-            : `观察池 ${nPool}`
-      );
-    }
+    if (win.n_pool != null) bits.push(`沪深300 ${win.n_pool}`);
     bits.push(`折 ${folds.length}/${params.folds || 3}`);
     if (doc.partial) bits.push("部分结果");
     windowEl.hidden = !bits.length;
@@ -748,8 +737,19 @@ export function installRollGateUi(q) {
     paintDayStrip(doc);
   }
 
+  function docHasFolds(doc) {
+    return !!(doc && Array.isArray(doc.folds) && doc.folds.length);
+  }
+
+  /** 跑完的折 success 仍是 false、partial 为 true。这种结果要画，不能等三折都成功。 */
+  function canPaintDoc(doc) {
+    if (!doc) return false;
+    if (doc.success !== false) return true;
+    return doc.partial === true && docHasFolds(doc);
+  }
+
   function applyDoc(doc, { fromPartial = false } = {}) {
-    if (!doc || doc.success === false) {
+    if (!canPaintDoc(doc)) {
       if (!fromPartial) {
         lastDoc = null;
         paintKpis(null);
@@ -817,9 +817,9 @@ export function installRollGateUi(q) {
 
   async function fetchLast() {
     const { ok, data } = await apiFetch("/api/quant/roll-gate/last");
-    if (!ok || !data || data.exists === false || data.success === false) {
-      return null;
-    }
+    if (!ok || !data || data.exists === false) return null;
+    // 进行中的落盘 success=false 且 partial=true，含已完成折的逐日明细
+    if (data.success === false && data.partial !== true) return null;
     return data;
   }
 
@@ -838,6 +838,14 @@ export function installRollGateUi(q) {
     if (docId && jobId) return docId === jobId;
     // 无 job_id 的旧落盘：仅在非运行态采用；运行中拒绝，避免串到上一轮
     return false;
+  }
+
+  function partialForThisJob(partial, job) {
+    if (!partial || !Array.isArray(partial.folds) || !partial.folds.length) {
+      return false;
+    }
+    if (!job?.id) return partial.partial === true;
+    return sameRunDoc(partial, job);
   }
 
   async function pollOnce(gen) {
@@ -883,10 +891,8 @@ export function installRollGateUi(q) {
       paintProgress(job);
 
       const partial = prog?.progress?.partial;
-      if (partial && Array.isArray(partial.folds) && partial.folds.length) {
-        if (!job?.id || sameRunDoc(partial, job) || partial.partial === true) {
-          applyDoc(partial, { fromPartial: true });
-        }
+      if (partialForThisJob(partial, job)) {
+        applyDoc(partial, { fromPartial: true });
       }
 
       if (status === "running") {
@@ -905,7 +911,7 @@ export function installRollGateUi(q) {
           setStatus("warn", "心跳慢", msg || "任务可能仍在拟合…");
         }
         // progress 折表不含 days；仅当 last 属于本轮 job 时才用磁盘补明细
-        if (partial && Array.isArray(partial.folds) && partial.folds.length) {
+        if (partialForThisJob(partial, job)) {
           try {
             const last = await fetchLast();
             if (gen === pollGen && last && sameRunDoc(last, job)) {
@@ -923,6 +929,14 @@ export function installRollGateUi(q) {
       paintProgress(null);
 
       if (status === "failed" || status === "error") {
+        try {
+          const last = await fetchLast();
+          if (gen === pollGen && canPaintDoc(last)) {
+            applyDoc(last, { fromPartial: true });
+          }
+        } catch (_) {
+          /* ignore */
+        }
         setStatus(
           "error",
           "失败",
@@ -987,10 +1001,8 @@ export function installRollGateUi(q) {
         paintProgress(job);
         startPoll();
         const partial = prog?.progress?.partial;
-        if (partial && Array.isArray(partial.folds) && partial.folds.length) {
-          if (!job?.id || sameRunDoc(partial, job) || partial.partial === true) {
-            applyDoc(partial, { fromPartial: true });
-          }
+        if (partialForThisJob(partial, job)) {
+          applyDoc(partial, { fromPartial: true });
         }
         const last = await fetchLast();
         if (last && sameRunDoc(last, job)) applyDoc(last, { fromPartial: true });

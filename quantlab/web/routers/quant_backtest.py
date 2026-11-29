@@ -216,36 +216,22 @@ def quant_ab_compare(body: AbCompareRequest) -> Dict[str, Any]:
 @router.post("/api/quant/return-model/fit")
 
 def quant_return_model_fit(body: ReturnModelFitRequest) -> Dict[str, Any]:
-    """ŷ_oo LightGBM。``sync=true`` 同步；默认入队 ``GET /api/jobs/oo-lgb``。"""
-    kwargs = dict(
-        codes=body.codes,
-        lookback=body.lookback,
-        horizon_days=body.horizon_days,
-        watching_limit=body.watching_limit,
-        ridge_lambda=body.ridge_lambda,
-        min_samples=body.min_samples,
-        save_draft=body.save_draft,
-        holdout_trading_days=body.holdout_trading_days,
-        cross_section_zscore=bool(body.cross_section_zscore),
+    """ŷ_oo 套槽拟合已下线。研究枢纽按所选臂走工厂拟合。"""
+    del body
+    raise HTTPException(
+        status_code=410,
+        detail="ŷ_oo 套槽拟合已下线。请在研究枢纽选择 Arm·R / L / T 后拟合。",
     )
-    try:
-        if body.sync:
-            return deps.quant.fit_return_score_model(**kwargs)
-        return deps.quant.start_oo_lgb_job(**kwargs)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
 
 @router.post("/api/quant/return-model/promote")
 
 def quant_return_model_promote(body: ReturnModelPromoteRequest) -> Dict[str, Any]:
-    try:
-        return deps.quant.promote_return_score_model(
-            note=body.note,
-            persist_role=body.persist_role,
-            refit_full_sample=bool(getattr(body, "refit_full_sample", False)),
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
+    """ŷ_oo 套槽晋级已下线。执行权重用工厂 enabled.live。"""
+    del body
+    raise HTTPException(
+        status_code=410,
+        detail="ŷ_oo 套槽晋级已下线。请在研究枢纽启用所选臂的执行版本。",
+    )
 
 @router.get("/api/quant/return-model/status")
 

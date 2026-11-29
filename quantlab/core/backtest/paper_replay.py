@@ -92,7 +92,6 @@ from core.backtest.replay_scoring import (
     _apply_prefix_oc,
     _attach_open_yhat_heads,
     _items_from_injected_scores,
-    _load_replay_global_model,
     _make_batch_query,
     _make_fill_batch_query,
     _replay_hist_and_day_bar,
@@ -268,8 +267,7 @@ def backtest_paper_replay(
 
     date_maps = {str(c): _bars_by_date(bars) for c, bars in stock_bars.items()}
 
-    # 先解析 ŷ 模型 → required_factor_keys / alpha_oo 抬窗，再铺日历垫特征窗。
-    # 自算四头时改读工厂启用版本，不再加载套槽 LightGBM。
+    # 四头只认工厂已启用版本。套槽收益模型不再抬窗，也不再补 required_factor_keys。
     global_model: Any = None
     tau_model_doc = None
     arm_table = None
@@ -288,17 +286,8 @@ def backtest_paper_replay(
             arm_table = {"heads": [], "runs": {}, "by_day": {}, "suite": ""}
     replay_blend = replay_rank_blend(arm_table)
 
+    # 排序头只认工厂已启用版本，不从套槽补 τc_rank。
     tc_rank_doc = None
-    if scores_by_date is not None or arm_table is None:
-        try:
-            from core.research.holdout import current_scoring_model_role
-            from core.research.tc_rank import load_tc_rank_model
-
-            prefer_research = current_scoring_model_role() != "live"
-            # 与 oo_rank 同：所选槽缺失则不挂 τc_rank，不换另一槽。
-            tc_rank_doc = load_tc_rank_model(prefer_research=prefer_research)
-        except Exception:  # noqa: BLE001
-            logger.debug("load tc_rank model failed in paper_replay", exc_info=True)
 
     # 收益窗与回测中心共用 replay_calendar：先截到完整日线，再取末尾 lookback 根。
     # 会话日是覆盖进去的，可能晚于完整日线，取窗之后再挂上，最后仍按 as_of 丢掉。
@@ -868,42 +857,14 @@ def backtest_paper_replay(
                 if ms.get("bars_source"):
                     morph_stamp_agg["bars_source"] = ms.get("bars_source")
             _apply_price_space_plan_skips(plan, mismatch_reason)
-            # 全池批量打分跳过 LGB tip；成交/续持票懒补因子组成。
-            # Arm·T 没有 pred_contrib。补挂会把套槽 LightGBM 合计写进 tip，和表列 y_oo 对不上。
-            if arm_table is None:
-                try:
-                    from core.backtest.replay_batch_open import (
-                        merge_formula_tips_onto_legs,
-                        stamp_trade_formula_tips,
-                    )
+            # 套槽 formula tip 已下线。行上已有的组成回填到买卖腿。
+            try:
+                from core.backtest.replay_batch_open import merge_formula_tips_onto_legs
 
-                    tip_codes = {
-                        str(leg.get("stock_code") or "").strip()
-                        for bucket in ("buys", "sells")
-                        for leg in (plan.get(bucket) or [])
-                        if isinstance(leg, dict)
-                        and str(leg.get("stock_code") or "").strip()
-                    }
-                    for h in paper.get("holdings") or []:
-                        if not isinstance(h, dict):
-                            continue
-                        code = str(h.get("stock_code") or "").strip()
-                        if code:
-                            tip_codes.add(code)
-                    if tip_codes:
-                        stamp_trade_formula_tips(
-                            day,
-                            tip_codes,
-                            scored,
-                            date_maps=date_maps,
-                            dates=dates,
-                            day_i=i,
-                            tau_pool_day=tau_pool_by_date.get(day) or {},
-                        )
-                        merge_formula_tips_onto_legs(plan.get("buys") or [], scored)
-                        merge_formula_tips_onto_legs(plan.get("sells") or [], scored)
-                except Exception:  # noqa: BLE001
-                    logger.debug("replay stamp trade formula tips failed", exc_info=True)
+                merge_formula_tips_onto_legs(plan.get("buys") or [], scored)
+                merge_formula_tips_onto_legs(plan.get("sells") or [], scored)
+            except Exception:  # noqa: BLE001
+                logger.debug("replay merge formula tips failed", exc_info=True)
             for leg in plan.get("sells") or []:
                 if not isinstance(leg, dict):
                     continue

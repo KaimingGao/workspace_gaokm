@@ -80,6 +80,17 @@ def _hhmm(when: str) -> str:
     return f"{int(m.group(1)):02d}:{m.group(2)}"
 
 
+def _stamp(when: str) -> str:
+    """月-日 + 钟点。电报跨日，只留 HH:MM 会把同一时刻配到另一天。"""
+    text = str(when or "")
+    hm = _hhmm(text)
+    m = re.search(r"\d{4}-(\d{2})-(\d{2})", text)
+    day = f"{m.group(1)}-{m.group(2)}" if m else ""
+    if day and hm:
+        return f"{day} {hm}"
+    return hm or day
+
+
 def _clock(when: str) -> Optional[Tuple[int, int]]:
     hm = _hhmm(when)
     if not hm:
@@ -236,8 +247,8 @@ def build_headline(items: Sequence[Dict[str, Any]]) -> str:
     if not top:
         return ""
     title = str(top.get("title") or "").strip()
-    hm = _hhmm(str(top.get("time") or ""))
-    text = f"{hm} {title}".strip() if hm else title
+    stamp = _stamp(str(top.get("time") or ""))
+    text = f"{stamp} {title}".strip() if stamp else title
     return text[:80]
 
 

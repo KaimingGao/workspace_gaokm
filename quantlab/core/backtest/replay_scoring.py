@@ -2,9 +2,9 @@
 
 一日分数包三态（禁止在第三处偷偷 ``apply_*``）：
 
-1. **Open bundle** — 09:30 冷启动走 ``replay_batch_open``（整池 z）；切不齐再逐日写头。
-2. **Cache hit 09:30** — 整包复用；仅当可交易集 **全缺** ``y_tc_rank`` 时 ``maybe_backfill_open_tc_rank`` 补挂。oo_rank 不补（slim 已丢 ``sub_scores``）。
-3. **Prefix（fill_clock≠09:30）** — ``refresh_tau_heads_after_prefix``：只刷新 ŷ_τc（及对照）并重挂 τc_rank（``zscore_codes``=可交易，避免 B/C 开盘特征混 z）；ŷ_oo / oo_rank 冻结开盘信息集。前缀没打上的票由 ``stamp_tau_prefix_misses`` 清掉开盘 ŷ_τc，不当成盘中预测。
+1. **Open** — 09:30 逐日 ``_attach_open_yhat_heads``。四头不读套槽；τ30–τ90 仍走 horizon。
+2. **Cache hit 09:30** — 整包复用。不再从套槽补 ``y_tc_rank``。
+3. **Prefix（fill_clock≠09:30）** — ``refresh_tau_heads_after_prefix`` 只刷新 ŷ_τc。τc_rank 不从套槽重挂。前缀没打上的票由 ``stamp_tau_prefix_misses`` 清掉开盘 ŷ_τc。
 """
 
 from __future__ import annotations
@@ -375,19 +375,6 @@ def _make_fill_batch_query(
     return _batch
 
 
-def _load_replay_global_model() -> Any:
-    try:
-        from core.research.oo_model import load_scoring_return_model
-
-        # 跟回测「模型」下拉：研究 → research（缺则 draft 预览）；执行 → active。不跨槽回落。
-        model, meta = load_scoring_return_model()
-        if meta.get("ok") and model is not None:
-            return model
-    except Exception:  # noqa: BLE001
-        logger.debug("load replay global return model failed", exc_info=True)
-    return None
-
-
 def _required_factor_keys_from_return_models(
     global_model: Any = None,
 ) -> List[str]:
@@ -459,20 +446,13 @@ def _attach_open_yhat_heads(
 
     items = list(entries)
     arm = replay_uses_arm_t()
+    # 四头不读套槽文件。显式传入的模型只供调用方注入；磁盘上的旧树不回退。
     if global_model is not None and not arm:
         items = apply_predicted_scores(
             items, global_model, write_rank_score=False, score_codes=score_codes
         )
 
     rem_doc = None if arm else tau_model_doc
-    if rem_doc is None and not arm:
-        try:
-            from core.research.tc_model import load_tau_model
-
-            rem_doc = load_tau_model()
-        except Exception:  # noqa: BLE001
-            rem_doc = None
-            logger.debug("load_tau_model failed in replay yhat heads", exc_info=True)
 
     try:
         from core.signal.dual_score import (
@@ -489,37 +469,6 @@ def _attach_open_yhat_heads(
     except Exception:  # noqa: BLE001
         _attach_y_path_to_item = None  # type: ignore[assignment]
         logger.debug("path-head import failed", exc_info=True)
-
-    oo_rank_doc = None
-    apply_oo_rank_scores = None
-    prefer_research = True
-    if not arm:
-        try:
-            from core.research.holdout import current_scoring_model_role
-            from core.research.oo_rank_lambdarank import (
-                apply_oo_rank_scores as _apply_oo_rank,
-            )
-            from core.research.oo_rank_lambdarank import (
-                load_oo_rank_model,
-            )
-
-            apply_oo_rank_scores = _apply_oo_rank
-            prefer_research = current_scoring_model_role() != "live"
-            # 按回测「模型」槽严格加载；缺该槽则本头不挂分，不静默换另一槽。
-            oo_rank_doc = load_oo_rank_model(prefer_research=prefer_research)
-        except Exception:  # noqa: BLE001
-            logger.debug("oo_rank import failed", exc_info=True)
-
-    # ŷ_oo_rank：整日截面批打分后再编 1..n 名次；不改 y_oo_fuse；相对分进合成 rank_score
-    if apply_oo_rank_scores is not None and oo_rank_doc is not None:
-        try:
-            apply_oo_rank_scores(
-                [it for it in items if isinstance(it, dict)],
-                model_doc=oo_rank_doc,
-                score_codes=score_codes,
-            )
-        except Exception:  # noqa: BLE001
-            logger.debug("attach y_oo_rank day batch failed", exc_info=True)
 
     for it in items:
         if not isinstance(it, dict):
@@ -586,78 +535,12 @@ def _attach_open_yhat_heads(
                 )
             except Exception:  # noqa: BLE001
                 logger.debug("attach open y_hl failed for %s", code, exc_info=True)
-    if arm:
-        try:
-            from core.signal.cross_section_rescore import _rescore_horizons
+    try:
+        from core.signal.cross_section_rescore import _rescore_horizons
 
-            _rescore_horizons(items, score_codes=score_codes)
-        except Exception:  # noqa: BLE001
-            logger.debug("arm-t replay horizon rescore failed", exc_info=True)
-    else:
-        from core.research.materialize.consumer import MaterializeRequired
-
-        try:
-            from core.research.batch_score import (  # noqa: I001
-                enabled as batch_score_enabled,
-                rescore_fitted_cross_section_batched,
-            )
-            from core.signal.cross_section_rescore import rescore_fitted_cross_section
-
-            day_key = ""
-            for it in items:
-                if isinstance(it, dict):
-                    day_key = str(it.get("as_of") or it.get("date") or "")[:10]
-                    if len(day_key) >= 10:
-                        break
-            # L2 目录键必须是物化时的完整截面（本线程钉的大池或沪深300）；
-            # score_codes 可能是分档子集，不能拿去 universe_hash。
-            cube_codes = None
-            try:
-                from core.research.materialize.coverage import read_cube_codes
-
-                cube_codes = read_cube_codes() or None
-            except Exception:  # noqa: BLE001
-                cube_codes = None
-            if not cube_codes:
-                cube_codes = [
-                    str(it.get("stock_code") or "").strip()
-                    for it in items
-                    if isinstance(it, dict) and str(it.get("stock_code") or "").strip()
-                ] or None
-            if batch_score_enabled():
-                rescore_fitted_cross_section_batched(
-                    items,
-                    score_codes=score_codes,
-                    date=day_key or None,
-                    clock="open",
-                    persist_cube=True,
-                    universe_codes=cube_codes,
-                )
-            else:
-                rescore_fitted_cross_section(items, score_codes=score_codes)
-        except MaterializeRequired:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            # 截面 τ 单票路径已跳过 raw 预测；此处失败则 ŷ_τc 会空/错，禁止静默继续
-            logger.exception("replay cross-section rescore failed")
-            raise RuntimeError(
-                f"replay 截面 rescore 失败（禁止 raw×β 落盘）: {exc}"
-            ) from exc
-    # ŷ_τc_rank：须在 features_tau 挂好之后；与 oo_rank 同槽，一并进开盘缓存。
-    # 工厂臂回测的名次在 stamp_replay_arm_day 里从启用权重写出。
-    if not arm:
-        try:
-            from core.research.tc_rank import apply_tc_rank_scores, load_tc_rank_model
-
-            tc_rank_doc = load_tc_rank_model(prefer_research=prefer_research)
-            if tc_rank_doc is not None:
-                apply_tc_rank_scores(
-                    [it for it in items if isinstance(it, dict)],
-                    model_doc=tc_rank_doc,
-                    score_codes=score_codes,
-                )
-        except Exception:  # noqa: BLE001
-            logger.debug("attach y_tc_rank day batch failed", exc_info=True)
+        _rescore_horizons(items, score_codes=score_codes)
+    except Exception:  # noqa: BLE001
+        logger.debug("replay horizon rescore failed", exc_info=True)
 
     try:
         from core.signal.cross_section_rescore import drop_unscored_heads

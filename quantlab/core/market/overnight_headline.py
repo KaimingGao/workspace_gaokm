@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 
@@ -84,10 +85,8 @@ def _preopen_policy_snip(policy: Dict[str, Any]) -> str:
     text = build_headline(items)
     if not text:
         return ""
-    # 去掉钟点，芯片里只留短标题
-    parts = text.split(" ", 1)
-    title = parts[1] if len(parts) == 2 and ":" in parts[0] else text
-    title = title.strip()
+    # 去掉月-日和钟点，芯片里只留短标题
+    title = re.sub(r"^(?:\d{2}-\d{2}\s+)?\d{1,2}:\d{2}\s+", "", text).strip()
     if len(title) > 18:
         title = title[:17].rstrip() + "…"
     return title

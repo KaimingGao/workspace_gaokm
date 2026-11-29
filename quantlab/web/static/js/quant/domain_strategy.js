@@ -206,6 +206,41 @@ export function installStrategy(q) {
       `</div>`;
   }
 
+  function policyClock(raw) {
+    const m = String(raw || "").match(/(\d{1,2}):(\d{2})/);
+    if (!m) return "";
+    return `${String(Number(m[1])).padStart(2, "0")}:${m[2]}`;
+  }
+
+  function policyDay(raw) {
+    const m = String(raw || "").match(/\d{4}-(\d{2})-(\d{2})/);
+    return m ? `${m[1]}-${m[2]}` : "";
+  }
+
+  /** 政策电报时间标题：月-日 + 钟点。条目跨日，只留 HH:MM 会串天。 */
+  function policyStamp(raw) {
+    const day = policyDay(raw);
+    const clock = policyClock(raw);
+    if (day && clock) return `${day} ${clock}`;
+    return clock || day;
+  }
+
+  function policyHeadline(head, items) {
+    const text = String(head || "").trim();
+    if (!text || /^\d{2}-\d{2}\s+\d{1,2}:\d{2}/.test(text)) return text;
+    const lead = (text.match(/^(\d{1,2}:\d{2})\b/) || [])[1];
+    if (!lead) return text;
+    const clock = policyClock(lead);
+    const rows = (items || []).filter((it) => policyClock(it && it.time) === clock);
+    const titled = rows.filter((it) =>
+      text.includes(String((it && it.title) || "").slice(0, 12))
+    );
+    // 同一钟点跨日时，对不上标题就不要把日期安到另一天。
+    const hit = titled[0] || (rows.length === 1 ? rows[0] : null);
+    const day = policyDay(hit && hit.time);
+    return day ? `${day} ${text}` : text;
+  }
+
   function fmtPct(v) {
     if (v == null || !Number.isFinite(Number(v))) return "—";
     const n = Number(v);
@@ -779,7 +814,7 @@ export function installStrategy(q) {
       const catLab = { stabilize: "稳市", liquidity: "流动性", regulator: "监管" };
       const srcLab = { cls: "财联社", em: "东财" };
       if (policyMeta) {
-        const head = policy.headline ? String(policy.headline) : "";
+        const head = policyHeadline(policy.headline, policyItems);
         policyMeta.textContent = policy.degraded
           ? head
             ? `${head} · 快讯超时，保留已合并`
@@ -791,8 +826,7 @@ export function installStrategy(q) {
       } else {
         policyHost.innerHTML = policyItems
           .map((item) => {
-            const hm = String(item.time || "").match(/(\d{1,2}:\d{2})/);
-            const when = hm ? hm[1] : "";
+            const when = policyStamp(item.time);
             const tags = [
               srcLab[item.source] || item.source || "",
               catLab[item.category] || "",

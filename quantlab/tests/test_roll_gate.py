@@ -53,7 +53,7 @@ class TestRollGateHardening(unittest.TestCase):
             self.assertNotIn("saved_at", kept)
             self.assertEqual(kept.get("updated_at"), "2026-11-03T01:00:00+00:00")
 
-    def test_load_last_falls_back_to_legacy_filename(self):
+    def test_load_last_ignores_retired_top1_filename(self):
         from core.research import roll_gate as rg
 
         with tempfile.TemporaryDirectory() as td:
@@ -61,12 +61,8 @@ class TestRollGateHardening(unittest.TestCase):
             legacy = os.path.join(td, "roll_gate_top1_last.json")
             with open(legacy, "w", encoding="utf-8") as f:
                 json.dump({"success": True, "from": "legacy"}, f)
-            with mock.patch.object(rg, "last_path", return_value=canon), mock.patch(
-                "core.paths.ROLL_GATE_LAST_LEGACY_PATH", legacy
-            ):
-                doc = rg.load_last()
-                self.assertEqual(doc.get("from"), "legacy")
-                self.assertEqual(rg.resolved_last_path(), legacy)
+            with mock.patch.object(rg, "last_path", return_value=canon):
+                self.assertIsNone(rg.load_last())
 
     def test_start_job_clears_partial(self):
         from core.research import roll_gate as rg

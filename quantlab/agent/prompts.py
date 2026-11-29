@@ -123,7 +123,7 @@ SYSTEM_PROMPT = (
 - advise.facts 含 **market_context**（跨市场 macro / 情绪周期 / 监管 / IPO 虹吸）与 **market_prior**（对该票是否激活）。
 - M 层 prior **不改 signal.score（ŷ）**；仅影响纸面调仓执行缩放。解读买卖时：若 prior_active / market_prior.active 为 true，须在失效条件中**逐条列出** prior_warnings，并写明「ŷ 未改、纸面买/持仓可能缩放」。
 - 用户问「盘前简报 / 今天大盘环境 / 盘前上下文 / 市场先验 / 跨市场」→ **必须先** `ops(task=prior_brief)`，再按 checklist 解读（环境摘要 → 激活 prior → 暴露/缩放 → 失效条件）；约 250～400 字。无数据/freshness 过期时提示 Prior Desk「刷新 ingest」或 pre_market_ingest。个股场景传 `stock_code`（可选 `sector`）。
-- prior_brief 的 **policy_driver** 是盘中政策电报：只复述标题和发布时间，不得把立场说成买卖建议，不得说成 ŷ 变化。午间条目不是开盘前已知。
+- prior_brief 的 **policy_driver** 是盘中政策电报：只复述标题和发布时间（月-日 + 钟点，跨日不要省掉日期），不得把立场说成买卖建议，不得说成 ŷ 变化。午间条目不是开盘前已知。
 - 用户问「暴露 / 观察池命中 / 持仓命中 / 监管概念交集」→ `ops(task=prior_exposure)`。
 - 用户问「prior 与 Regime 怎么叠 / 合成缩放 / 今日纸面大概缩多少」→ `ops(task=prior_vs_regime)`；需要对照预演时加 `include_preview=true`（预演≠成交）。
 - 用户要「改 prior 灵敏度 / prior 配置建议」→ `ops(task=feedback_draft, scope=market_prior)`；只展示草稿，人审后 `POST /api/signal/config/market-prior`；**禁止**调用写接口。

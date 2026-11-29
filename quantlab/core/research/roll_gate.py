@@ -1,4 +1,4 @@
-"""滚动验证（研究枢纽）：沪深300 walk-forward 相对分闸门，不写模型。
+"""滚动验证（研究枢纽）：沪深300 walk-forward，ŷ>0.3% 且名次<6，不写模型。
 
 宇宙 = 沪深300成分，不用大池（股票分档已下线，不再切 A 档）。
 模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
@@ -82,26 +82,14 @@ def _set_progress(**kwargs: Any) -> None:
 
 
 def last_path() -> str:
-    """规范落盘路径（写入只用此路径）。"""
+    """落盘路径。"""
     from core.paths import ROLL_GATE_LAST_PATH
 
     return ROLL_GATE_LAST_PATH
 
 
-def resolved_last_path() -> str:
-    """可读路径：优先规范文件，否则旧 ``roll_gate_top1_last.json``。"""
-    from core.paths import ROLL_GATE_LAST_LEGACY_PATH
-
-    path = last_path()
-    if os.path.isfile(path):
-        return path
-    if os.path.isfile(ROLL_GATE_LAST_LEGACY_PATH):
-        return ROLL_GATE_LAST_LEGACY_PATH
-    return path
-
-
 def load_last() -> Optional[Dict[str, Any]]:
-    path = resolved_last_path()
+    path = last_path()
     if not os.path.isfile(path):
         return None
     try:
@@ -1017,6 +1005,7 @@ def _run_roll_gate(
             "window": {
                 "start": test_days[0],
                 "end": test_days[-1],
+                "n_test_days": len(test_days),
                 "n_pool": len(stock_bars),
                 "n_candidates": len(pool_codes),
             },

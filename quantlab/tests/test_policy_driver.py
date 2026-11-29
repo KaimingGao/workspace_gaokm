@@ -38,7 +38,7 @@ class PolicyDriverTests(unittest.TestCase):
         for word in ("国务院常务会议", "稳市", "中央汇金", "平准", "中长期资金"):
             self.assertIn(word, hit["hits"])
         self.assertIsNone(classify_flash(NVIDIA))
-        self.assertTrue(build_headline([hit]).startswith("12:05 "))
+        self.assertTrue(build_headline([hit]).startswith("11-27 12:05 "))
         self.assertIn("国", build_headline([hit]))
         self.assertIsNone(
             classify_flash(
@@ -59,7 +59,32 @@ class PolicyDriverTests(unittest.TestCase):
             }
         )
         assert later is not None
-        self.assertTrue(build_headline([later, hit]).startswith("12:05 "))
+        self.assertTrue(build_headline([later, hit]).startswith("11-27 12:05 "))
+
+    def test_same_clock_keeps_its_own_day(self):
+        from adapters.macro.policy_driver import build_headline, classify_flash
+
+        day1 = classify_flash(
+            {
+                "title": "证监会推动中长期资金入市",
+                "summary": "",
+                "time": "2026-11-28 08:10:00",
+                "source": "cls",
+            }
+        )
+        day2 = classify_flash(
+            {
+                "title": "宣布降准并下调印花税",
+                "summary": "",
+                "time": "2026-11-29 08:10:00",
+                "source": "em",
+            }
+        )
+        assert day1 is not None and day2 is not None
+        text = build_headline([day1, day2])
+        self.assertTrue(text.startswith("11-29 08:10 "))
+        self.assertIn("降准", text)
+        self.assertNotIn("11-28", text)
 
     def test_noise_dropped(self):
         from adapters.macro.policy_driver import classify_flash
@@ -268,7 +293,7 @@ class PolicyDriverTests(unittest.TestCase):
                 ],
             }
         )
-        self.assertEqual(desk["headline"], "12:05 国务院常务会议")
+        self.assertEqual(desk["headline"], "11-27 12:05 国务院常务会议")
         self.assertEqual(len(desk["items"]), 1)
         self.assertIn("不改", desk["note"])
         noisy = [
@@ -291,7 +316,43 @@ class PolicyDriverTests(unittest.TestCase):
             }
         )
         pinned = _policy_driver_desk({"items": noisy})
-        self.assertEqual(pinned["items"][0]["title"], "国常会稳市")
+        titles = [row["title"] for row in pinned["items"]]
+        times = [row["time"] for row in pinned["items"]]
+        self.assertIn("国常会稳市", titles)
+        self.assertEqual(times, sorted(times, reverse=True))
+        self.assertEqual(len(pinned["items"]), 12)
+
+        mixed = _policy_driver_desk(
+            {
+                "items": [
+                    {
+                        "title": "证监会出手查处误导信息",
+                        "time": "2026-11-28 13:43:32",
+                        "source": "em",
+                        "category": "regulator",
+                        "stance": "neutral",
+                    },
+                    {
+                        "title": "国常会定调后资本市场回暖",
+                        "time": "2026-11-28 22:23:32",
+                        "source": "cls",
+                        "category": "stabilize",
+                        "stance": "risk_on",
+                    },
+                    {
+                        "title": "连续收盘价低于1元被强制退市",
+                        "time": "2026-11-29 12:49:05",
+                        "source": "em",
+                        "category": "regulator",
+                        "stance": "neutral",
+                    },
+                ]
+            }
+        )
+        self.assertEqual(
+            [row["time"][:16] for row in mixed["items"]],
+            ["2026-11-29 12:49", "2026-11-28 22:23", "2026-11-28 13:43"],
+        )
 
     def test_not_wired_into_score(self):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))

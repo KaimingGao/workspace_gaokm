@@ -1198,10 +1198,7 @@ class TestOpenDayYhat(unittest.TestCase):
         self.assertAlmostEqual(float(feats.get("ret_open_to_tau")), 0.0, places=6)
         self.assertAlmostEqual(float(feats.get("tau_elapsed_min")), 0.0, places=6)
         self.assertAlmostEqual(float(feats.get("sector_gap_breadth")), 0.33, places=6)
-        keys = {t["key"] for t in (out[0].get("formula_terms_tau") or {}).get("terms") or []}
-        self.assertIn("ret_open_to_tau", keys)
-        self.assertIn("tau_elapsed_min", keys)
-        self.assertIn("sector_gap_breadth", keys)
+        self.assertFalse((out[0].get("formula_terms_tau") or {}).get("terms"))
 
     def test_attach_open_heads_keeps_tau_cs(self):
         from core.backtest.paper_replay import _attach_open_yhat_heads
@@ -3265,23 +3262,15 @@ class TestReplayalpha_ooAlign(unittest.TestCase):
         self.assertIn("momentum", keys)
         self.assertGreaterEqual(int(captured.get("window_n") or 0), 2)
 
-    def test_backtest_bumps_window_when_model_has_alpha_oo(self):
-        from core.signal.factors.alpha_oo import ALPHA_OO_PANEL_WINDOW
-        from core.signal.return_score import ReturnScoreModel
-
-        model = ReturnScoreModel(
-            intercept=0.0,
-            coefficients={"raw_aoo_YKMID": 0.05, "momentum": 0.1},
-        )
-        # 足够长的日线：lookback 核心 + alpha_oo 垫窗
+    def test_replay_does_not_load_suite_return_model(self):
         n = 90
         stock_bars = {
             "600519": _bars__paper_replay(n, step=0.5),
             "600036": _bars__paper_replay(n, step=0.3),
         }
         with _offline_rebalance_patches(), patch(
-            "core.backtest.paper_replay._load_replay_global_model",
-            return_value=model,
+            "core.research.yhat_factory_backtest.score_enabled_replay_heads",
+            return_value={"heads": [], "runs": {}, "by_day": {}, "suite": ""},
         ), patch(
             "core.backtest.paper_replay._score_open_day",
             return_value=[],
@@ -3296,15 +3285,13 @@ class TestReplayalpha_ooAlign(unittest.TestCase):
                 include_session_day=False,
             )
         self.assertTrue(out.get("success"), out.get("error"))
-        self.assertEqual(int(out["params"]["max_window"]), ALPHA_OO_PANEL_WINDOW)
-        self.assertEqual(int(out["params"]["min_history"]), ALPHA_OO_PANEL_WINDOW)
-        self.assertIn(
-            "raw_aoo_YKMID", out["params"].get("required_factor_keys") or []
-        )
+        self.assertEqual(int(out["params"]["max_window"]), 30)
+        self.assertEqual(int(out["params"]["min_history"]), 12)
+        self.assertEqual(list(out["params"].get("required_factor_keys") or []), [])
         self.assertTrue(scored.called)
         kw = scored.call_args.kwargs
-        self.assertEqual(int(kw.get("max_window") or 0), ALPHA_OO_PANEL_WINDOW)
-        self.assertIn("raw_aoo_YKMID", kw.get("required_factor_keys") or [])
+        self.assertEqual(int(kw.get("max_window") or 0), 30)
+        self.assertFalse(kw.get("required_factor_keys"))
 
 
 # --- from test_paper_build.py ---
