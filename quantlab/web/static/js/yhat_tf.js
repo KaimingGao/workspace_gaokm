@@ -1045,12 +1045,17 @@ function renderContrast(root, st, metrics) {
         labs[2].title = "Holdout 日均 NDCG@30";
       }
       if (labs[3]) {
-        labs[3].textContent = "Top10% y";
-        labs[3].title = "Holdout 日截面 ŷ 头部 10% 实现收益均值";
+        labs[3].textContent = "命中";
+        labs[3].title = "排序分与实现收益同号。|排序分|<0.05 不计";
+      }
+      if (labs[4]) {
+        labs[4].textContent = "Top10% y";
+        labs[4].title = "Holdout 日截面 ŷ 头部 10% 实现收益均值";
       }
       setMetric(tag, "ic", fmtKpi3(pack?.cs_rank_ic));
       setMetric(tag, "icir", fmtKpi3(pack?.cs_icir));
-      setMetric(tag, "hit", fmtKpi3(pack?.cs_ndcg_30));
+      setMetric(tag, "ndcg", fmtKpi3(pack?.cs_ndcg_30));
+      setMetric(tag, "hit", fmtPct(pack?.sign_hit));
       setMetric(tag, "topy", fmtKpi3(pack?.cs_top_mean_y));
     } else {
       if (labs[0]) {

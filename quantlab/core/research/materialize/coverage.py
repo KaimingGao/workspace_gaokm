@@ -1,6 +1,7 @@
 """消费前检查 L1 日期与 L2 立方是否盖住请求窗。
 
 门槛与时钟契约见 ``cover_policy``（写入 / 消费共用）。
+四头因子面板处于内存重算时，L1 日期洞不算缺口，只留立方。
 """
 
 from __future__ import annotations
@@ -515,11 +516,13 @@ def enforce_consumer_coverage(
                 "n_dates": len(dates),
             }
         )
+    # 四头因子面板：L1 日期洞在内存重算，这道闸只留立方。
+    fams = [] if _mat_consumer.memory_rebuild_active() else list(families or [])
     got = read_cube_codes()
     report = assess_coverage(
         codes,
         dates,
-        families=families,
+        families=fams,
         clocks=clocks,
         min_frac=min_frac,
         cube_codes=got if len(got) >= 2 else None,
@@ -537,7 +540,7 @@ def clip_replay_score_dates(
     """评分窗截到完整日线 as-of。
 
     盘中 overlay / 半池今日 K 会把会话日塞进日历；消费闸若仍硬要该日
-    oo/tc+open，物化永远凑不齐整池。未传 ``as_of`` 时用时钟终点
+    open 立方，物化永远凑不齐整池。未传 ``as_of`` 时用时钟终点
     （15:05 前不含未完成会话日）。回测入口应传 ``complete_daily_as_of``，
     当天日线还没入库时停在本地末根。
     """
@@ -567,13 +570,12 @@ def replay_coverage_gap(
 ) -> Optional[Dict[str, Any]]:
     """调仓回测开跑前的覆盖结果。只读未开或已齐时返回 None。
 
+    只查立方。四头 L1 日期洞由因子面板在内存重算，不在这道闸上中断。
     未传 ``as_of`` 时用 ``complete_daily_as_of``：时钟已到当天、本地还没有
     这根日线时，不把当天算进硬缺。显式 ``as_of`` 仍按传入日截断。
     """
     if not _mat_consumer.consumer_read_only():
         return None
-    from core.research.lake_bridge import FAMILY_OO, FAMILY_TC, family_for_tc
-
     codes = [str(c).strip() for c in (stock_bars or {}) if str(c).strip()]
     day_list = [str(d)[:10] for d in (dates or [])]
     start = max(0, int(score_from or 0))
@@ -587,17 +589,15 @@ def replay_coverage_gap(
     )
     if not scored:
         return None
-    fams = [FAMILY_OO, FAMILY_TC]
     clks = ["open"]
     clock = str(fill_clock or "09:30")[:5]
     if clock not in ("", "09:30"):
-        fams.append(family_for_tc(tau_hm=clock))
         clks.append(clock)
     got = read_cube_codes()
     report = assess_coverage(
         codes,
         scored,
-        families=fams,
+        families=[],
         clocks=clks,
         min_frac=min_frac,
         cube_codes=got if len(got) >= 2 else None,

@@ -2,6 +2,7 @@
 
 默认关，单测与脚本仍可从日线现算。产品入口用 ``materialized_consumer`` 打开。
 打开后缺湖或立方则抛 ``MaterializeRequired``，不再写 L1/L2。
+四头因子面板例外：``factor_panel_memory_rebuild`` 里 L1 指纹未命中只在内存重算。
 """
 
 from __future__ import annotations
@@ -19,6 +20,11 @@ _writer: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 _consumer: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "quantlab_materialize_consumer",
+    default=False,
+)
+# 历史回测与回测中心共用的因子面板：L1 指纹未命中时内存重算，不写湖。
+_memory_rebuild: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "quantlab_factor_panel_memory_rebuild",
     default=False,
 )
 
@@ -45,10 +51,19 @@ def allow_l1_end_lag() -> bool:
     return not writer_active()
 
 
-def context_initargs() -> Tuple[bool, bool]:
+def memory_rebuild_active() -> bool:
+    """因子面板允许在只读消费里用日线重算这一票，结果只留在内存。"""
+    return bool(_memory_rebuild.get())
+
+
+def context_initargs() -> Tuple[bool, bool, bool]:
     """父进程采样，传给池 initializer。写入优先于只读。"""
     writing = writer_active()
-    return (writing, (not writing) and consumer_read_only())
+    return (
+        writing,
+        (not writing) and consumer_read_only(),
+        (not writing) and memory_rebuild_active(),
+    )
 
 
 @contextmanager
@@ -61,18 +76,28 @@ def materialize_writer() -> Iterator[None]:
         _writer.reset(token)
 
 
-def bind_materialize_writer(writer: bool = False, consumer: bool = False) -> None:
-    """池 initializer。两次都写上，避免工作线程复用时留下上一次的写入标记。"""
+def bind_materialize_writer(
+    writer: bool = False,
+    consumer: bool = False,
+    memory_rebuild: bool = False,
+) -> None:
+    """池 initializer。三次都写上，避免工作线程复用时留下上一次的标记。"""
     if writer:
         _writer.set(True)
         _consumer.set(False)
+        _memory_rebuild.set(False)
         return
     _writer.set(False)
     _consumer.set(bool(consumer))
+    _memory_rebuild.set(bool(memory_rebuild))
 
 
-def research_pool_init(writer: bool = False, consumer: bool = False) -> None:
-    """进程池启动：限制 BLAS，并绑上父进程采样的写入/只读。
+def research_pool_init(
+    writer: bool = False,
+    consumer: bool = False,
+    memory_rebuild: bool = False,
+) -> None:
+    """进程池启动：限制 BLAS，并绑上父进程采样的写入/只读/因子面板内存重算。
 
     写入工人打开 L2 stale defer：作废日期由 job ``drain_deferred_stale`` 带回父进程，
     避免子进程看不到 ``l2_invalidation_batch`` 而每票扫盘。
@@ -80,7 +105,7 @@ def research_pool_init(writer: bool = False, consumer: bool = False) -> None:
     from core.research.oo_blas_limit import limit_blas_threads
 
     limit_blas_threads()
-    bind_materialize_writer(writer, consumer)
+    bind_materialize_writer(writer, consumer, memory_rebuild)
     try:
         from core.research.day_cube_gc import disable_stale_defer, enable_stale_defer
 
@@ -106,6 +131,21 @@ def materialized_consumer() -> Iterator[None]:
         yield
     finally:
         _consumer.reset(token)
+
+
+@contextmanager
+def factor_panel_memory_rebuild() -> Iterator[None]:
+    """四头因子面板：历史回测与回测中心同一口径。
+
+    外层可以仍是只读消费。这一段里 L1 指纹未命中改为内存重算，
+    不写生产湖，也不把整次回测收成「请先日线物化」。
+    截面立方仍由消费闸检查。
+    """
+    token = _memory_rebuild.set(True)
+    try:
+        yield
+    finally:
+        _memory_rebuild.reset(token)
 
 
 class MaterializeRequired(Exception):
@@ -135,8 +175,11 @@ def hint_for_family(family: str) -> str:
 
 
 def raise_if_consumer_rebuild(family: str, code: str = "") -> None:
-    """L1 指纹未命中时，消费方不得再扫日线重算。"""
-    if not consumer_read_only():
+    """L1 指纹未命中时，消费方不得再扫日线重算。
+
+    因子面板的内存重算例外：历史回测与回测中心走同一条，不中断。
+    """
+    if not consumer_read_only() or memory_rebuild_active():
         return
     hint = hint_for_family(family)
     who = f"{code} 的 " if code else ""

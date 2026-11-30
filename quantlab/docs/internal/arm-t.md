@@ -182,7 +182,7 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | **epochs** | 默认 **20**；`patience` 默认 **3**。回归：val MSE 连续无提升则停。排序：val NDCG@30 比历史最高差过 **0.01** 才计一次，回撤小于 0.01 留较新一轮并清零。`0`=只选权不早停 |
 | **val** | 训练日历末尾切验证日，默认 **`val_frac=0.10`**，钳在 **5%–10%**；先切 val 再只抽训练日。日历太短则无 val、退回 `save=last` |
 | **保存** | 有 val 时存 `best`：回归看 **val MSE**（越小越好，须再好过 1e-5）。排序看 **val NDCG@30**（越大越好）；回撤小于 **0.01** 改存较新一轮，日志 `tie(ndcg30)`，`bestNDCG30` 仍是历史最高。无 val 时存最后一版 |
-| **eval** | 每个 epoch 在 val 与 Holdout 上各做一次 `no_grad` 测试。选权 / 早停只看上表 val 主指标；Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
+| **eval** | 每个 epoch 在 val 与 Holdout 上各做一次 `no_grad` 测试。选权 / 早停只看上表 val 主指标；Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / 命中 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
 | **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val。Holdout 图用竖线标出 val 选出的 epoch，旁注 `best` |
 | **optimizer** | AdamW，`weight_decay=1e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
@@ -233,7 +233,7 @@ Arm·L 排序树：截断 30、120 棵、`max_depth=5`、`num_leaves=32`、`subs
 
 `daily_cs_ic_report` → `cs_ic` / `cs_icir`、`cs_rank_ic` / `cs_rank_icir`、`cs_top_mean_y`、`cs_ls_mean_y`；另加 `pooled_ic`、`sign_hit`（deadband **0.05**）。
 
-排序头卡片：Rank IC = `cs_rank_ic`，ICIR = `cs_icir`（日频 Pearson 均值/标准差），第三格 NDCG@30，Top10% y = `cs_top_mean_y`。三位小数。
+排序头卡片：Rank IC = `cs_rank_ic`，ICIR = `cs_icir`（日频 Pearson 均值/标准差），第三格 NDCG@30，命中 = `sign_hit`（排序分与实现收益同号，`|排序分|<0.05` 不计，显示为百分数），Top10% y = `cs_top_mean_y`。除命中外三位小数。
 
 回归头卡片五格：MSE = Holdout 逐点 `(ŷ−y)²` 的均值，预测和实现都是百分点，不截断。Rank IC = `cs_rank_ic`，ICIR = `cs_icir`，命中 = `sign_hit`（deadband 0.05），Top10% y = `cs_top_mean_y`。Rank IC、ICIR、Top10% y 与排序头同一口径，三位小数。概览闸看 MSE。硬闸仍用 Rank IC / Rank ICIR。拟合曲线的 epoch 点只留 `rank_ic`、`ndcg30`、`mse`。
 
@@ -247,7 +247,7 @@ Arm·L 排序树：截断 30、120 棵、`max_depth=5`、`num_leaves=32`、`subs
 - 基线 Rank ICIR ≤ 0 时，候选 Rank ICIR 必须 &gt; 0
 - 非正式对照（因子不是全量、采样不是 100%、或评估窗不共享）写 `applicable=false` 且 `pass=false`
 
-惩罚用的是 `cs_rank_icir`。卡片上的 ICIR 仍是 Pearson `cs_icir`。排序头卡片第三格是 NDCG@30。
+惩罚用的是 `cs_rank_icir`。卡片上的 ICIR 仍是 Pearson `cs_icir`。排序头卡片第三格是 NDCG@30，第四格是命中。
 
 Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + reasons。顶层展示指标优先 Arm·T；Gate 始终取 `hard_gate.T`。
 

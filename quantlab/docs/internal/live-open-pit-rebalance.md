@@ -2,7 +2,7 @@
 
 [← 文档索引](../README.md) · 调仓产品见 [rebalance-logic.md](../rebalance-logic.md) · L1/L2 见 [feature-lake-daycube.md](./feature-lake-daycube.md) · 宇宙键见 [daycube-universe-key.md](./daycube-universe-key.md)
 
-> 状态：**现行**（2026-11-09 · PIT 收敛已收口）拟合 / 回测 / live **只读会话日 L1/L2**；缺 open 立方 → `materialize_required` → `ensure_session_open_l2`（行情临时 → 日线终态）。§1 保留早盘事故根因备忘。  
+> 状态：**现行**（2026-11-09 · PIT 收敛已收口）拟合 / 回测 / live **只读会话日 open 立方**；缺则 `materialize_required` → `ensure_session_open_l2`（行情临时 → 日线终态）。四头因子面板的 L1 未命中不走这条，只在内存重算。§1 保留早盘事故根因备忘。  
 > 范围：live 开盘窗矩阵调仓打分与下单闸 · 开盘 PIT provenance  
 > 不覆盖：模型重训、实盘 OMS
 

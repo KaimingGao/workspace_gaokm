@@ -23,6 +23,105 @@ class MaterializeRequiredPickleTest(unittest.TestCase):
         self.assertEqual(back.payload.get("families"), ["oo_rank"])
         self.assertIn("日线物化", str(back))
 
+class FactorPanelMemoryRebuildTest(unittest.TestCase):
+    def test_replay_and_factory_share_in_memory_rebuild(self) -> None:
+        """历史回测包在只读里；因子面板与回测中心一样，L1 未命中只在内存重算。"""
+        from core.research.materialize.consumer import (
+            MaterializeRequired,
+            bind_materialize_writer,
+            context_initargs,
+            factor_panel_memory_rebuild,
+            materialized_consumer,
+            memory_rebuild_active,
+            raise_if_consumer_rebuild,
+        )
+
+        with materialized_consumer():
+            with self.assertRaises(MaterializeRequired):
+                raise_if_consumer_rebuild("oo", "000333")
+            with factor_panel_memory_rebuild():
+                self.assertTrue(memory_rebuild_active())
+                raise_if_consumer_rebuild("oo", "000333")
+                writing, consumer, memory = context_initargs()
+                self.assertFalse(writing)
+                self.assertTrue(consumer)
+                self.assertTrue(memory)
+            self.assertFalse(memory_rebuild_active())
+            with self.assertRaises(MaterializeRequired):
+                raise_if_consumer_rebuild("oo", "000333")
+        try:
+            bind_materialize_writer(False, True, True)
+            self.assertTrue(memory_rebuild_active())
+            bind_materialize_writer(True, False, True)
+            self.assertFalse(memory_rebuild_active())
+        finally:
+            bind_materialize_writer(False, False, False)
+
+    def test_memory_rebuild_ignores_l1_date_hole(self) -> None:
+        """L1 日期洞在因子面板里不算缺口；同一缺口在拟合路径仍中断。"""
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import (
+            MaterializeRequired,
+            factor_panel_memory_rebuild,
+            materialized_consumer,
+        )
+        from core.research.materialize.coverage import enforce_consumer_coverage
+
+        items = [
+            ("000001", [{"date": "2099-01-04"}, {"date": "2099-01-05"}]),
+            ("000002", [{"date": "2099-01-04"}, {"date": "2099-01-05"}]),
+        ]
+
+        def _dates(_fam, _code):
+            return set()
+
+        def _status(_day, _codes, clock="open"):
+            return "ok"
+
+        with materialized_consumer(), patch(
+            "core.research.feature_lake.load_stock_dates", side_effect=_dates
+        ), patch(
+            "core.research.day_cube.day_cube_status", side_effect=_status
+        ), patch(
+            "core.research.materialize.coverage._other_hash_days", return_value=set()
+        ), patch(
+            "core.research.materialize.coverage.read_cube_codes", return_value=[]
+        ):
+            with self.assertRaises(MaterializeRequired):
+                enforce_consumer_coverage(items, families=["oo"], clocks=["open"])
+            with factor_panel_memory_rebuild():
+                enforce_consumer_coverage(items, families=["oo"], clocks=["open"])
+
+    def test_memory_rebuild_still_requires_cube(self) -> None:
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import (
+            MaterializeRequired,
+            factor_panel_memory_rebuild,
+            materialized_consumer,
+        )
+        from core.research.materialize.coverage import enforce_consumer_coverage
+
+        items = [
+            ("000001", [{"date": "2099-01-04"}, {"date": "2099-01-05"}]),
+            ("000002", [{"date": "2099-01-04"}, {"date": "2099-01-05"}]),
+        ]
+
+        with materialized_consumer(), factor_panel_memory_rebuild(), patch(
+            "core.research.feature_lake.load_stock_dates", return_value=set()
+        ), patch(
+            "core.research.day_cube.day_cube_status", return_value="miss"
+        ), patch(
+            "core.research.materialize.coverage._other_hash_days", return_value=set()
+        ), patch(
+            "core.research.materialize.coverage.read_cube_codes", return_value=[]
+        ):
+            with self.assertRaises(MaterializeRequired) as ctx:
+                enforce_consumer_coverage(items, families=["oo"], clocks=["open"])
+        self.assertEqual(ctx.exception.to_dict().get("layer"), "l2")
+
+
 class InvalidateDecisionTest(unittest.TestCase):
     def test_only_when_fingerprint_changes(self) -> None:
         from core.research.materialize.coverage import l1_invalidate_decision
@@ -229,11 +328,13 @@ class ConsumerCoverageTest(unittest.TestCase):
         days = complete + ["2026-10-22"]
         bars = {code: [{"date": day} for day in days] for code in ("a", "b")}
 
-        def _status(_day, codes, clock="open"):
+        def _status(day, codes, clock="open"):
+            if str(day)[:10] == "2026-10-22":
+                return "miss"
             return "ok" if len(list(codes)) == 3 else "miss"
 
         def _dates(_fam, _code):
-            # 湖只盖到完整 as-of；会话日故意缺
+            # 湖只盖到完整 as-of；会话日故意缺。L1 日期洞不再单独中断。
             return set(complete)
 
         bind_materialize_writer(False, True)
@@ -255,7 +356,7 @@ class ConsumerCoverageTest(unittest.TestCase):
                     fill_clock="09:30",
                     as_of="2026-10-21",
                 )
-                # 若不截断，10-22 缺湖应报缺口
+                # 截到完整日则过；把会话日算进窗且该日没有立方，仍报缺口。
                 gap_hard = replay_coverage_gap(
                     bars,
                     days,
@@ -268,6 +369,7 @@ class ConsumerCoverageTest(unittest.TestCase):
         self.assertIsNone(gap)
         self.assertIsNotNone(gap_hard)
         self.assertEqual(gap_hard.get("error_code"), "materialize_required")
+        self.assertEqual(gap_hard.get("layer"), "l2")
         self.assertIn("2026-10-22", str(gap_hard.get("error") or ""))
 
     def test_replay_gap_skips_session_day_until_daily_bar_lands(self) -> None:

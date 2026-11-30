@@ -314,7 +314,9 @@ def build_oo_factor_panel(
     """全量因子面板：走枢纽 ``assemble_oo_panels``（代码序 + coverage）。
 
     这里始终交回 aoo_full。Arm·T 的 core 由调用方在开跑前裁；Arm·L 继续用这份全量。
+    缓存未命中时在内存重算，历史回测与回测中心都不因 L1 指纹中断。
     """
+    from core.research.materialize.consumer import factor_panel_memory_rebuild
     from core.research.oo_model_compact import assemble_oo_panels
 
     items = [
@@ -378,14 +380,15 @@ def build_oo_factor_panel(
         flush=True,
     )
     t0 = time.time()
-    x_mat, y_mat, names, dates, codes = assemble_oo_panels(
-        items,
-        horizon_days=int(horizon_days),
-        workers=n_workers,
-        aoo_core_only=False,
-        progress_cb=_prog,
-        return_codes=True,
-    )
+    with factor_panel_memory_rebuild():
+        x_mat, y_mat, names, dates, codes = assemble_oo_panels(
+            items,
+            horizon_days=int(horizon_days),
+            workers=n_workers,
+            aoo_core_only=False,
+            progress_cb=_prog,
+            return_codes=True,
+        )
     del done_box
     names = [str(n) for n in names]
     if x_mat is None or int(getattr(x_mat, "shape", [0])[0] or 0) <= 0:
@@ -436,7 +439,9 @@ def build_tc_factor_panel(
     截面广度在组装里写完。开盘 full 已去掉分钟常数列。
     这里始终交回这份开盘 atc_full；Arm·T 的 core 由调用方在开跑前裁。
     传入的是条目指针的副本，避免组装过程 pop 掉调用方的日线。
+    缓存未命中时在内存重算，与 ŷ_oo 面板同一条，不写湖。
     """
+    from core.research.materialize.consumer import factor_panel_memory_rebuild
     from core.research.panel_matrix import collect_tau_compact
     from core.yhat.keys import TAU_Z_FEATURES
 
@@ -492,18 +497,19 @@ def build_tc_factor_panel(
     t0 = time.time()
     # 新 dict + 新 list，条目指针仍指向原 K 线。pop bars 只清这份副本。
     stock_items = [{"code": code, "bars": bars} for code, bars in items]
-    x_mat, names, ys, dates, metas, _n_stocks = collect_tau_compact(
-        stock_items,
-        list(TAU_Z_FEATURES),
-        min_history=12,
-        gap_trigger_pct=2.0,
-        tau_hm="open",
-        include_alpha_tc=True,
-        head="y_tc",
-        cache_head="tc",
-        workers=workers,
-        progress_cb=_prog,
-    )
+    with factor_panel_memory_rebuild():
+        x_mat, names, ys, dates, metas, _n_stocks = collect_tau_compact(
+            stock_items,
+            list(TAU_Z_FEATURES),
+            min_history=12,
+            gap_trigger_pct=2.0,
+            tau_hm="open",
+            include_alpha_tc=True,
+            head="y_tc",
+            cache_head="tc",
+            workers=workers,
+            progress_cb=_prog,
+        )
     names = [str(n) for n in (names or [])]
     n = int(len(ys))
     dates_l = [str(d)[:10] for d in (dates or [])]

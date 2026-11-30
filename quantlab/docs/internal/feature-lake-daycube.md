@@ -28,7 +28,7 @@
 2. **增量优先**：日线 topup 只追加末几根时只重算尾窗；lookback 变长且旧窗是新 bars 后缀时只补更早日期；禁止常态「整票推倒」。  
 3. **单遍截面 ŷ**：池齐后用 DayCube μ/σ 打 z 再 predict；调仓扫池可先只抽特征。  
 4. **口径可审计**：截面宇宙绑 `universe_hash`；主头与排序头截面 z **与排序头损失**都用整观察池（L2 μ/σ，**均不进批现算**）。缺 Cube：ŷ_τ* 丢掉该 `日期|钟` 的行，训练行全部没有才 `materialize_required`；其余主头拟合/OOS 任一日 miss → `materialize_required`；排序头跳过该日/不写分（消费只读同报物化）。`score_codes` 只挡写分，不改截面 z 宇宙。产品拟合拒 `train_tiers`（旧落盘 `train_universe=tier_*` 仅审计，新戳强制 `pool`）。  
-5. **缺覆盖可审计**：消费只读缺 L1/L2 → ``materialize_required``（须先物化）。产品入口用 ``materialized_consumer()`` / ``@consume_materialized``（contextvar，**不是**进程级 env）；未进该上下文时单测/脚本仍可走旧现算，产品路径不回退矩阵 CS-z。
+5. **缺覆盖可审计**：拟合、做 T、分钟网格缺 L1/L2 → ``materialize_required``（须先物化）。四头因子面板 L1 未命中只在内存重算，缺 open 立方仍 ``materialize_required``。产品入口用 ``materialized_consumer()`` / ``@consume_materialized``（contextvar，**不是**进程级 env）；未进该上下文时单测/脚本仍可走旧现算，产品路径不回退矩阵 CS-z。
 
 ### 1.3 非目标
 
@@ -216,7 +216,7 @@ panel meta 额外写入：
     tc_HHMM 322（23 z_τc + 12 z_τh + 63 raw_ath + 224 raw_atc）
     按钟 Cube；oo 可空
   → Arm·L / Arm·R / Arm·T 四头：日线 oo 或开盘 tc + open L2
-  → 调仓回测 / 出分：oo + open
+  → 调仓回测 / 出分：open 立方；四头 L1 未命中则内存重算
   → ŷ_τ* / 做 T（≥09:35）：tc_HHMM + 同钟 Cube
 ```
 
@@ -224,9 +224,9 @@ panel meta 额外写入：
 |------|------------|------------|
 | Arm·L / Arm·R / Arm·T 四头 | 日线 oo 或开盘 tc + open L2 | 日线物化 |
 | 做 T 回测 / ŷ_τ* | `tc_HHMM` + 分钟钟 L2 | 分钟线物化 |
-| 调仓回测 / 出分 | oo/tc + open L2 | 日线物化 |
+| 调仓回测 / 出分 | open L2。四头 L1 未命中则与回测中心一样内存重算 | 缺立方才是日线物化 |
 
-产品入口经 ``materialized_consumer()`` / ``@consume_materialized`` 打开只读。缺覆盖返回 ``materialize_required``；``request`` 按缺口分流（仅 τ → ``do_l1_tau_grid``；仅 open → ``do_session_open_l2``，盘中补齐会话日官方 open L2）。特征与截面 μ/σ **只读**已写好的 L1/L2（拟合 / 回测 / live 同口径；**禁止**消费侧 open-pit 临时补数）。分钟 L2 生产允许空 oo panel（空 dict ≠ 取消）。调仓出分优先会话日同钟 L2。
+产品入口经 ``materialized_consumer()`` / ``@consume_materialized`` 打开只读。缺 open 立方返回 ``materialize_required``；``request`` 按缺口分流（仅 τ → ``do_l1_tau_grid``；仅 open → ``do_session_open_l2``，盘中补齐会话日官方 open L2）。截面 μ/σ **只读**已写好的 L2。四头因子面板（历史回测、回测中心、以及走同一条的 live 出分）L1 指纹未命中只在内存重算，不写湖。拟合仍是 L1 未命中即 ``materialize_required``。**禁止**消费侧临时补 open 立方。分钟 L2 生产允许空 oo panel（空 dict ≠ 取消）。调仓出分优先会话日同钟 L2。
 
 L1 存的是特征行和拟合标签 y，不存可成交价格。消费方仍读日线或分钟线的只有这三件事：
 
@@ -244,7 +244,7 @@ L1 存的是特征行和拟合标签 y，不存可成交价格。消费方仍读
 
 | 开关 | 默认 | 含义 |
 |------|------|------|
-| `materialized_consumer()` / `@consume_materialized` | 关（contextvar） | 产品入口打开：缺 L1/L2 返回 ``materialize_required``，不现算特征、不冷建立方 |
+| `materialized_consumer()` / `@consume_materialized` | 关（contextvar） | 产品入口打开。拟合 / 做 T / 分钟网格缺 L1/L2 返回 ``materialize_required``，不现算、不冷建立方。四头因子面板 L1 未命中只在内存重算；缺立方仍中断 |
 | `QUANTLAB_MATERIALIZE_REQUIRE_CUBE` | 关 | 窄开关：出分/warmup 的 Cube miss 不 ensure。产品路径以消费 contextvar 为准 |
 
 **PIT（ŷ_τ*）**：拟合 CS 分组键为 ``date|τ``（`feature_standardize.normalize_cs_group_key`），同日多钟不混组；LGB / Ridge / live `_cs_z_horizon_feats` 均走该键。`apply_day_cube_mu_sigma_matrix` 按组钟读 L2。改完须**重拟合**窗头五头。
@@ -269,7 +269,7 @@ L1 存的是特征行和拟合标签 y，不存可成交价格。消费方仍读
 
 ### 5.2 历史回测（paper_replay）
 
-产品回测先按评分窗做 L1/L2 覆盖检查，不够则整次回测返回 ``materialize_required``。通过后按日从 L1 组装特征，μ/σ 只加载已有 L2。单票缺行（停牌、次新）跳过，不把整窗打成失败。成交价、涨跌停仍用已经载入的日 K / 分钟 K。不把 τ 池缺口写回立方。
+产品回测先按评分窗做 L2 覆盖检查，不够则整次回测返回 ``materialize_required``。四头因子面板与回测中心同一条：``fac_*.npz`` 按价量指纹命中就直接用；未命中时单票在内存里用日线重算，不写湖，也不把 L1 指纹不一致收成「请先日线物化」。μ/σ 只加载已有 open 立方。单票缺行（停牌、次新）跳过，不把整窗打成失败。成交价、涨跌停仍用已经载入的日 K / 分钟 K。不把 τ 池缺口写回立方。
 
 不设消费开关时，L1 未命中才 ``score_window_as_item``，立方缺失才在内存里建 μ/σ。
 
@@ -321,7 +321,7 @@ L1 存的是特征行和拟合标签 y，不存可成交价格。消费方仍读
 | `QUANTLAB_DAY_CUBE_DIR` | `paths.DAY_CUBE_DIR` | L2 根 |
 | `QUANTLAB_DAY_CUBE_GC` | 开 | `0` 关闭 L2 日期作废与冷目录回收 |
 | `QUANTLAB_BATCH_SCORE` | 开 | `0`：不建 cube、调仓不 defer，走旧双遍 |
-| `materialized_consumer()` / `@consume_materialized` | 关 | contextvar：产品入口打开后只读 L1/L2；缺覆盖返回 ``materialize_required``（无进程级 env） |
+| `materialized_consumer()` / `@consume_materialized` | 关 | contextvar：拟合 / 做 T / 分钟网格缺 L1/L2 返回 ``materialize_required``。四头因子面板 L1 未命中只在内存重算（无进程级 env） |
 | `QUANTLAB_MATERIALIZE_REQUIRE_CUBE` | 关 | 窄开关：Cube miss 不 ensure。产品路径以消费 contextvar 为准 |
 
 路径常量：`core/paths.py` → `FEATURE_LAKE_DIR` / `DAY_CUBE_DIR`。
@@ -419,8 +419,8 @@ L1 存的是特征行和拟合标签 y，不存可成交价格。消费方仍读
 
 ### 10.1 冷启动
 
-拟合优先读日线物化已经写好的 L1。工厂不在物化写入上下文里：单票未命中时可以在内存里用日线重算，不写回生产湖。截面 z 只读 open 立方，缺则 `MaterializeRequired`。  
-回测要吃到 L1，需先跑过对应 family 的日线物化。
+拟合优先读日线物化已经写好的 L1。工厂不在物化写入上下文里：单票未命中时可以在内存里用日线重算，不写回生产湖。截面 z 只读 open 立方，缺则 `MaterializeRequired`。
+历史回测和回测中心的四头因子面板是同一条：价量指纹命中 `fac_*.npz` 就直接用；未命中时单票在内存里用日线重算，不写湖，也不因 L1 指纹不一致中断。截面 z 缺 open 立方仍是 `materialize_required`。
 
 升级后 meta 缺 ``panel_end`` 会首轮全量 miss。本机湖已回填过时可跳过；迁入旧仓时再只读回填：
 
@@ -438,7 +438,7 @@ python3 scripts/backfill_l1_panel_end.py --apply
 3. **物化**（手动）  
    - **日线**「物化特征（L1/L2）」：oo/tc + open L2；  
    - **分钟线** Ready 后「物化特征（L1/L2）」：τ 网格 `tc_HHMM` + 按钟 Cube（Ready 不足禁用）。  
-4. **产品消费**：入口 ``materialized_consumer()`` / ``@consume_materialized``（缺 L1/L2 → `materialize_required`）。窄开关 ``QUANTLAB_MATERIALIZE_REQUIRE_CUBE=1`` 仅在未进消费上下文时限制 Cube 冷建，一般不必再设。  
+4. **产品消费**：入口 ``materialized_consumer()`` / ``@consume_materialized``。拟合与做 T 缺 L1/L2 → `materialize_required`。四头因子面板 L1 未命中只在内存重算，缺 open 立方仍中断。窄开关 ``QUANTLAB_MATERIALIZE_REQUIRE_CUBE=1`` 仅在未进消费上下文时限制 Cube 冷建，一般不必再设。  
 5. **重拟合**：ŷ_oo → ŷ_τc → 窗头 ŷ_τ30…τ90（及排序头）。  
 6. **回测**：做 T / 调仓 replay；tip 各钟不应塌常数；日志 `horizon cs-z cube hit … clock=τ`（非一律 open）。
 

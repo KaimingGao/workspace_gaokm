@@ -2183,10 +2183,12 @@ class TestYhatTfPageWiring(unittest.TestCase):
         hub_path = os.path.join(root, "web/static/partials/quant_panel.html")
         with open(hub_path, encoding="utf-8") as f:
             hub_html = f.read()
-        self.assertEqual(hub_html.count(batch_bounds), 4)
+        # 四头各一格。ŷ_τ30…90 五张卡共用 batch 上下限，d_model 也是同一行。
+        self.assertEqual(hub_html.count(batch_bounds), 9)
         for snippet in fit_defaults:
             self.assertEqual(html_t.count(snippet), 4, msg=snippet)
-            self.assertEqual(hub_html.count(snippet), 4, msg=snippet)
+            hub_n = 9 if snippet.startswith('data-param="d_model"') else 4
+            self.assertEqual(hub_html.count(snippet), hub_n, msg=snippet)
         for snippet in factory_windows:
             self.assertEqual(html_t.count(snippet), 4, msg=snippet)
         import re

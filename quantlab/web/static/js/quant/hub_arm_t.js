@@ -325,6 +325,7 @@ function paintMetrics(ui, pack) {
           ["Rank IC", "每日截面 Spearman 再对日平均"],
           ["ICIR", "日频 IC 均值/标准差"],
           ["NDCG@30", "Holdout 日均 NDCG@30"],
+          ["命中", "排序分与实现收益同号。|排序分|<0.05 不计"],
           ["Top10% y", "Holdout 日截面 ŷ 头部 10% 实现收益均值"],
         ]
       : [
@@ -346,6 +347,7 @@ function paintMetrics(ui, pack) {
           fmt3(pack?.cs_rank_ic),
           fmt3(pack?.cs_icir),
           fmt3(pack?.cs_ndcg_30),
+          fmtHit(pack?.sign_hit),
           fmt3(pack?.cs_top_mean_y),
         ]
       : [

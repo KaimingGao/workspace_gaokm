@@ -88,14 +88,25 @@ class TestYhatTfArmLog(unittest.TestCase):
         with open(hub, encoding="utf-8") as f:
             hub_html = f.read()
         self.assertEqual(hub_html.count(">NDCG@30<"), 2)
-        self.assertEqual(hub_html.count(">命中<"), 2)
+        self.assertEqual(hub_html.count(">命中<"), 4)
         self.assertIn(
             r"/^transformer\s+ep=\d+\/\d+\s+holdout\b/",
             src,
         )
         self.assertIn('setMetric(tag, "icir", fmtKpi3(pack?.cs_icir))', src)
+        self.assertIn('setMetric(tag, "ndcg", fmtKpi3(pack?.cs_ndcg_30))', src)
+        self.assertIn('setMetric(tag, "hit", fmtPct(pack?.sign_hit))', src)
+        self.assertNotIn('setMetric(tag, "sign"', src)
         self.assertIn('setMetric(tag, "rankic", fmtKpi3(pack?.cs_rank_ic))', src)
         self.assertIn('setMetric(tag, "csicir", fmtKpi3(pack?.cs_icir))', src)
+        hub_js = os.path.join(ROOT, "web", "static", "js", "quant", "hub_arm_t.js")
+        with open(hub_js, encoding="utf-8") as f:
+            hub_src = f.read()
+        self.assertIn(
+            '["命中", "排序分与实现收益同号。|排序分|<0.05 不计"]',
+            hub_src,
+        )
+        self.assertIn("fmtHit(pack?.sign_hit)", hub_src)
         self.assertNotIn("fmtIc(pack?.cs_rank_icir)", src)
         panel = os.path.join(ROOT, "web", "static", "partials", "yhat_factory_panel.html")
         with open(panel, encoding="utf-8") as f:
@@ -103,7 +114,10 @@ class TestYhatTfArmLog(unittest.TestCase):
         self.assertIn(">Rank IC<", html)
         self.assertIn(">Top10% y<", html)
         self.assertNotIn(">RankIC<", html)
-        self.assertEqual(html.count("yhat-tf-arm-metrics--five"), 6)
+        self.assertEqual(html.count("yhat-tf-arm-metrics--five"), 12)
+        self.assertEqual(html.count('data-arm-metric="L:ndcg"'), 2)
+        self.assertEqual(html.count('data-arm-metric="L:hit"'), 4)
+        self.assertNotIn('data-arm-metric="L:sign"', html)
         self.assertEqual(html.count(">MSE<"), 6)
         self.assertNotIn(">斜率<", html)
         self.assertNotIn(">正侧实现<", html)
@@ -122,7 +136,11 @@ class TestYhatTfArmLog(unittest.TestCase):
         with open(fit_js, encoding="utf-8") as f:
             fit_src = f.read()
         self.assertIn("curve?.best_ep", fit_src)
-        self.assertIn('fillText("best"', fit_src)
+        self.assertIn(
+            'const label = mark.stage === "pre" || mark.stage === "ft" ? mark.stage : "best";',
+            fit_src,
+        )
+        self.assertIn("ctx.fillText(label, x, padT + 2);", fit_src)
 
     def test_epoch_holdout_lines_are_not_terminal(self):
         current = (

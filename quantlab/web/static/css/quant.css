@@ -15197,7 +15197,6 @@ body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .yhat-tf-ve
 
 .yhat-tf-arm-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   border-bottom: 1px solid var(--ytf-line);
 }
 

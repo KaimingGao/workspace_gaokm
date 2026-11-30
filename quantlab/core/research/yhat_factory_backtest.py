@@ -2043,7 +2043,7 @@ def _bars_for_replay_score(
 ) -> Mapping[str, Sequence[dict]]:
     """只读消费时丢掉完整日线之后的会话日。
 
-    盘中 overlay 会把当天塞进 bars。物化闸若把这一天当成 oo/tc 硬缺，
+    盘中 overlay 会把当天塞进 bars。物化闸若把这一天当成 open 立方硬缺，
     四头预估整段失败，回测清掉入场分，结果是 0 笔成交。
     """
     from core.research.materialize.consumer import consumer_read_only

@@ -190,7 +190,7 @@ Holdout OOS 之外，还要看这版模型的历史回测收益。每个成功�
 |--|--|--|
 | LightGBM / LambdaMART | 数据：Holdout、训练窗。ŷ_τc / ŷ_τc_rank 另有前缀 | 因子表 |
 | Ridge | 数据，另加 λ | 系数表 |
-| Arm·T | 实验、数据、训练、模型与工厂同一套，可改。回归 mse；排序 LambdaRank（截断 30） | 运行台：排序头 Rank IC、ICIR、NDCG@30、Top10% y；回归头 MSE、Rank IC、ICIR、命中、Top10% y。无因子表 |
+| Arm·T | 实验、数据、训练、模型与工厂同一套，可改。回归 mse；排序 LambdaRank（截断 30） | 运行台：排序头 Rank IC、ICIR、NDCG@30、命中、Top10% y；回归头 MSE、Rank IC、ICIR、命中、Top10% y。无因子表 |
 
 ŷ_τc 在枢纽的 id 是 `tau`，工厂是 `tc`，卡上做这一层映射。ŷ_τ30…90 和回测中心不进这张卡。当前页 `data-quant-recipe="transformer"`。四头各自从 Arm·R / Arm·L / Arm·T 里三选一，选择落在 `live/yhat_hub/arms.json`，缺省全是 T。卡上没有「研究 | 执行」切换，也不铺研究浅蓝。按钮是「拟合研究」「拟合执行」，调用所选工厂的 `start_holdout_fit`。Arm·T 参数与工厂一致（采样 100%、oo 与 τc 都用 full、Holdout 60、四头训练窗 1000、池子与模型中心同为双勾：默认只选沪深300，两套都选则大池预训练再微调）。Arm·L / Arm·R 用该厂默认窗长（oo 600、τc 120、两条排序头 700、Holdout 20），池子是大池或沪深300，Arm·R 另有 λ。换臂时，训练窗和 Holdout 仍等于上一臂默认值的才改成新臂默认，改过的数字保留。指标从该厂状态画到运行台。每头研究框与执行框各一行。研究框与该臂模型中心同一列表（`suite=research`），执行框只收执行套（`suite=live`）。回测中心的版本列表与研究框同一范围。可预览、可删除。历史回测按头读取对应工厂里已启用、且带权重的版本。
 
@@ -279,7 +279,7 @@ live/yhat_l/  或  live/yhat_t/
 3. **评测不可比** — 无统一 Holdout 契约则枢纽无法判断哪套配方值得执行。
 4. **两套 LightGBM / Horizon·T** — 四头 ŷ_oo / ŷ_τc / ŷ_oo_rank / ŷ_τc_rank 已改读工厂档案：历史回测按 `arms.json` 启用指针 + `load_factory_weights` 打分，不再读套槽；ŷ_τ30…90 默认 Horizon·L 套槽，枢纽臂选 T 时改读 `yhat_ht` 启用版本权重。
 5. **命名** — 对外称「工厂验证配方、枢纽执行配方」，避免把模型中心当成 live 控制台。
-6. **物化** — 属数据平面，归属数据中心。Arm·L / Arm·R / Arm·T 四头读日线物化（oo 222、开盘 τc 218），不读分钟 322 列。截面 z 缺 open 立方则 `materialize_required`。单票 L1 未命中只在内存重算，不写湖。
+6. **物化** — 属数据平面，归属数据中心。Arm·L / Arm·R / Arm·T 四头读日线物化（oo 222、开盘 τc 218），不读分钟 322 列。截面 z 缺 open 立方则 `materialize_required`。单票 L1 未命中只在内存重算，不写湖。历史回测与回测中心共用这条，不把 L1 指纹不一致收成「请先日线物化」。
 7. **head 命名** — suite 历史 `tau` vs desk `tc`；套槽与 API 层做映射表，禁止静默混用。
 8. **静态钉死** — 只登记一版工厂权重、让回测和 live 一直读它，满足不了套槽滚动，也满足不了「历史日只用该日之前的研究套」。
 
@@ -341,3 +341,4 @@ live/yhat_l/  或  live/yhat_t/
 | 2026-11-23 | 回测中心收益窗改为最近完整日线往前 Holdout 日（四头取较短），不再用拟合时的 eval_end 裁尾 |
 | 2026-11-24 | 收益窗起止收进 `replay_calendar.return_window`；历史回测与回测中心共用 |
 | 2026-11-28 | 回测中心不再因序列长度不一致拒绝组合。Transformer 头各用自己的 L 建窗口 |
+| 2026-11-30 | 历史回测与回测中心的四头因子面板同一条：L1 未命中只在内存重算，不写湖。调仓覆盖闸只硬要立方，不再把 L1 日期洞收成整单失败 |
