@@ -3,9 +3,45 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Iterator, List, Optional
+
+_SHARED_POOL: ContextVar[Any] = ContextVar("ql_shared_worker_pool", default=None)
 
 logger = logging.getLogger(__name__)
+
+
+def current_shared_pool() -> Any:
+    """物化 L1 四族共用的进程池。未开启时为 None。"""
+    return _SHARED_POOL.get()
+
+
+@contextmanager
+def shared_worker_pool(n_workers: int) -> Iterator[Any]:
+    """开一个进程池给后续 oo / tc / rank 复用。离开时关掉。"""
+    n = int(n_workers or 0)
+    if n <= 1 or current_shared_pool() is not None:
+        yield current_shared_pool()
+        return
+    from concurrent.futures import ProcessPoolExecutor
+
+    from core.research.materialize.consumer import context_initargs, research_pool_init
+
+    pool = ProcessPoolExecutor(
+        max_workers=n,
+        initializer=research_pool_init,
+        initargs=context_initargs(),
+    )
+    token = _SHARED_POOL.set(pool)
+    try:
+        yield pool
+    finally:
+        _SHARED_POOL.reset(token)
+        try:
+            pool.shutdown(wait=True, cancel_futures=True)
+        except Exception:  # noqa: BLE001
+            logger.exception("shared materialize pool shutdown failed")
 
 # 单票失败：前几条带栈；磁盘类整池故障只打一次 warning，其余降 debug 防刷屏。
 _STOCK_FAIL_FULL = 3

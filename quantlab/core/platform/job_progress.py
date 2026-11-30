@@ -225,6 +225,22 @@ def slim_materialize_result(result: Dict[str, Any]) -> Dict[str, Any]:
         }
         if by_clock_slim:
             l2_slim["by_clock"] = by_clock_slim
+        tails = l2.get("open_tails")
+        if isinstance(tails, list) and tails:
+            l2_slim["open_tails"] = [
+                {
+                    "name": str(row.get("name") or ""),
+                    "open_end": str(row.get("open_end") or ""),
+                    "missing_n": int(row.get("missing_n") or 0),
+                    "missing": [
+                        str(day)[:10]
+                        for day in (row.get("missing") or [])
+                        if len(str(day or "")[:10]) >= 10
+                    ][:8],
+                }
+                for row in tails
+                if isinstance(row, dict)
+            ]
     return {
         "success": result.get("success"),
         "ok": bool(result.get("ok", result.get("success"))),

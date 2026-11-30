@@ -270,7 +270,11 @@ def predict_tc_lgb_matrix(
 ) -> List[Optional[float]]:
     """对指定行做回归树推理；截面模型按打分行当天 CS-z。"""
     from core.research.feature_standardize import is_cross_section_zscore
-    from core.research.horizon_lgb import _predict_lightgbm, tree_feature_matrix
+    from core.research.horizon_lgb import (
+        _predict_lightgbm,
+        scatter_lgb_preds,
+        tree_feature_matrix,
+    )
     from core.research.horizon_tree import load_lightgbm_booster
 
     idx = np.asarray(list(row_idx), dtype=np.int64)
@@ -295,6 +299,7 @@ def predict_tc_lgb_matrix(
         logger.debug("tc lgb feature slice failed", exc_info=True)
         return [None] * n
     clk = str(clock or "open").strip() or "open"
+    keep = None
     if is_cross_section_zscore(model_blob):
         if row_dates is None or len(row_dates) != int(np.asarray(x).shape[0]):
             logger.debug(
@@ -303,16 +308,18 @@ def predict_tc_lgb_matrix(
             return [None] * n
         dates = [str(row_dates[int(i)])[:10] for i in idx.tolist()]
         from core.research.materialize.consumer import MaterializeRequired
-        from core.research.materialize.cube_z import cs_z_matrix_prefer_cube
+        from core.research.materialize.cube_z import cs_z_kept_rows
 
         try:
-            x_sub = cs_z_matrix_prefer_cube(
+            # 缺几天立方只丢掉这几行。整段一起打 z 时，任一日缺文件会把 Holdout 全部弃权。
+            x_sub, keep = cs_z_kept_rows(
                 x_sub, feat_names, dates, clock=clk, inplace=True
             )
-        except MaterializeRequired:
-            # OOS/Holdout 缺单日 Cube：软弃权，勿整次拟合硬失败
-            logger.debug(
-                "tc lgb CS-z predict MaterializeRequired; soft-miss n=%s", n
+        except MaterializeRequired as exc:
+            logger.warning(
+                "tc lgb CS-z predict MaterializeRequired; soft-miss n=%s err=%s",
+                n,
+                exc,
             )
             return [None] * n
     else:
@@ -331,15 +338,7 @@ def predict_tc_lgb_matrix(
         logger.debug("tc lgb load booster failed", exc_info=True)
         return [None] * n
     raw = _predict_lightgbm(booster, x_sub)
-    out: List[Optional[float]] = []
-    for v in raw:
-        try:
-            fv = float(v)
-        except (TypeError, ValueError):
-            out.append(None)
-            continue
-        out.append(fv if math.isfinite(fv) else None)
-    return out
+    return scatter_lgb_preds(raw, n, keep)
 
 
 def predict_tc_lgb_on_cs_z(

@@ -90,6 +90,18 @@ def _l1_stage(report: Optional[Dict[str, Any]], *, planned: bool) -> Dict[str, A
         "families_fail": fail_fams,
         "by_family": by_fam,
     }
+    seconds = doc.get("seconds")
+    if isinstance(seconds, dict) and seconds:
+        stage["metrics"]["seconds"] = {
+            str(k): _as_float(v) for k, v in seconds.items()
+        }
+    for key in ("n_full_recompute", "tail_days"):
+        n = _as_int(doc.get(key))
+        if n is not None:
+            stage["metrics"][key] = n
+    touched = doc.get("touched_dates")
+    if isinstance(touched, list):
+        stage["metrics"]["touched_dates"] = len(touched)
     if doc.get("oo_rank_optional_failed"):
         stage["metrics"]["oo_rank_optional_failed"] = True
     note = str(doc.get("note") or "").strip()
@@ -204,6 +216,17 @@ def _l2_stage(
             for k in ("pending_days", "cubes_reused", "note")
             if incr.get(k) is not None
         }
+    tails = doc.get("open_tails")
+    if isinstance(tails, list) and tails:
+        metrics["open_tails"] = [
+            {
+                "name": str(row.get("name") or ""),
+                "open_end": str(row.get("open_end") or ""),
+                "missing_n": int(row.get("missing_n") or 0),
+            }
+            for row in tails
+            if isinstance(row, dict)
+        ]
     if isinstance(doc.get("gc"), dict):
         metrics["gc"] = {
             k: doc["gc"].get(k)
@@ -304,6 +327,12 @@ def build_materialize_track(out: Dict[str, Any] | None) -> Dict[str, Any]:
         schema = None
 
     headline = _headline(kind["label"], stages, elapsed)
+    l1_doc = doc.get("l1") if isinstance(doc.get("l1"), dict) else {}
+    degraded: List[str] = []
+    if l1_doc.get("oo_rank_optional_failed") or doc.get("oo_rank_optional_failed"):
+        degraded.append("oo_rank")
+    if degraded and doc.get("ok"):
+        headline = f"{headline} · oo_rank 未更新"
     if doc.get("open_promoted") and not do_tau:
         headline = f"{headline} · 今日 open 已升终态"
     track: Dict[str, Any] = {
@@ -317,6 +346,8 @@ def build_materialize_track(out: Dict[str, Any] | None) -> Dict[str, Any]:
         "stages": stages,
         "headline": headline,
     }
+    if degraded:
+        track["degraded"] = degraded
     err = str(doc.get("error") or "").strip()
     if err:
         track["error"] = err[:280]

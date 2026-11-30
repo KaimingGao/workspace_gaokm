@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import atexit
+import contextvars
 import json
 import logging
 import os
 import shutil
 import tempfile
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -35,6 +36,12 @@ atexit.register(_cleanup_live_spills)
 
 ProgressCb = Optional[Callable[[int, int, str], None]]
 CancelCb = Optional[Callable[[], bool]]
+
+# 多套 open 宇宙共用一次 L1 解开。编排在调用 materialize_l2 之前放进来，
+# 真正的读取发生在第一次 warmup，测试替换 materialize_l2 时不会碰到湖。
+_SHARED_OPEN: contextvars.ContextVar = contextvars.ContextVar(
+    "ql_shared_open_spill", default=None
+)
 
 
 def resident_block_bytes(
@@ -295,33 +302,87 @@ def warmup_clock_from_spill(
 
     不走逐票 item。返回 ``cubes_hit`` / ``cubes_built``。
     """
-    from core.research.day_cube import day_cube_status
-    from core.research.materialize.cube_batch import (
-        CUBE_FILL_CHUNK_DAYS,
-        build_day_cubes_from_lake,
-        day_chunks,
+    code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
+    day_list = [str(d)[:10] for d in (days or []) if len(str(d or "")[:10]) >= 10]
+    shared = _SHARED_OPEN.get()
+    if shared is not None and str(clock).strip().lower() in ("open", "09:30", "0930"):
+        shared_stats = _warmup_on_shared_spill(
+            shared,
+            code_list,
+            day_list,
+            clock=clock,
+            family_oo=family_oo,
+            family_tc=family_tc,
+            min_items=min_items,
+            require_oo_item=require_oo_item,
+            require_tc_day=require_tc_day,
+            progress_cb=progress_cb,
+            cancel_cb=cancel_cb,
+            day_pos=day_pos if isinstance(day_pos, dict) else None,
+            n_days=int(n_days or len(day_list)),
+        )
+        if shared_stats is not None:
+            return shared_stats
+    stats, pending = _partition_open_days(
+        code_list,
+        day_list,
+        clock=clock,
+        cancel_cb=cancel_cb,
     )
+    if len(code_list) < 2 or not day_list or not pending or _cancelled(cancel_cb):
+        return stats
+    index = day_pos if isinstance(day_pos, dict) else {}
+    total = max(1, int(n_days or len(day_list)))
+    label = f"预热 DayCube {clock}"
+    families = (
+        ("oo", family_oo),
+        ("tc", family_tc),
+    )
+    _spill_build_one(
+        code_list,
+        pending,
+        clock=clock,
+        family_oo=family_oo,
+        family_tc=family_tc,
+        min_items=min_items,
+        require_oo_item=require_oo_item,
+        require_tc_day=require_tc_day,
+        progress_cb=progress_cb,
+        cancel_cb=cancel_cb,
+        index=index,
+        total=total,
+        label=label,
+        stats=stats,
+        families=families,
+    )
+    return stats
+
+
+def _partition_open_days(
+    code_list: Sequence[str],
+    day_list: Sequence[str],
+    *,
+    clock: str,
+    cancel_cb: CancelCb = None,
+) -> Tuple[Dict[str, int], List[str]]:
+    """终态且截面够的日子计 hit。其余进 pending。"""
+    from core.research.day_cube import day_cube_status
     from core.research.materialize.consumer import consumer_read_only
     from core.research.materialize.flags import require_day_cube
 
-    code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
-    day_list = [str(d)[:10] for d in (days or []) if len(str(d or "")[:10]) >= 10]
     stats = {
         "cubes_hit": 0,
         "cubes_built": 0,
         "days_skipped": 0,
         "slim_reject": 0,
     }
-    if len(code_list) < 2 or not day_list:
-        return stats
-    index = day_pos if isinstance(day_pos, dict) else {}
-    total = max(1, int(n_days or len(day_list)))
-    label = f"预热 DayCube {clock}"
     pending: List[str] = []
+    if len(code_list) < 2 or not day_list:
+        return stats, pending
     load_failed = 0
     for day in day_list:
         if _cancelled(cancel_cb):
-            return stats
+            return stats, pending
         try:
             status = day_cube_status(day, code_list, clock=clock)
         except Exception:  # noqa: BLE001
@@ -358,21 +419,46 @@ def warmup_clock_from_spill(
         if blocked:
             continue
         pending.append(day)
-    if not pending or _cancelled(cancel_cb):
-        return stats
-    families = (
-        ("oo", family_oo),
-        ("tc", family_tc),
+    return stats, pending
+
+
+def _spill_build_one(
+    code_list: Sequence[str],
+    pending: Sequence[str],
+    *,
+    clock: str,
+    family_oo: str,
+    family_tc: str,
+    min_items: int,
+    require_oo_item: bool,
+    require_tc_day: bool,
+    progress_cb: ProgressCb,
+    cancel_cb: CancelCb,
+    index: Dict[str, int],
+    total: int,
+    label: str,
+    stats: Dict[str, int],
+    families: Sequence[tuple],
+    spill: Any = None,
+    write: bool = True,
+    build: bool = True,
+) -> bool:
+    """把 pending 写成立方。传入 spill 时不开关临时目录（多宇宙共用一次读取）。"""
+    from core.research.materialize.cube_batch import (
+        CUBE_FILL_CHUNK_DAYS,
+        build_day_cubes_from_lake,
+        day_chunks,
     )
-    try:
-        with open_lake_spill() as spill:
-            anchor = index.get(pending[0], 1)
+
+    def _run(active) -> bool:
+        if write:
+            anchor = index.get(pending[0], 1) if pending else 1
             for key, fam in families:
                 if _cancelled(cancel_cb):
-                    return stats
+                    return False
                 if not str(fam or "").strip():
                     continue
-                wrote = spill.write(
+                wrote = active.write(
                     key,
                     fam,
                     code_list,
@@ -382,59 +468,257 @@ def warmup_clock_from_spill(
                     label=f"{label} {anchor}/{total}",
                 )
                 if not wrote:
-                    return stats
-            for chunk in day_chunks(pending, CUBE_FILL_CHUNK_DAYS):
-                if _cancelled(cancel_cb):
-                    return stats
-                widths = [spill.width(key) for key, _fam in families]
-                refuse_resident_block(len(chunk), len(code_list), widths)
-                oo_s = spill.read("oo", code_list, chunk)
-                tc_s = spill.read("tc", code_list, chunk)
-                try:
-                    filled = build_day_cubes_from_lake(
-                        code_list,
-                        chunk,
-                        family_oo=family_oo,
-                        family_tc=family_tc,
-                        clock=clock,
-                        universe_codes=code_list,
-                        min_items=min_items,
-                        require_oo_item=bool(require_oo_item),
-                        require_tc_day=bool(require_tc_day),
-                        on_items=None,
-                        progress_cb=progress_cb,
-                        cancel_cb=cancel_cb,
-                        progress_total=total,
-                        progress_index=index,
-                        label=label,
-                        swallow_ensure_errors=True,
-                        replace_existing=True,
-                        shared_oo=oo_s,
-                        shared_tc=tc_s,
-                    )
-                finally:
-                    oo_s = None
-                    tc_s = None
-                if not isinstance(filled, dict):
-                    filled = {}
-                stats["cubes_built"] += int(filled.get("cubes_built") or 0)
-                stats["days_skipped"] += int(filled.get("days_skipped") or 0)
-                stats["slim_reject"] += int(filled.get("slim_reject") or 0)
-                last = index.get(chunk[-1], total)
-                _emit(progress_cb, last, total, f"{label} {last}/{total}")
+                    return False
+        if not build:
+            return True
+        for chunk in day_chunks(list(pending), CUBE_FILL_CHUNK_DAYS):
+            if _cancelled(cancel_cb):
+                return False
+            widths = [active.width(key) for key, _fam in families]
+            refuse_resident_block(len(chunk), len(code_list), widths)
+            oo_s = active.read("oo", code_list, chunk)
+            tc_s = active.read("tc", code_list, chunk)
+            try:
+                filled = build_day_cubes_from_lake(
+                    code_list,
+                    chunk,
+                    family_oo=family_oo,
+                    family_tc=family_tc,
+                    clock=clock,
+                    universe_codes=code_list,
+                    min_items=min_items,
+                    require_oo_item=bool(require_oo_item),
+                    require_tc_day=bool(require_tc_day),
+                    on_items=None,
+                    progress_cb=progress_cb,
+                    cancel_cb=cancel_cb,
+                    progress_total=total,
+                    progress_index=index,
+                    label=label,
+                    swallow_ensure_errors=True,
+                    replace_existing=True,
+                    shared_oo=oo_s,
+                    shared_tc=tc_s,
+                )
+            finally:
+                oo_s = None
+                tc_s = None
+            if not isinstance(filled, dict):
+                filled = {}
+            stats["cubes_built"] = int(stats.get("cubes_built") or 0) + int(
+                filled.get("cubes_built") or 0
+            )
+            stats["days_skipped"] = int(stats.get("days_skipped") or 0) + int(
+                filled.get("days_skipped") or 0
+            )
+            stats["slim_reject"] = int(stats.get("slim_reject") or 0) + int(
+                filled.get("slim_reject") or 0
+            )
+            last = index.get(chunk[-1], total)
+            _emit(progress_cb, last, total, f"{label} {last}/{total}")
+        return True
+
+    try:
+        if spill is not None:
+            return _run(spill)
+        with open_lake_spill() as owned:
+            return _run(owned)
     except MemoryError:
         logger.warning(
             "warmup spill refused resident block clock=%s days=%s",
             clock,
-            len(pending),
+            len(list(pending)),
         )
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "warmup spill failed clock=%s days=%s",
             clock,
-            len(pending),
+            len(list(pending)),
             exc_info=True,
         )
         stats["error"] = str(exc).strip() or type(exc).__name__
+        return False
+
+
+def _recent_first(days: Sequence[str]) -> List[str]:
+    from core.t0.score_policy import order_cube_days
+
+    return order_cube_days(days, recent_first=True)
+
+
+class _SharedOpenSpill:
+    """几套宇宙的分区结果和同一份临时面板。"""
+
+    def __init__(
+        self,
+        groups: Sequence[Sequence[str]],
+        day_lists: Optional[Sequence[Sequence[str]]] = None,
+    ) -> None:
+        self.groups = [
+            tuple(str(c).strip() for c in (codes or []) if str(c or "").strip())
+            for codes in (groups or [])
+        ]
+        self.day_lists: Dict[tuple, List[str]] = {}
+        for codes, days in zip(self.groups, day_lists or []):
+            self.day_lists[codes] = _recent_first(days)
+        self.rows: Optional[Dict[tuple, tuple]] = None
+        self.spill: Any = None
+        self.error = ""
+
+
+def shared_open_read(
+    groups: Sequence[Sequence[str]],
+    day_lists: Optional[Sequence[Sequence[str]]] = None,
+):
+    """编排层包住多次 materialize_l2。第一次 warmup 才解开并集。
+
+    ``day_lists`` 与 groups 对齐。每套用自己的交易日分区，避免先跑的宇宙
+    把另一套近端日子裁掉。
+    """
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _ctx():
+        state = _SharedOpenSpill(groups, day_lists)
+        token = _SHARED_OPEN.set(state)
+        try:
+            yield state
+        finally:
+            spill = state.spill
+            state.spill = None
+            if spill is not None:
+                spill.close()
+            _SHARED_OPEN.reset(token)
+
+    return _ctx()
+
+
+def _prepare_shared_spill(
+    state: _SharedOpenSpill,
+    day_list: Sequence[str],
+    *,
+    clock: str,
+    family_oo: str,
+    family_tc: str,
+    progress_cb: ProgressCb,
+    cancel_cb: CancelCb,
+) -> None:
+    if state.rows is not None:
+        return
+    rows: Dict[tuple, tuple] = {}
+    union_codes: List[str] = []
+    seen_codes: set = set()
+    union_days: List[str] = []
+    seen_days: set = set()
+    for codes in state.groups:
+        own_days = state.day_lists.get(codes) or list(day_list)
+        stats, pending = _partition_open_days(
+            codes,
+            own_days,
+            clock=clock,
+            cancel_cb=cancel_cb,
+        )
+        rows[codes] = (stats, pending)
+        for code in codes:
+            if code not in seen_codes:
+                seen_codes.add(code)
+                union_codes.append(code)
+        for day in pending:
+            if day not in seen_days:
+                seen_days.add(day)
+                union_days.append(day)
+    state.rows = rows
+    if not union_days or _cancelled(cancel_cb):
+        return
+    root = tempfile.mkdtemp(prefix="ql-cube-spill-")
+    state.spill = LakeSpill(root)
+    families = (("oo", family_oo), ("tc", family_tc))
+    index = {day: i + 1 for i, day in enumerate(day_list)}
+    dummy = {"cubes_hit": 0, "cubes_built": 0, "days_skipped": 0, "slim_reject": 0}
+    wrote = _spill_build_one(
+        union_codes,
+        union_days,
+        clock=clock,
+        family_oo=family_oo,
+        family_tc=family_tc,
+        min_items=2,
+        require_oo_item=False,
+        require_tc_day=False,
+        progress_cb=progress_cb,
+        cancel_cb=cancel_cb,
+        index=index,
+        total=max(1, len(list(day_list))),
+        label=f"预热 DayCube {clock}",
+        stats=dummy,
+        families=families,
+        spill=state.spill,
+        write=True,
+        build=False,
+    )
+    if not wrote:
+        state.error = str(dummy.get("error") or "").strip() or "shared spill write failed"
+
+
+def _warmup_on_shared_spill(
+    state: _SharedOpenSpill,
+    code_list: Sequence[str],
+    day_list: Sequence[str],
+    *,
+    clock: str,
+    family_oo: str,
+    family_tc: str,
+    min_items: int,
+    require_oo_item: bool,
+    require_tc_day: bool,
+    progress_cb: ProgressCb,
+    cancel_cb: CancelCb,
+    day_pos: Optional[Dict[str, int]],
+    n_days: int,
+) -> Optional[Dict[str, int]]:
+    """命中共享面板时返回这套宇宙的统计。对不上这批股票就返回 None，调用方自己写。"""
+    key = tuple(code_list)
+    if key not in state.groups:
+        return None
+    _prepare_shared_spill(
+        state,
+        day_list,
+        clock=clock,
+        family_oo=family_oo,
+        family_tc=family_tc,
+        progress_cb=progress_cb,
+        cancel_cb=cancel_cb,
+    )
+    found = (state.rows or {}).get(key)
+    if found is None:
+        return None
+    stats, pending = found
+    if state.error and pending:
+        stats["error"] = state.error
+        return stats
+    if not pending or state.spill is None or _cancelled(cancel_cb):
+        return stats
+    index = day_pos if isinstance(day_pos, dict) else {
+        day: i + 1 for i, day in enumerate(day_list)
+    }
+    _spill_build_one(
+        list(code_list),
+        pending,
+        clock=clock,
+        family_oo=family_oo,
+        family_tc=family_tc,
+        min_items=min_items,
+        require_oo_item=require_oo_item,
+        require_tc_day=require_tc_day,
+        progress_cb=progress_cb,
+        cancel_cb=cancel_cb,
+        index=index,
+        total=max(1, int(n_days or len(day_list))),
+        label=f"预热 DayCube {clock}",
+        stats=stats,
+        families=(("oo", family_oo), ("tc", family_tc)),
+        spill=state.spill,
+        write=False,
+        build=True,
+    )
     return stats

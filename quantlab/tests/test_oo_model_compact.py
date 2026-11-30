@@ -220,7 +220,8 @@ class TestOoRidgeCompact(unittest.TestCase):
         with patch.dict(os.environ, {"OO_RIDGE_WORKERS": "4"}):
             self.assertEqual(_resolve_workers(300, None), 4)
             self.assertEqual(_resolve_workers(3, None), 1)
-        self.assertEqual(_resolve_workers(300, 8), 4)
+        self.assertEqual(_resolve_workers(300, 8), 8)
+        self.assertEqual(_resolve_workers(300, 16), 8)
         self.assertEqual(_resolve_workers(1, 2), 1)
 
     def test_stack_aligns_extra_column_and_skips_empty(self) -> None:
@@ -437,6 +438,38 @@ class TestPrepareMatrixRowSlice(unittest.TestCase):
         kept = np.arange(4, 36, dtype=np.int64)
         np.testing.assert_allclose(x_c, np.asarray(x[kept], dtype=np.float32))
         self.assertEqual(meta["complete_sample_count"], int(kept.size))
+
+
+class TestOoMatrixPredictPartialCube(unittest.TestCase):
+    def test_missing_cube_day_is_only_that_row(self) -> None:
+        from unittest import mock
+
+        from core.research.oo_model_compact import predict_oo_matrix
+
+        class _Model:
+            coefficients = {"f0": 2.0}
+            intercept = 0.5
+            feature_zscore = True
+            zscore_scope = "cross_section"
+            z_means: dict = {}
+            z_stds: dict = {}
+
+        def _kept(x, names, groups, **_kw):
+            self.assertEqual(list(groups), ["2026-11-20", "2026-11-24", "2026-11-23"])
+            return np.array([[1.0], [3.0]], dtype=np.float64), np.array([0, 2])
+
+        with mock.patch(
+            "core.research.materialize.cube_z.cs_z_kept_rows",
+            side_effect=_kept,
+        ):
+            out = predict_oo_matrix(
+                _Model(),
+                np.ones((3, 1)),
+                ["f0"],
+                [0, 1, 2],
+                row_dates=["2026-11-20", "2026-11-24", "2026-11-23"],
+            )
+        self.assertEqual(out, [2.5, None, 6.5])
 
 
 class TestReleaseFitPanel(unittest.TestCase):

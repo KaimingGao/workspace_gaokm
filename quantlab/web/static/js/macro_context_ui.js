@@ -248,6 +248,36 @@ function macroToneClass(v) {
   return "is-flat";
 }
 
+/** 沪股通+深股通净流入。0 / open_zero 是接口空读数，不当成当日没有买入。 */
+function northboundStripCell(ctx) {
+  const nb = (ctx && ctx.northbound) || (ctx && ctx.desk && ctx.desk.northbound) || {};
+  const raw = nb.net_inflow_yi;
+  const n = raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+  const status = String(nb.status || "");
+  const missing = n == null || status === "unavailable" || status === "empty";
+  const unpublished = !missing && (status === "open_zero" || Math.abs(n) < 1e-9);
+  let value = "—";
+  let tone = "is-flat";
+  let sub = "暂无";
+  if (!missing && unpublished) {
+    value = "0.0亿";
+    sub = "未公布";
+  } else if (!missing) {
+    const digits = Math.abs(n) >= 10 ? 0 : 1;
+    value = `${n > 0 ? "+" : ""}${n.toFixed(digits)}亿`;
+    tone = macroToneClass(n);
+    sub = "净流入";
+  }
+  return {
+    label: "北向",
+    value,
+    tone,
+    sub,
+    tip:
+      "沪股通与深股通净流入（亿元）。开盘前、以及这路接口没有分时读数时是 0，显示未公布，不当成当日没有买入。不改 ŷ。",
+  };
+}
+
 /** 汇率：CNH 升值（人民币更强 / 点数下降）偏利好 A 股流动性 → 跌=绿。 */
 function cnhToneClass(v) {
   if (v == null || !Number.isFinite(Number(v))) return "is-flat";
@@ -488,6 +518,7 @@ export function renderMacroContextStrip(ctx, escapeHtml) {
       sub: "当月连续",
       tip: "富时中国 A50 期指当月连续涨跌。与海外科技一并进入跨市场 prior 判断。",
     },
+    northboundStripCell(ctx),
     {
       label: "CNH",
       value: fmtMacroPct(cnhChg),
@@ -625,29 +656,6 @@ export function renderMacroContextStrip(ctx, escapeHtml) {
       `<span class="quant-macro-strip-pill ${qCls}" title="50ETF 期权波动率（QVIX）；美股 VIX 不可达时的 A 股波动代理。日变 ${esc(
         fmtMacroPct(qvixChg)
       )}">QVIX ${esc(qv.toFixed(1))}</span>`
-    );
-  }
-  const nb = ctx.northbound || (desk && desk.northbound) || {};
-  if (nb.net_inflow_yi != null && Number.isFinite(Number(nb.net_inflow_yi))) {
-    const n = Number(nb.net_inflow_yi);
-    const nbCls =
-      Math.abs(n) < 1e-9
-        ? "is-muted"
-        : n > 0
-          ? "is-fire"
-          : "is-warn";
-    const nbLab =
-      nb.status === "open_zero" || Math.abs(n) < 1e-9
-        ? "北向 待开盘"
-        : `北向 ${n > 0 ? "+" : ""}${n.toFixed(0)}亿`;
-    pills.push(
-      `<span class="quant-macro-strip-pill ${nbCls}" title="北向资金净流入（亿元）· as-of ${esc(
-        String(nb.as_of || "—")
-      )}">${esc(nbLab)}</span>`
-    );
-  } else if (nb.status === "unavailable" || nb.status === "empty") {
-    pills.push(
-      `<span class="quant-macro-strip-pill is-muted" title="北向暂无有效净流入">北向 —</span>`
     );
   }
   const calEvents =

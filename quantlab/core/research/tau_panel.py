@@ -1571,6 +1571,15 @@ def collect_tau_open_panel(
     keep = None
     if keep_dates is not None:
         keep = {str(d)[:10] for d in keep_dates if str(d or "").strip()[:10]}
+    if keep:
+        first = None
+        for i, b in enumerate(bars or []):
+            if isinstance(b, dict) and str(b.get("date") or "")[:10] in keep:
+                first = i
+                break
+        # 预计算只覆盖尾窗再往前一个特征窗，不从序列头扫完整日线。
+        if first is not None and first > int(max_window):
+            bars = list(bars[first - int(max_window) :])
 
     n = len(bars or [])
     tau_map = realized_tau_by_date(bars)

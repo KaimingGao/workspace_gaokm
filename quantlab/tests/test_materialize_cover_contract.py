@@ -266,6 +266,9 @@ class CoverPolicyUnitTests(unittest.TestCase):
             "core.research.materialize.orchestrate.materialize_l1_tau_grid",
             return_value={"ok": True, "clocks_ok": 1},
         ), mock.patch(
+            "core.research.materialize.orchestrate.missing_open_days",
+            return_value=[],
+        ), mock.patch(
             "core.research.materialize.orchestrate.materialize_l2",
             return_value={"ok": True, "by_clock": {}, "elapsed_s": 1.0},
         ) as l2:
@@ -277,17 +280,28 @@ class CoverPolicyUnitTests(unittest.TestCase):
                 lookback=1000,
             )
         self.assertTrue(out.get("ok"), out)
-        self.assertEqual(l2.call_count, 2)
-        open_kw = l2.call_args_list[0].kwargs
-        minute_kw = l2.call_args_list[1].kwargs
-        self.assertEqual(list(open_kw.get("clocks") or []), ["open"])
-        self.assertFalse(open_kw.get("require_horizon_names"))
-        self.assertGreater(int(open_kw.get("lookback_days") or 0), 60)
-        minute_clks = list(minute_kw.get("clocks") or [])
-        self.assertNotIn("open", minute_clks)
-        self.assertIn("09:35", minute_clks)
-        self.assertTrue(minute_kw.get("require_horizon_names"))
-        self.assertLessEqual(int(minute_kw.get("lookback_days") or 0), 60)
+        opens = [
+            c.kwargs
+            for c in l2.call_args_list
+            if list(c.kwargs.get("clocks") or []) == ["open"]
+        ]
+        minutes = [
+            c.kwargs
+            for c in l2.call_args_list
+            if "open" not in [str(x).strip().lower() for x in (c.kwargs.get("clocks") or [])]
+        ]
+        self.assertGreaterEqual(len(opens), 1)
+        self.assertGreaterEqual(len(minutes), 1)
+        self.assertEqual(len(opens) + len(minutes), l2.call_count)
+        for open_kw in opens:
+            self.assertFalse(open_kw.get("require_horizon_names"))
+            self.assertGreater(int(open_kw.get("lookback_days") or 0), 60)
+        for minute_kw in minutes:
+            minute_clks = list(minute_kw.get("clocks") or [])
+            self.assertNotIn("open", minute_clks)
+            self.assertIn("09:35", minute_clks)
+            self.assertTrue(minute_kw.get("require_horizon_names"))
+            self.assertLessEqual(int(minute_kw.get("lookback_days") or 0), 60)
 
     def test_l1_invalidation_batch_matches_the_track(self) -> None:
         from core.research.materialize.l1_jobs import (

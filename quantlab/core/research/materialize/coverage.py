@@ -261,6 +261,150 @@ def _unique_codes(codes: Sequence[str]) -> List[str]:
     return out
 
 
+def _daily_family_floor(family: str) -> int:
+    """够格才核对湖指纹。短于 collect 门槛的次新不参与。"""
+    fam = str(family or "")
+    if fam in ("tc", "tc_rank"):
+        from core.research.panel_matrix import _tau_bar_floor
+
+        return int(_tau_bar_floor(12, include_alpha_tc=True))
+    from core.signal.factors.alpha_oo import ALPHA_OO_PANEL_WINDOW
+
+    return int(ALPHA_OO_PANEL_WINDOW) + 1
+
+
+def _bar_day(bar: Any) -> str:
+    if not isinstance(bar, dict):
+        return ""
+    return str(bar.get("date") or bar.get("trade_date") or "")[:10]
+
+
+def _stored_window_bars(code: str, n_bars: int) -> List[dict]:
+    """物化写 ``bars_fp`` 时的那一段日线。只读本地。"""
+    from core.data.service import get_research_service
+
+    res = get_research_service().get_bars(
+        code,
+        limit=int(n_bars),
+        use_cache=True,
+        offline_only=True,
+        incremental=False,
+    )
+    bars = getattr(res, "bars", None)
+    if bars is None and hasattr(res, "as_dict"):
+        bars = (res.as_dict() or {}).get("bars")
+    return [b for b in (bars or []) if isinstance(b, dict)]
+
+
+def _loaded_matches_stored_window(
+    code: str,
+    bars: Sequence[Any],
+    meta: Any,
+    stored_fp: str,
+    *,
+    window_cache: Optional[Dict[Tuple[str, int], List[dict]]] = None,
+) -> bool:
+    """回测窗短于物化窗时，重叠日的价量仍须等于写下 ``bars_fp`` 的那一段。
+
+    物化指纹盖住 lookback 加特征垫窗。调仓回测只加载自己的 lookback，
+    整段哈希对不上不代表日线改过。``window_cache`` 让同一只票的 oo / tc 共用一次读取。
+    """
+    from core.research.panel_fingerprint import _daily_bar_crumb, bars_fingerprint
+
+    seq = [b for b in (bars or []) if isinstance(b, dict)]
+    if not seq or not stored_fp:
+        return False
+    if bars_fingerprint(seq) == stored_fp:
+        return True
+    if not isinstance(meta, dict):
+        return False
+    end = _bar_day(seq[-1])
+    meta_end = str(meta.get("end_date") or "")[:10]
+    if len(meta_end) >= 10 and len(end) >= 10 and end > meta_end:
+        return False
+    try:
+        n_meta = int(meta.get("n_bars") or 0)
+    except (TypeError, ValueError):
+        n_meta = 0
+    if n_meta < 2:
+        return False
+    key = (str(code), n_meta)
+    canon: Optional[List[dict]] = None
+    if window_cache is not None:
+        canon = window_cache.get(key)
+    if canon is None:
+        try:
+            canon = _stored_window_bars(code, n_meta)
+        except Exception:  # noqa: BLE001
+            return False
+        if window_cache is not None:
+            window_cache[key] = canon
+    if len(canon) > n_meta:
+        canon = canon[-n_meta:]
+    if bars_fingerprint(canon) != stored_fp:
+        return False
+    by_day = {_bar_day(bar): _daily_bar_crumb(bar) for bar in canon if _bar_day(bar)}
+    for bar in seq:
+        day = _bar_day(bar)
+        if not day or by_day.get(day) != _daily_bar_crumb(bar):
+            return False
+    return True
+
+
+def lake_bars_mismatch(
+    items: Sequence[Any],
+    families: Sequence[str],
+) -> Optional[Dict[str, Any]]:
+    """够格票的湖 ``bars_fp`` 必须对得上当前日线。
+
+    未开只读时返回 None。缺湖、指纹窗对不上、或重叠日价量变了，
+    返回 ``materialize_required`` 载荷。回测窗可以短于物化窗。
+    回测可以在内存重算 X，截面 μ/σ 仍来自按湖建成的立方，这里拦住错位的 z。
+    """
+    if not _mat_consumer.consumer_read_only():
+        return None
+    fams = []
+    seen = set()
+    for raw in families or []:
+        fam = str(raw or "").strip()
+        if fam not in ("oo", "tc", "oo_rank", "tc_rank") or fam in seen:
+            continue
+        seen.add(fam)
+        fams.append(fam)
+    if not fams:
+        return None
+    from core.research.feature_lake import read_stock_meta
+
+    window_cache: Dict[Tuple[str, int], List[dict]] = {}
+    for code, bars in _iter_code_bars(items):
+        n_bars = len(list(bars or []))
+        for fam in fams:
+            if n_bars < _daily_family_floor(fam):
+                continue
+            try:
+                meta = read_stock_meta(fam, code)
+            except Exception:  # noqa: BLE001
+                meta = None
+            stored = ""
+            if isinstance(meta, dict):
+                stored = str(meta.get("bars_fp") or "")
+            if not _loaded_matches_stored_window(
+                code, bars, meta, stored, window_cache=window_cache
+            ):
+                hint = hint_for_family(fam)
+                return {
+                    "ok": False,
+                    "success": False,
+                    "error_code": "materialize_required",
+                    "error": f"请先{hint}：{code} 的 L1 {fam} 与当前日线不一致",
+                    "layer": "l1",
+                    "hint": hint,
+                    "families": [fam],
+                    "stock_code": code,
+                }
+    return None
+
+
 def read_cube_codes() -> List[str]:
     """L2 目录键：物化与拟合用的完整观察池。"""
     try:
@@ -516,6 +660,10 @@ def enforce_consumer_coverage(
                 "n_dates": len(dates),
             }
         )
+    # 内存重算只放开 L1 日期洞。重叠日价量仍须对上湖指纹那一段，否则立方 μ/σ 对不上现算 X。
+    mismatch = lake_bars_mismatch(items, families)
+    if mismatch:
+        raise MaterializeRequired(mismatch)
     # 四头因子面板：L1 日期洞在内存重算，这道闸只留立方。
     fams = [] if _mat_consumer.memory_rebuild_active() else list(families or [])
     got = read_cube_codes()
@@ -570,7 +718,8 @@ def replay_coverage_gap(
 ) -> Optional[Dict[str, Any]]:
     """调仓回测开跑前的覆盖结果。只读未开或已齐时返回 None。
 
-    只查立方。四头 L1 日期洞由因子面板在内存重算，不在这道闸上中断。
+    先核对够格票的重叠日价量是否仍等于 L1 指纹那一段，再查立方。
+    四头 L1 日期洞由因子面板在内存重算，不在立方这道闸上中断。
     未传 ``as_of`` 时用 ``complete_daily_as_of``：时钟已到当天、本地还没有
     这根日线时，不把当天算进硬缺。显式 ``as_of`` 仍按传入日截断。
     """
@@ -589,6 +738,14 @@ def replay_coverage_gap(
     )
     if not scored:
         return None
+    bars_items = [
+        (code, list(stock_bars.get(code) or []))
+        for code in codes
+    ]
+    mismatch = lake_bars_mismatch(bars_items, ("oo", "tc"))
+    if mismatch:
+        mismatch["task"] = "paper_replay"
+        return mismatch
     clks = ["open"]
     clock = str(fill_clock or "09:30")[:5]
     if clock not in ("", "09:30"):

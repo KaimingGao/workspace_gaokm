@@ -329,6 +329,7 @@ def _oo_stock_job(
                 code_s,
                 bars_l,
                 pad=int(ALPHA_OO_PANEL_WINDOW) + max(5, horizon_i),
+                overlap=max(1, horizon_i),
                 collect_tail=_oo_tail,
                 family=FAMILY_OO,
                 spec_fp=_oo_spec,
@@ -347,6 +348,9 @@ def _oo_stock_job(
             panel = OoPanelMatrix(aoo_core_only=core)
             _fill_stock(panel, code_s, bars_l, horizon_i)
             x, y, names, dates = panel.finalize()
+            from core.research.incremental_panel import note_full_dates
+
+            note_full_dates(dates)
     except MaterializeRequired:
         raise
     except Exception as exc:
@@ -392,13 +396,20 @@ def _oo_stock_job_pooled(
     try:
         pack = _oo_stock_job(job)
     except MaterializeRequired as exc:
+        from core.research.incremental_panel import drain_job_touch
+
+        drain_job_touch()
         attach_deferred_to_exc(exc, drain_deferred_stale())
         raise
     except Exception:  # noqa: BLE001
         code = job[0] if isinstance(job, (tuple, list)) and job else "?"
         logger.debug("ŷ_oo 单票失败，已跳过 code=%s", code, exc_info=True)
-        return None, drain_deferred_stale()
-    return pack, drain_deferred_stale()
+        pack = None
+    payload = drain_deferred_stale()
+    from core.research.incremental_panel import drain_job_touch
+
+    payload.update(drain_job_touch())
+    return pack, payload
 
 
 def _apply_oo_pool_stale(stale: Any) -> None:
@@ -418,23 +429,31 @@ def _split_oo_pool_result(raw: Any) -> Tuple[Any, Dict[str, Any]]:
     return raw, {}
 
 
-def _resolve_workers(n_jobs: int, workers: Optional[int]) -> int:
-    """默认 4 个进程（``OO_RIDGE_WORKERS`` 可覆盖；硬顶 4）。
+_WORKER_CAP = 8
 
-    不满 4 只且未指定进程数时走串行，避免小样本也付一次进程启动。
-    8GB 机器满池时内存更紧，若换页严重可 ``OO_RIDGE_WORKERS=2``。
-    """
+
+def _default_worker_count() -> int:
+    """默认同机 ``min(cpu-1, 8)``。8GB 机器用 ``OO_RIDGE_WORKERS=2`` 降下来。"""
+    n = os.cpu_count() or 2
+    return max(1, min(_WORKER_CAP, int(n) - 1))
+
+
+def _resolve_workers(n_jobs: int, workers: Optional[int]) -> int:
+    """默认按核数，硬顶 8。不满 4 只且未指定进程数时走串行。"""
     if n_jobs <= 1:
         return 1
     if workers is None:
         if n_jobs < 4:
             return 1
-        raw = os.environ.get("OO_RIDGE_WORKERS", "4")
-        try:
-            workers = int(raw)
-        except (TypeError, ValueError):
-            workers = 4
-    return min(max(1, int(workers)), n_jobs, 4)
+        raw = os.environ.get("OO_RIDGE_WORKERS", "").strip()
+        if raw:
+            try:
+                workers = int(raw)
+            except (TypeError, ValueError):
+                workers = _default_worker_count()
+        else:
+            workers = _default_worker_count()
+    return min(max(1, int(workers)), n_jobs, _WORKER_CAP)
 
 
 def _stack_blocks(
@@ -643,9 +662,14 @@ def _finish_serial_from(
         if results[i] is not None:
             continue
         code, bars = items[i]
-        results[i] = _oo_stock_job(
-            (str(code), list(bars or []), int(horizon_days), bool(aoo_core_only))
-        )
+        try:
+            results[i] = _oo_stock_job(
+                (str(code), list(bars or []), int(horizon_days), bool(aoo_core_only))
+            )
+        finally:
+            from core.research.incremental_panel import drain_job_touch
+
+            drain_job_touch()
         done += 1
         if progress_cb:
             try:
@@ -665,8 +689,14 @@ def _drain_stock_batch(
     *,
     aoo_core_only: bool = False,
     on_done: Optional[Any] = None,
+    swallow_stock_errors: bool = False,
+    touch_bucket: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """提交 ``[start, end)``。进程挂了则本批改串行，并返回 True。"""
+    """提交 ``[start, end)``。进程挂了则本批改串行，并返回 True。
+
+    ``swallow_stock_errors``：物化写穿。单票失败记成空包，不把整族掀掉。
+    拟合路径保持抛出。
+    """
     from core.research.materialize.pool import consume_process_batch
 
     core = bool(aoo_core_only)
@@ -680,10 +710,33 @@ def _drain_stock_batch(
 
     def _run(i: int) -> Any:
         # 串行回落仍在父进程：无 defer 可 drain，保持 (pack, {}) 形状。
-        return _oo_stock_job(_job(i)), {}
+        from core.research.materialize.consumer import MaterializeRequired
+
+        try:
+            pack = _oo_stock_job(_job(i))
+            from core.research.incremental_panel import drain_job_touch
+
+            return pack, drain_job_touch()
+        except MaterializeRequired:
+            from core.research.incremental_panel import drain_job_touch
+
+            drain_job_touch()
+            raise
+        except Exception:
+            from core.research.incremental_panel import drain_job_touch
+
+            drain_job_touch()
+            if not swallow_stock_errors:
+                raise
+            code = str(items[i][0]) if i < len(items) else str(i)
+            logger.exception("oo release stock failed code=%s", code)
+            return None, {}
 
     def _on_done_wrapped(i: int) -> None:
+        from core.research.incremental_panel import absorb_job_touch, peel_job_touch
+
         pack, stale = _split_oo_pool_result(results[i])
+        absorb_job_touch(touch_bucket, peel_job_touch(stale))
         _apply_oo_pool_stale(stale)
         results[i] = pack
         if on_done is not None:
@@ -813,6 +866,11 @@ def _assemble_oo_released(
         "n_cols": 0,
         "n_stocks": 0,
         "hits": 0,
+        "n_written": 0,
+        "n_eligible": 0,
+        "n_failed": 0,
+        "n_skipped": 0,
+        "failed_codes": [],
         "names": [],
         "dates": [],
     }
@@ -837,7 +895,8 @@ def _assemble_oo_released(
             return
         summary["n_rows"] += rows
         summary["n_cols"] = max(int(summary["n_cols"]), cols)
-        summary["n_stocks"] += 1
+        if rows > 0:
+            summary["n_stocks"] += 1
         if names and not summary["names"]:
             summary["names"] = list(names)
         for raw in dates or []:
@@ -859,6 +918,7 @@ def _assemble_oo_released(
             summary["n_cols"] = max(int(summary["n_cols"]), int(hit["n_cols"]))
             summary["n_stocks"] += 1
             summary["hits"] += 1
+            summary["n_eligible"] += 1
             # 日期以湖面板为准，禁止用整段 bars 日期虚增 n_dates
             try:
                 from core.research.feature_lake import load_stock_dates
@@ -877,10 +937,41 @@ def _assemble_oo_released(
             continue
         misses.append((str(code), bars_l))
 
+    def _account_oo(code: str, bars_l: Sequence[dict], part: Any) -> None:
+        from core.signal.factors.alpha_oo import ALPHA_OO_PANEL_WINDOW
+
+        need = int(ALPHA_OO_PANEL_WINDOW) + max(1, horizon_i)
+        if len(list(bars_l or [])) < need:
+            summary["n_skipped"] = int(summary.get("n_skipped") or 0) + 1
+            return
+        rows = 0
+        if isinstance(part, tuple) and part:
+            try:
+                rows = int(part[0].shape[0])
+            except (AttributeError, IndexError, TypeError):
+                rows = 0
+        summary["n_eligible"] = int(summary.get("n_eligible") or 0) + 1
+        if rows > 0:
+            summary["n_written"] = int(summary.get("n_written") or 0) + 1
+            return
+        summary["n_failed"] = int(summary.get("n_failed") or 0) + 1
+        failed = summary.get("failed_codes")
+        if isinstance(failed, list) and len(failed) < 8:
+            failed.append(str(code))
+
+    def _parent_job(code: str, bars_l: Sequence[dict]) -> Any:
+        from core.research.incremental_panel import absorb_job_touch, drain_job_touch
+
+        try:
+            return _oo_stock_job((code, bars_l, horizon_i, core))
+        finally:
+            absorb_job_touch(summary, drain_job_touch())
+
     if misses and n_workers > 1 and len(misses) >= 4:
         from concurrent.futures import ProcessPoolExecutor
 
         from core.research.materialize.consumer import context_initargs, research_pool_init
+        from core.research.materialize.pool import current_shared_pool
 
         results: List[Any] = [None] * len(misses)
         taken: set = set()
@@ -890,6 +981,8 @@ def _assemble_oo_released(
                 return
             taken.add(i)
             try:
+                code_i, bars_i = misses[i]
+                _account_oo(code_i, bars_i, results[i])
                 _take(results[i])
                 _tick()
             finally:
@@ -897,13 +990,15 @@ def _assemble_oo_released(
 
         from core.research.materialize.consumer import MaterializeRequired
 
-        pool = None
+        pool = current_shared_pool()
+        own_pool = pool is None
         try:
-            pool = ProcessPoolExecutor(
-                max_workers=n_workers,
-                initializer=research_pool_init,
-                initargs=context_initargs(),
-            )
+            if own_pool:
+                pool = ProcessPoolExecutor(
+                    max_workers=n_workers,
+                    initializer=research_pool_init,
+                    initargs=context_initargs(),
+                )
             _drain_stock_batch(
                 pool,
                 misses,
@@ -914,6 +1009,8 @@ def _assemble_oo_released(
                 n_workers,
                 aoo_core_only=core,
                 on_done=_on_done,
+                swallow_stock_errors=True,
+                touch_bucket=summary,
             )
         except MaterializeRequired:
             raise
@@ -922,21 +1019,38 @@ def _assemble_oo_released(
             for i, (code, bars_l) in enumerate(misses):
                 if i in taken:
                     continue
-                part = _oo_stock_job((code, bars_l, horizon_i, core))
+                try:
+                    part = _parent_job(code, bars_l)
+                except MaterializeRequired:
+                    raise
+                except Exception:
+                    logger.exception("oo release stock failed code=%s", code)
+                    part = None
+                _account_oo(code, bars_l, part)
                 _take(part)
                 _tick()
         finally:
-            if pool is not None:
+            if own_pool and pool is not None:
                 try:
                     pool.shutdown(wait=True, cancel_futures=True)
                 except Exception:
                     logger.exception("oo release pool shutdown failed")
     else:
+        from core.research.materialize.consumer import MaterializeRequired
+
         for code, bars_l in misses:
-            part = _oo_stock_job((code, bars_l, horizon_i, core))
+            try:
+                part = _parent_job(code, bars_l)
+            except MaterializeRequired:
+                raise
+            except Exception:
+                logger.exception("oo release stock failed code=%s", code)
+                part = None
+            _account_oo(code, bars_l, part)
             _take(part)
             _tick()
     summary["dates"] = sorted(date_set)
+    summary.pop("_touch_seen", None)
     logger.info(
         "oo release rows=%s cols=%s stocks=%s hits=%s workers=%s",
         summary["n_rows"],
@@ -1549,12 +1663,19 @@ def predict_oo_matrix(
         and row_dates is not None
         and len(row_dates) == int(np.asarray(x).shape[0])
     ):
-        from core.research.materialize.cube_z import cs_z_matrix_prefer_cube
+        from core.research.materialize.cube_z import cs_z_kept_rows
 
         picked = np.asarray(x, dtype=np.float64)[idx]
         dates_sub = [str(row_dates[int(i)])[:10] for i in idx.tolist()]
         name_list = [str(n) for n in names]
-        x_rows = cs_z_matrix_prefer_cube(picked, name_list, dates_sub)
+        # 缺几天立方只让这几行没有分。整段都没有立方仍抛 MaterializeRequired。
+        z, keep = cs_z_kept_rows(picked, name_list, dates_sub)
+        if int(np.asarray(keep).size) == n:
+            x_rows = z
+        else:
+            x_rows = np.full(picked.shape, np.nan, dtype=np.float64)
+            if int(np.asarray(keep).size):
+                x_rows[np.asarray(keep, dtype=np.int64)] = np.asarray(z, dtype=np.float64)
         row_at = np.arange(n, dtype=np.int64)
         feature_zscore = False
     for name, beta in model.coefficients.items():

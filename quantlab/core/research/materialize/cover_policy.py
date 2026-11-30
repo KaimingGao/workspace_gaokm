@@ -301,8 +301,10 @@ def first_nested_error(*parts: Optional[Dict[str, Any]]) -> str:
         err = str(part.get("error") or "").strip()
         if err and err != "cancelled":
             return err
-        by = part.get("by_clock")
-        if isinstance(by, dict):
+        for key in ("by_clock", "by_family"):
+            by = part.get(key)
+            if not isinstance(by, dict):
+                continue
             for row in by.values():
                 if not isinstance(row, dict):
                     continue

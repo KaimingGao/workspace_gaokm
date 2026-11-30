@@ -194,6 +194,7 @@ def _load_oo_panel_for_rank(
         bars_fp=bars_fingerprint(bars),
         horizon=int(horizon_days),
         aoo_core_only=0,
+        aoo_open="drop_const",
     )
     return load_training_matrix(FAMILY_OO, code, oo_fp)
 

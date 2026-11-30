@@ -431,6 +431,33 @@ class TestKeepallRidgeMatrix(unittest.TestCase):
         for a, b in zip(dict_pred, mat_pred):
             self.assertAlmostEqual(float(a), float(b), places=5)
 
+    def test_missing_cube_day_skips_only_that_row(self):
+        from unittest import mock
+
+        from core.research.panel_matrix import predict_ridge_matrix
+
+        fit = {
+            "coefficients": {"f0": 2.0},
+            "intercept": 0.5,
+            "zscore_scope": "cross_section",
+            "active_features": ["f0"],
+        }
+
+        def _kept(x, names, groups, **_kw):
+            return np.array([[1.0], [3.0]], dtype=np.float64), np.array([0, 2])
+
+        with mock.patch(
+            "core.research.materialize.cube_z.cs_z_kept_rows",
+            side_effect=_kept,
+        ):
+            out = predict_ridge_matrix(
+                fit,
+                np.ones((3, 1)),
+                ["f0"],
+                row_dates=["2026-11-20", "2026-11-24", "2026-11-23"],
+            )
+        self.assertEqual(out, [2.5, None, 6.5])
+
 
 if __name__ == "__main__":
     unittest.main()

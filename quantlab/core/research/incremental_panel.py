@@ -113,8 +113,13 @@ def tail_keep_dates(
     bars: Sequence[dict],
     *,
     pad: int = DEFAULT_TAIL_PAD,
+    overlap: Optional[int] = None,
 ) -> List[str]:
-    """增量重算的决策日集合：旧末日之前 pad 根 bar 日起 → 新末。"""
+    """增量重算的决策日集合。
+
+    ``overlap`` 给定时只含旧面板末尾 ``overlap`` 个决策日和更新的 bar。
+    标签要用下一根开盘时，overlap 取 horizon。未给时沿用 pad：从旧末日往前 pad 根。
+    """
     old_last = str(old_dates[-1])[:10] if old_dates else ""
     bar_dates = [
         str(b.get("date") or b.get("trade_date") or "")[:10]
@@ -124,13 +129,92 @@ def tail_keep_dates(
     bar_dates = [d for d in bar_dates if len(d) >= 10]
     if not bar_dates:
         return []
-    # 从旧末日往前数 pad 个交易日作为起点（没有旧末日则整段）
     if old_last and old_last in bar_dates:
         idx = bar_dates.index(old_last)
+    else:
+        idx = None
+    if overlap is not None:
+        back = max(0, int(overlap))
+        if idx is None:
+            start = max(0, len(bar_dates) - max(back, 1))
+        elif back <= 0:
+            start = idx + 1
+        else:
+            start = max(0, idx - (back - 1))
+        return list(dict.fromkeys(bar_dates[start:]))
+    # 从旧末日往前数 pad 个交易日作为起点（没有旧末日则整段）
+    if idx is not None:
         start = max(0, idx - max(1, int(pad)))
     else:
         start = max(0, len(bar_dates) - max(1, int(pad)))
     return list(dict.fromkeys(bar_dates[start:]))
+
+
+_JOB_TOUCH: Dict[str, Any] = {"dates": [], "full": 0, "tail": 0}
+
+
+def note_tail_dates(dates: Sequence[str]) -> None:
+    """本票只重算了这些决策日。后写的全量记录会盖掉它。"""
+    days = [str(d)[:10] for d in (dates or []) if len(str(d or "")[:10]) >= 10]
+    _JOB_TOUCH["dates"] = list(dict.fromkeys(days))
+    _JOB_TOUCH["full"] = 0
+    _JOB_TOUCH["tail"] = len(_JOB_TOUCH["dates"])
+
+
+def note_full_dates(dates: Sequence[str]) -> None:
+    """本票整段重写。立方要跟着这些决策日重建。"""
+    days = [str(d)[:10] for d in (dates or []) if len(str(d or "")[:10]) >= 10]
+    _JOB_TOUCH["dates"] = list(dict.fromkeys(days))
+    _JOB_TOUCH["full"] = 1
+    _JOB_TOUCH["tail"] = 0
+
+
+def drain_job_touch() -> Dict[str, Any]:
+    """取出本进程这一票的重算范围，并清空。"""
+    out = {
+        "touched_dates": list(_JOB_TOUCH.get("dates") or []),
+        "full_recompute": int(_JOB_TOUCH.get("full") or 0),
+        "tail_days": int(_JOB_TOUCH.get("tail") or 0),
+    }
+    _JOB_TOUCH["dates"] = []
+    _JOB_TOUCH["full"] = 0
+    _JOB_TOUCH["tail"] = 0
+    return out
+
+
+def peel_job_touch(payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """从工人带回的字典里拆出重算范围，留下给 stale 的键。"""
+    if not isinstance(payload, dict):
+        return {"touched_dates": [], "full_recompute": 0, "tail_days": 0}
+    return {
+        "touched_dates": list(payload.pop("touched_dates", []) or []),
+        "full_recompute": int(payload.pop("full_recompute", 0) or 0),
+        "tail_days": int(payload.pop("tail_days", 0) or 0),
+    }
+
+
+def absorb_job_touch(bucket: Dict[str, Any], info: Optional[Dict[str, Any]]) -> None:
+    """把一票的重算日并进族统计。"""
+    if not isinstance(bucket, dict) or not isinstance(info, dict):
+        return
+    found = bucket.setdefault("touched_dates", [])
+    if not isinstance(found, list):
+        found = []
+        bucket["touched_dates"] = found
+    seen = bucket.get("_touch_seen")
+    if not isinstance(seen, set):
+        seen = {str(d)[:10] for d in found if len(str(d or "")[:10]) >= 10}
+        bucket["_touch_seen"] = seen
+    for raw in info.get("touched_dates") or []:
+        day = str(raw or "")[:10]
+        if len(day) >= 10 and day not in seen:
+            seen.add(day)
+            found.append(day)
+    if int(info.get("full_recompute") or 0):
+        bucket["n_full_recompute"] = int(bucket.get("n_full_recompute") or 0) + 1
+    tail = int(info.get("tail_days") or 0)
+    if tail > int(bucket.get("tail_days") or 0):
+        bucket["tail_days"] = tail
 
 
 def merge_matrix_rows(
@@ -665,12 +749,15 @@ def try_incremental_merge(
     family: str,
     max_new: int = 16,
     spec_fp: Callable[[str], str],
+    overlap: Optional[int] = None,
 ) -> Optional[Tuple[np.ndarray, np.ndarray, List[str], List[str]]]:
     """尾部追加或历史前缀扩展时 ``collect_tail(keep_dates)`` 并与 L1 旧矩阵 merge；否则 None。
 
     ``spec_fp`` 接收湖里的旧 ``bars_fp``，按本次口径重算指纹。
     口径变了（换钟 / schema 等）则整票重算。更长 lookback 且旧窗是新 bars
     后缀时走历史扩展，不再整票推倒。
+    ``overlap``：尾部追加时只重算旧末日往前这几个决策日（含旧末日）以及新 bar。
+    特征窗仍从完整日线里截。历史扩展继续用 ``pad`` 做接合。
     """
     if not family:
         return None
@@ -711,10 +798,15 @@ def try_incremental_merge(
     keep: List[str] = []
     keep_from = ""
     if n_new is not None:
-        eff_pad = int(pad) + max(0, int(n_new) - 1) * 2
-        keep = tail_keep_dates(old_dates, bars, pad=eff_pad)
+        if overlap is None:
+            eff_pad = int(pad) + max(0, int(n_new) - 1) * 2
+            keep = tail_keep_dates(old_dates, bars, pad=eff_pad)
+        else:
+            back = max(1, int(overlap)) if int(n_new) == 0 else max(0, int(overlap))
+            keep = tail_keep_dates(old_dates, bars, overlap=back)
         if keep:
             keep_from = min(keep)
+            note_tail_dates(keep)
     else:
         prefix_n = history_extend_prefix_bars(bars, meta)
         if prefix_n is None or int(prefix_n) <= 0:

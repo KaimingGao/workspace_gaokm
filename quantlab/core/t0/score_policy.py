@@ -4385,6 +4385,14 @@ def clear_score_model_cache() -> None:
     _CS_UNIVERSE_MEMO = None
 
 
+def order_cube_days(dates: Sequence[str], *, recent_first: bool = False) -> List[str]:
+    """去重后的交易日。``recent_first`` 时从新到旧，供开盘物化先落近端。"""
+    day_list = sorted({str(d)[:10] for d in (dates or []) if len(str(d or "")[:10]) >= 10})
+    if recent_first:
+        day_list.reverse()
+    return day_list
+
+
 def warmup_watching_day_cubes(
     codes: Sequence[str],
     dates: Sequence[str],
@@ -4396,6 +4404,7 @@ def warmup_watching_day_cubes(
     clocks: Optional[Sequence[str]] = None,
     l1_families: Optional[Sequence[str]] = None,
     seed_pool: bool = True,
+    recent_first: bool = False,
 ) -> Dict[str, int]:
     """prefetch L1 + 按日期块 ensure DayCube（命中则跳过）。
 
@@ -4406,7 +4415,7 @@ def warmup_watching_day_cubes(
     返回 ``prefetch_codes`` / ``cubes_hit`` / ``cubes_built`` / ``days``。
     """
     code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
-    day_list = sorted({str(d)[:10] for d in (dates or []) if len(str(d or "")[:10]) >= 10})
+    day_list = order_cube_days(dates, recent_first=bool(recent_first))
     clock_list: List[str] = []
     seen_clk: set = set()
     for raw in clocks if clocks is not None else ["open"]:

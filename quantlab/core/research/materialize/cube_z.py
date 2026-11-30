@@ -797,6 +797,75 @@ def cs_z_matrix_prefer_cube(
         ) from exc
 
 
+def cs_z_kept_rows(
+    x: np.ndarray,
+    names: Sequence[str],
+    groups: Sequence[Any],
+    *,
+    clock: str = "open",
+    fallback_open: Optional[bool] = None,
+    inplace: bool = False,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """只对有 L2 的行打截面 z。缺日留在 ``keep_idx`` 外面。
+
+    ``cs_z_matrix_prefer_cube`` 任一日缺立方就整批失败。拟合用
+    ``align_fit_rows_to_l2`` 先丢掉这些行；推理若把缺日和有立方的日子放进同一次
+    调用，Holdout 末端缺几天会把整段预测都变成空。
+
+    Returns:
+        ``(z_rows, keep_idx)``。``keep_idx`` 是输入行下标，与 ``z_rows`` 行序一致。
+        一行都没有时抛 ``MaterializeRequired``。
+    """
+    x_arr = np.asarray(x)
+    n = int(x_arr.shape[0]) if getattr(x_arr, "ndim", 0) == 2 else 0
+    group_list = [g for g in (groups or [])]
+    if n == 0 or len(group_list) != n:
+        z = cs_z_matrix_prefer_cube(
+            x,
+            names,
+            groups,
+            clock=clock,
+            fallback_open=fallback_open,
+            inplace=inplace,
+        )
+        return z, np.arange(n, dtype=np.int64)
+
+    mask, miss = groups_with_day_cube(
+        group_list, clock=clock, fallback_open=fallback_open
+    )
+    keep = np.flatnonzero(np.asarray(mask, dtype=bool))
+    if int(keep.size) == 0 or int(keep.size) == n:
+        z = cs_z_matrix_prefer_cube(
+            x_arr,
+            names,
+            group_list,
+            clock=clock,
+            fallback_open=fallback_open,
+            inplace=inplace,
+        )
+        if int(keep.size) == 0:
+            keep = np.arange(n, dtype=np.int64)
+        return z, keep
+
+    logger.warning(
+        "cs-z keep %s/%s rows; drop without L2 miss e.g. %s",
+        int(keep.size),
+        n,
+        miss[:5],
+    )
+    x_keep = np.array(x_arr[keep], copy=True)
+    groups_keep = [group_list[int(i)] for i in keep.tolist()]
+    z = cs_z_matrix_prefer_cube(
+        x_keep,
+        names,
+        groups_keep,
+        clock=clock,
+        fallback_open=fallback_open,
+        inplace=True,
+    )
+    return z, keep
+
+
 def cs_z_dicts_prefer_cube(
     rows: Sequence[Mapping[str, Any]],
     names: Sequence[str],

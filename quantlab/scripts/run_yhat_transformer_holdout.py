@@ -342,6 +342,43 @@ def _arml_oom_error() -> str:
     )
 
 
+def _l2_miss_note(dates: Sequence[str], idx: Sequence[int], *, clock: str = "open") -> str:
+    """测试行里没有 L2 的日期。打分日志用来说明 soft-miss 从哪几天来。"""
+    if not idx:
+        return ""
+    try:
+        from core.research.materialize.cube_z import groups_with_day_cube
+
+        sub = [str(dates[int(i)])[:10] for i in idx]
+        _mask, miss = groups_with_day_cube(sub, clock=clock)
+    except Exception:  # noqa: BLE001
+        return ""
+    if not miss:
+        return ""
+    return " 缺L2=" + ",".join(str(m) for m in list(miss)[:8])
+
+
+def _log_partial_miss(
+    tag: str,
+    n_kept: int,
+    n_miss: int,
+    dates: Sequence[str],
+    idx: Sequence[int],
+    *,
+    clock: str = "open",
+) -> str:
+    """有预测、又有缺立方的行时打一行。整段都空时把同一句附进错误。"""
+    if not n_miss:
+        return ""
+    note = _l2_miss_note(dates, idx, clock=clock)
+    if n_kept:
+        print(
+            f"  {tag} predict kept={n_kept} soft_miss={n_miss}{note}",
+            flush=True,
+        )
+    return note
+
+
 def _run_arm_l_regression(
     fac,
     train_idx: Sequence[int],
@@ -501,13 +538,15 @@ def _run_arm_l_regression(
             preds.append(fv)
             ys.append(float(yy))
             metas.append(m)
+        miss_note = _log_partial_miss("ArmL", len(preds), n_miss, dates, te)
     else:
+        miss_note = ""
         print("  ArmL Holdout=0 全样本，跳过评估", flush=True)
     if not preds and te:
         return {
             "arm": "L_lightgbm",
             "success": False,
-            "error": f"holdout preds empty (soft_miss={n_miss})",
+            "error": f"holdout preds empty (soft_miss={n_miss}{miss_note})",
             "n_train": n_train,
             "n_test": len(te),
             "elapsed_sec": round(time.time() - t0, 2),
@@ -707,11 +746,14 @@ def _run_arm_l_rank(
             ys.append(float(yy))
             codes.append(str(day_codes[i]) if i < len(day_codes) else "")
             dates_te.append(day_date)
+    miss_note = _log_partial_miss(
+        "ArmL", len(preds), n_miss, [str(d)[:10] for d in fac.dates], list(test_idx)
+    )
     if not preds and (days_te or list(test_idx)):
         return {
             "arm": "L_lambdarank",
             "success": False,
-            "error": f"holdout preds empty (soft_miss={n_miss})",
+            "error": f"holdout preds empty (soft_miss={n_miss}{miss_note})",
             "elapsed_sec": round(time.time() - t0, 2),
             "head": hid,
             "n_groups": fit.get("n_groups"),
@@ -902,13 +944,15 @@ def _fit_arm_r_like_hub(
                     "decision_date": str(fac.dates[i])[:10],
                 }
             )
+        miss_note = _log_partial_miss("ArmR", len(preds), n_miss, dates, te_pos)
     else:
+        miss_note = ""
         print("  ArmR Holdout=0 全样本，跳过评估", flush=True)
     if not preds and te_pos:
         return {
             "arm": "R_ridge",
             "success": False,
-            "error": f"holdout preds empty (soft_miss={n_miss})",
+            "error": f"holdout preds empty (soft_miss={n_miss}{miss_note})",
             "n_train": n_train,
             "n_test": len(te_pos),
             "elapsed_sec": round(time.time() - t0, 2),
@@ -1094,11 +1138,14 @@ def _fit_arm_r_tc(
                 "decision_date": str(fac.dates[i])[:10],
             }
         )
+    miss_note = (
+        _log_partial_miss("ArmR", len(preds), n_miss, dates, te_pos) if te_pos else ""
+    )
     if not preds and te_pos:
         return {
             "arm": "R_ridge",
             "success": False,
-            "error": f"holdout preds empty (soft_miss={n_miss})",
+            "error": f"holdout preds empty (soft_miss={n_miss}{miss_note})",
             "n_train": n_train,
             "n_test": len(te_pos),
             "elapsed_sec": round(time.time() - t0, 2),
@@ -1162,8 +1209,8 @@ def _run_arm_r(
     """Arm·R。ŷ_oo 对齐枢纽隔夜 Ridge，ŷ_τc 对齐 main 的 τc Ridge。
 
     训练窗在调用前已收到 open 立方起点。回归头只把训练行送进对应拟合，
-    垫根不参与。排序头只给训练行和 Holdout 行打 z，这两段里的缺日仍
-    ``MaterializeRequired``。排序头与另两臂共用 ``LAMBDARANK_Z_CLIP``，模型仍是 Ridge。评测仍对照实现收益。
+    垫根不参与。排序头训练行缺立方仍 ``MaterializeRequired``。Holdout 缺几天只让
+    这几行不计分。排序头与另两臂共用 ``LAMBDARANK_Z_CLIP``，模型仍是 Ridge。评测仍对照实现收益。
     """
     import gc
 
@@ -1224,12 +1271,16 @@ def _run_arm_r(
             t0=t0,
         )
     try:
-        from core.research.materialize.cube_z import cs_z_matrix_prefer_cube
+        from core.research.materialize.cube_z import (
+            cs_z_kept_rows,
+            cs_z_matrix_prefer_cube,
+        )
 
         tr_ii = np.asarray(tr_pos, dtype=np.int64)
         X_tr = np.array(np.asarray(X)[tr_ii], dtype=np.float64, copy=True)
         y_tr = np.asarray(y[tr_ii], dtype=np.float64)
         dates_tr = [dates[i] for i in tr_pos]
+        te_keep = None
         if int(X_tr.shape[0]) == 0:
             Xz_tr = X_tr
         else:
@@ -1240,9 +1291,14 @@ def _run_arm_r(
             te_ii = np.asarray(te_pos, dtype=np.int64)
             X_te = np.array(np.asarray(X)[te_ii], dtype=np.float64, copy=True)
             dates_te = [dates[i] for i in te_pos]
-            Xz_te = cs_z_matrix_prefer_cube(
+            z_te, te_keep = cs_z_kept_rows(
                 X_te, names, dates_te, clock="open", inplace=True
             )
+            Xz_te = np.full(X_te.shape, np.nan, dtype=np.float64)
+            if int(np.asarray(te_keep).size):
+                Xz_te[np.asarray(te_keep, dtype=np.int64)] = np.asarray(
+                    z_te, dtype=np.float64
+                )
         else:
             Xz_te = np.zeros((0, n_features), dtype=np.float64)
     except MaterializeRequired as exc:
@@ -1261,9 +1317,15 @@ def _run_arm_r(
         z_clip = float(LAMBDARANK_Z_CLIP)
         if z_clip > 0:
             Xz_tr = np.clip(Xz_tr, -z_clip, z_clip)
-            Xz_te = np.clip(Xz_te, -z_clip, z_clip)
+            finite = np.isfinite(Xz_te)
+            Xz_te[finite] = np.clip(Xz_te[finite], -z_clip, z_clip)
     Xz_tr = np.where(np.isfinite(Xz_tr), Xz_tr, 0.0)
-    Xz_te = np.where(np.isfinite(Xz_te), Xz_te, 0.0)
+    if te_keep is None:
+        Xz_te = np.where(np.isfinite(Xz_te), Xz_te, 0.0)
+    elif int(np.asarray(te_keep).size):
+        block = np.array(Xz_te[np.asarray(te_keep, dtype=np.int64)], copy=True)
+        block = np.where(np.isfinite(block), block, 0.0)
+        Xz_te[np.asarray(te_keep, dtype=np.int64)] = block
     local = list(range(int(np.asarray(y_tr).shape[0])))
     if rank:
         y_fit, fit_rows = dense_rank_targets(y_tr, dates_tr, local, min_names=8)
@@ -1325,11 +1387,14 @@ def _run_arm_r(
                 "decision_date": str(fac.dates[i])[:10],
             }
         )
+    miss_note = (
+        _log_partial_miss("ArmR", len(preds), n_miss, dates, te_pos) if te_pos else ""
+    )
     if not preds and te_pos:
         return {
             "arm": "R_ridge",
             "success": False,
-            "error": f"holdout preds empty (soft_miss={n_miss})",
+            "error": f"holdout preds empty (soft_miss={n_miss}{miss_note})",
             "n_train": len(fit_rows),
             "n_test": len(te),
             "elapsed_sec": round(time.time() - t0, 2),

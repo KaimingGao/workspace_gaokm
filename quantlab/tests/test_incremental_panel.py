@@ -12,6 +12,38 @@ from tests.conftest import _panel_bars as _bars
 
 
 class TestIncrementalPanel(unittest.TestCase):
+    def test_overlap_keeps_only_the_label_tail(self) -> None:
+        from core.research.incremental_panel import tail_keep_dates
+
+        bars = [{"date": f"2024-01-{day:02d}"} for day in range(1, 11)]
+        old = [b["date"] for b in bars[:-1]]
+        keep = tail_keep_dates(old, bars, overlap=1)
+        self.assertEqual(keep, ["2024-01-09", "2024-01-10"])
+
+    def test_required_failure_does_not_leave_touch_for_the_next_stock(self) -> None:
+        from unittest.mock import patch
+
+        from core.research.incremental_panel import drain_job_touch, note_tail_dates, peel_job_touch
+        from core.research.materialize.consumer import MaterializeRequired
+        from core.research.oo_model_compact import _oo_stock_job_pooled
+
+        note_tail_dates(["2024-01-02"])
+        peeled = peel_job_touch(None)
+        self.assertEqual(peeled["touched_dates"], [])
+        self.assertEqual(drain_job_touch()["touched_dates"], ["2024-01-02"])
+
+        def _boom(_job: object) -> None:
+            note_tail_dates(["2024-01-09", "2024-01-10"])
+            raise MaterializeRequired({"error": "need lake"})
+
+        with patch(
+            "core.research.oo_model_compact._oo_stock_job",
+            side_effect=_boom,
+        ):
+            with self.assertRaises(MaterializeRequired):
+                _oo_stock_job_pooled(("000001", [], 1, False))
+        self.assertEqual(drain_job_touch()["touched_dates"], [])
+
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self._prev = {
@@ -757,6 +789,7 @@ class TestIncrementalPanel(unittest.TestCase):
             bars_fp=bars_fingerprint(bars),
             horizon=horizon,
             aoo_core_only=0,
+            aoo_open="drop_const",
         )
         hit = load_stock_panel(FAMILY_OO, code, fingerprint=fp0)
         self.assertIsNotNone(hit)

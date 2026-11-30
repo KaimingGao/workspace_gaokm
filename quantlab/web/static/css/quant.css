@@ -10196,7 +10196,7 @@ body[data-page="strategy"] .quant-macro-strip-brand {
 
 body[data-page="strategy"] .quant-macro-strip-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
   min-width: 0;
 }
@@ -10239,9 +10239,9 @@ body[data-page="strategy"] .quant-macro-strip-sub {
   font-size: var(--sys-fs-caption);
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   body[data-page="strategy"] .quant-macro-strip-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

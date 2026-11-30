@@ -68,7 +68,7 @@ def empty_holdout_preds(
     *,
     holdout_trading_days: int,
 ) -> bool:
-    """Holdout>0 且评测行都没有预测。缺 L2 时推理整段返回 None，不能当成成功拟合。"""
+    """Holdout>0 且评测行都没有预测。缺几天立方只让这几行为 None；整段都没有立方才整段是 None。"""
     try:
         hold_n = int(holdout_trading_days or 0)
     except (TypeError, ValueError):

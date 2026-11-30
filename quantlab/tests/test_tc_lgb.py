@@ -117,6 +117,41 @@ class TestTcLgbFitWeights(unittest.TestCase):
 
 
 class TestTcLgbPredictSoftMiss(unittest.TestCase):
+    def test_missing_days_do_not_drop_the_rest(self):
+        blob = {
+            "feature_names": ["f0"],
+            "booster": {"format": "lightgbm_string", "payload_b64": "YQ=="},
+            "schema": SCHEMA_TC_LGB,
+            "zscore_scope": "cross_section",
+        }
+        seen = {}
+
+        def _z(x, names, groups, **kw):
+            seen["groups"] = list(groups)
+            seen["clock"] = kw.get("clock")
+            return np.asarray(x, dtype=np.float32)
+
+        dates = ["2026-11-20", "2026-11-24", "2026-11-23"]
+        with mock.patch(
+            "core.research.materialize.cube_z.groups_with_day_cube",
+            return_value=(np.array([True, False, True]), ["2026-11-24|open"]),
+        ), mock.patch(
+            "core.research.materialize.cube_z.cs_z_matrix_prefer_cube",
+            side_effect=_z,
+        ), mock.patch(
+            "core.research.horizon_tree.load_lightgbm_booster",
+            return_value=object(),
+        ), mock.patch(
+            "core.research.horizon_lgb._predict_lightgbm",
+            return_value=np.array([0.1, 0.3]),
+        ):
+            out = predict_tc_lgb_matrix(
+                blob, np.ones((3, 1)), ["f0"], [0, 1, 2], row_dates=dates, clock="open"
+            )
+        self.assertEqual(seen["groups"], ["2026-11-20", "2026-11-23"])
+        self.assertEqual(seen["clock"], "open")
+        self.assertEqual(out, [0.1, None, 0.3])
+
     def test_materialize_required_returns_none_preds(self):
         from core.research.materialize.consumer import MaterializeRequired
 

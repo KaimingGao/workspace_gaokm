@@ -148,6 +148,7 @@ class ReleaseRowsTests(unittest.TestCase):
             bars_fp=bars_fingerprint(bars),
             horizon=1,
             aoo_core_only=0,
+            aoo_open="drop_const",
         )
         dates = [b["date"] for b in bars[:4]]
         write_stock_panel(
@@ -285,6 +286,7 @@ class ReleaseRowsTests(unittest.TestCase):
             include_alpha_tc=0,
             include_alpha_th=0,
             use_minute=0,
+            atc_cols="drop_minute",
         )
         dates = [b["date"] for b in bars[:4]]
         write_stock_panel(

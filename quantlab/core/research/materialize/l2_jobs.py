@@ -171,6 +171,7 @@ def _warmup_open_clock(
             min_lake_frac=lake_frac,
             prefetch_l1=False,
             seed_pool=False,
+            recent_first=True,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("l2 open warmup failed: %s", exc)
@@ -219,8 +220,8 @@ def _materialize_l2_open_only(
     emit_scaled: Callable[..., None],
 ) -> None:
     """开盘钟：按钟 warmup。没有分钟钟时走这条，进度刻度与原来一致。"""
-    # 近端优先，避免千日回看从历史尾巴开始烘、做 T 近端一直缺立方
-    warm_days = list(reversed(list(day_list or [])))
+    # recent_first：warmup 内部从新到旧写，取消后近端已经落盘。
+    warm_days = list(day_list or [])
     try:
         from core.research.open_promote_report import hold_provisional_opens
 

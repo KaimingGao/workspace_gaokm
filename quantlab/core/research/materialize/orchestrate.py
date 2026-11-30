@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -61,6 +62,119 @@ def request_has_minute_clock(
     return False
 
 
+def merge_l2_universe_reports(
+    named_parts: Sequence[tuple],
+) -> Dict[str, Any]:
+    """多套宇宙的 L2 报告合成一份。
+
+    一套时保留原 ``by_clock``。多套时同一钟 ``ok`` 相与，
+    ``cubes_hit`` / ``cubes_built`` 取最小，避免只看到先写完的那套。
+    """
+    names: List[str] = []
+    parts: List[Dict[str, Any]] = []
+    for name, part in named_parts or []:
+        names.append(str(name or ""))
+        if isinstance(part, dict):
+            parts.append(part)
+        else:
+            parts.append({"ok": False, "error": "L2 report invalid", "by_clock": {}})
+    if not parts:
+        return {"ok": False, "error": "L2 未完成", "by_clock": {}, "feature_sets": []}
+
+    def _num(row: Dict[str, Any], key: str) -> int:
+        try:
+            return int(row.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    feature_sets = [
+        {
+            "name": names[i] or f"set{i}",
+            "ok": bool(parts[i].get("ok")),
+            "n_codes": int(parts[i].get("n_codes") or 0),
+            "by_clock": parts[i].get("by_clock")
+            if isinstance(parts[i].get("by_clock"), dict)
+            else {},
+            "error": str(parts[i].get("error") or ""),
+        }
+        for i in range(len(parts))
+    ]
+    if len(parts) == 1:
+        head = dict(parts[0])
+        head["feature_sets"] = feature_sets
+        head["feature_set_codes"] = [int(parts[0].get("n_codes") or 0)]
+        return head
+
+    clock_order: List[str] = []
+    seen_clk: set = set()
+    for part in parts:
+        by = part.get("by_clock") if isinstance(part.get("by_clock"), dict) else {}
+        for key in by:
+            clk = str(key or "").strip()
+            if clk and clk not in seen_clk:
+                seen_clk.add(clk)
+                clock_order.append(clk)
+    merged: Dict[str, Any] = {}
+    for clk in clock_order:
+        rows: List[Optional[Dict[str, Any]]] = []
+        for part in parts:
+            by = part.get("by_clock") if isinstance(part.get("by_clock"), dict) else {}
+            row = by.get(clk)
+            rows.append(row if isinstance(row, dict) else None)
+        present = [r for r in rows if isinstance(r, dict)]
+        ok = bool(present) and len(present) == len(parts) and all(
+            bool(r.get("ok")) and not str(r.get("error") or "").strip() for r in present
+        )
+        err = ""
+        for r in rows:
+            if not isinstance(r, dict):
+                err = err or f"{clk} missing"
+                continue
+            bit = str(r.get("error") or "").strip()
+            if bit:
+                err = err or bit
+            elif not r.get("ok"):
+                err = err or f"{clk} 未完成"
+        base = dict(min(present, key=lambda r: _num(r, "cubes_hit"))) if present else {}
+        base["ok"] = ok
+        base["cubes_hit"] = min((_num(r, "cubes_hit") for r in present), default=0)
+        base["cubes_built"] = min((_num(r, "cubes_built") for r in present), default=0)
+        base["days"] = max((_num(r, "days") for r in present), default=0)
+        if ok:
+            base.pop("error", None)
+        else:
+            base["error"] = err or f"{clk} 未完成"
+        merged[clk] = base
+    head = dict(parts[0])
+    head["by_clock"] = merged
+    head["ok"] = all(bool(p.get("ok")) for p in parts) and all(
+        bool(r.get("ok")) for r in merged.values()
+    )
+    elapsed = 0.0
+    for part in parts:
+        try:
+            elapsed += float(part.get("elapsed_s") or 0.0)
+        except (TypeError, ValueError):
+            pass
+    head["elapsed_s"] = round(elapsed, 2)
+    if head["ok"]:
+        head.pop("error", None)
+    else:
+        head["error"] = next(
+            (str(p.get("error") or "") for p in parts if not p.get("ok") and p.get("error")),
+            next((str(r.get("error") or "") for r in merged.values() if r.get("error")), "L2 未完成"),
+        )
+    head["feature_sets"] = feature_sets
+    head["feature_set_codes"] = [int(p.get("n_codes") or 0) for p in parts]
+    if any(p.get("open_promoted") for p in parts):
+        head["open_promoted"] = True
+        for part in parts:
+            if part.get("open_promote_line"):
+                head["open_promote_line"] = part.get("open_promote_line")
+                break
+    return head
+
+
 def _merge_l2(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """两次 L2（open 全日窗 + 分钟短窗）合成一份报告。
 
@@ -98,7 +212,242 @@ def _merge_l2(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     }
     if error:
         out["error"] = error
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        tails = part.get("open_tails")
+        if isinstance(tails, list) and tails:
+            out["open_tails"] = tails
+        sets = part.get("feature_sets")
+        if isinstance(sets, list) and sets and "feature_sets" not in out:
+            out["feature_sets"] = sets
+        set_codes = part.get("feature_set_codes")
+        if set_codes and "feature_set_codes" not in out:
+            out["feature_set_codes"] = set_codes
     return out
+
+
+def _ymd_list(raw: Sequence[Any] | None) -> List[str]:
+    out: List[str] = []
+    seen = set()
+    for item in raw or []:
+        day = str(item or "")[:10]
+        if len(day) < 10 or day[4] != "-" or day[7] != "-" or day in seen:
+            continue
+        seen.add(day)
+        out.append(day)
+    return out
+
+
+def open_dates_for_universe(
+    codes: Sequence[str],
+    *,
+    explicit: Sequence[str] | None,
+    lookback_days: int,
+    touched: Sequence[str] | None = None,
+    dropped: Sequence[str] | None = None,
+    dropped_all: bool = False,
+) -> List[str]:
+    """该套 open 立方要覆盖的交易日。
+
+    调用方指定了日期就只用这些日期。否则用该套够格成交日，再并上这次
+    L1 改写的决策日和本批删掉的 open 日期。``touched_dates`` 不能替换整窗。
+    """
+    from core.research.materialize.l2_jobs import _resolve_dates
+
+    explicit_days = _ymd_list(explicit)
+    if explicit_days:
+        return _resolve_dates(
+            explicit_days, lookback_days=lookback_days, codes=codes
+        )
+    base = list(
+        _resolve_dates(None, lookback_days=lookback_days, codes=codes) or []
+    )
+    if dropped_all:
+        return base
+    extra = _ymd_list(list(touched or []) + list(dropped or []))
+    if not extra:
+        return base
+    return sorted(set(base).union(extra))
+
+
+def list_open_npz_days(codes: Sequence[str]) -> tuple:
+    """该套哈希目录里已有的 open ``.npz`` 日期，升序。"""
+    from core.research.day_cube import _disk_paths
+    from core.research.feature_registry import universe_hash
+
+    listed = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
+    uh = universe_hash(listed)
+    if not uh or uh == "empty":
+        return ()
+    root = (_disk_paths(uh, "open", "1970-01-01").get("dir") or "")
+    if not root or not os.path.isdir(root):
+        return ()
+    try:
+        names = os.listdir(root)
+    except OSError:
+        logger.warning("open cube listdir failed %s", root, exc_info=True)
+        return ()
+    return tuple(
+        sorted(
+            {
+                name[:10]
+                for name in names
+                if name.endswith(".npz")
+                and len(name) >= 14
+                and name[4] == "-"
+                and name[7] == "-"
+            }
+        )
+    )
+
+
+def missing_open_days(codes: Sequence[str], expected: Sequence[str]) -> List[str]:
+    have = set(list_open_npz_days(codes))
+    return [day for day in _ymd_list(expected) if day not in have]
+
+
+def _open_tail_error(name: str, missing: Sequence[str], have: Sequence[str]) -> str:
+    label = str(name or "").strip() or "universe"
+    shown = ",".join(list(missing)[:8])
+    if len(missing) > 8:
+        shown = f"{shown} 等{len(missing)}日"
+    end = str(have[-1])[:10] if have else "无"
+    return f"{label} open 缺 {shown}（目录末端 {end}）"
+
+
+def close_open_tails(
+    report: Dict[str, Any],
+    universes: Sequence[tuple],
+    day_lists: Sequence[Sequence[str]],
+    *,
+    rewrite: Optional[Callable[..., Dict[str, Any]]] = None,
+    progress_cb: ProgressCb = None,
+    cancel_cb: CancelCb = None,
+) -> Dict[str, Any]:
+    """两套都返回之后按目录核对 open 立方。缺日补写一轮，仍缺则本钟失败。
+
+    循环里的 hit/built 在文件被删后仍是旧数字，不能当作齐套。
+    """
+    if rewrite is None:
+        rewrite = materialize_l2
+    if not isinstance(report, dict):
+        report = {"ok": False, "error": "L2 report invalid", "by_clock": {}}
+    else:
+        report = dict(report)
+
+    def _cancelled() -> bool:
+        if not cancel_cb:
+            return False
+        try:
+            return bool(cancel_cb())
+        except Exception:  # noqa: BLE001
+            return False
+
+    universe_rows = list(universes or [])
+    expected_rows = list(day_lists or [])
+    if len(universe_rows) != len(expected_rows):
+        report["ok"] = False
+        report["error"] = "open 日期窗与宇宙套数不一致"
+        report["open_tails"] = []
+        return report
+
+    planned: List[Dict[str, Any]] = []
+    for (name, raw_codes), days in zip(universe_rows, expected_rows):
+        codes = [str(c).strip() for c in (raw_codes or []) if str(c or "").strip()]
+        expected = _ymd_list(days)
+        planned.append(
+            {
+                "name": str(name or ""),
+                "codes": codes,
+                "expected": expected,
+                "missing": missing_open_days(codes, expected) if expected else [],
+            }
+        )
+    # 先按补写前的缺口各写一轮。补写过程若再删到别的哈希，不在这里接着写，
+    # 留给下面的统一列目录把整单判失败。
+    if any(row["missing"] for row in planned) and not _cancelled():
+        if progress_cb:
+            _emit(progress_cb, 0, 1, "补 open 缺日…")
+        for row in planned:
+            missing = row["missing"]
+            if not missing:
+                continue
+            logger.info(
+                "open tail repair set=%s days=%s",
+                row["name"] or "universe",
+                len(missing),
+            )
+            try:
+                rewrite(
+                    list(row["codes"]),
+                    dates=list(missing),
+                    clocks=["open"],
+                    lookback_days=max(2, len(missing)),
+                    require_horizon_names=False,
+                    cancel_cb=cancel_cb,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "open tail repair failed set=%s",
+                    row["name"] or "universe",
+                    exc_info=True,
+                )
+    tails: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for row in planned:
+        missing = (
+            missing_open_days(row["codes"], row["expected"]) if row["expected"] else []
+        )
+        have = list_open_npz_days(row["codes"])
+        note = _open_tail_error(row["name"], missing, have) if missing else ""
+        tails.append(
+            {
+                "name": row["name"],
+                "open_end": str(have[-1])[:10] if have else "",
+                "missing_n": len(missing),
+                "missing": list(missing[:12]),
+                "n_codes": len(row["codes"]),
+                "error": note,
+            }
+        )
+        if note:
+            errors.append(note)
+    report["open_tails"] = tails
+    sets = report.get("feature_sets")
+    if isinstance(sets, list):
+        stamped = []
+        for i, row in enumerate(sets):
+            item = dict(row) if isinstance(row, dict) else {"name": f"set{i}"}
+            if i < len(tails):
+                item["open_end"] = tails[i]["open_end"]
+                item["open_missing"] = tails[i]["missing_n"]
+                if tails[i]["missing_n"]:
+                    item["ok"] = False
+                    item["error"] = tails[i]["error"]
+            stamped.append(item)
+        report["feature_sets"] = stamped
+    if str(report.get("error") or "") == "cancelled":
+        return report
+    if not errors:
+        return report
+    err = "；".join(errors)
+    by = dict(report.get("by_clock") or {})
+    marked = False
+    for key, row in list(by.items()):
+        if str(key).strip().lower() not in ("open", "09:30", "0930"):
+            continue
+        nxt = dict(row) if isinstance(row, dict) else {}
+        nxt["ok"] = False
+        nxt["error"] = err
+        by[key] = nxt
+        marked = True
+    if not marked:
+        by["open"] = {"ok": False, "error": err}
+    report["by_clock"] = by
+    report["ok"] = False
+    report["error"] = err
+    return report
 
 
 def _emit(cb: ProgressCb, cur: int, tot: int, msg: str) -> None:
@@ -227,7 +576,7 @@ def _run_materialize(
     code_list = resolve_materialize_codes(
         codes=codes, watching_limit=watching_limit
     )
-    l2_sets: List[List[str]] = []
+    l2_sets: List[tuple] = []
     if codes is None:
         from core.universe.feature_sets import materialize_universes
 
@@ -243,9 +592,13 @@ def _run_materialize(
                     union.append(code)
             if len(union) >= 2:
                 code_list = union
-            l2_sets = [list(lst) for _name, lst in named if len(lst) >= 2]
+            l2_sets = [
+                (str(name), list(lst))
+                for name, lst in named
+                if len(lst) >= 2
+            ]
     if not l2_sets:
-        l2_sets = [code_list]
+        l2_sets = [("", code_list)]
     out = {
         "success": False,
         "ok": False,
@@ -308,7 +661,16 @@ def _run_materialize(
             cancel_cb=cancel_cb,
         )
         step += 1
-        _emit(progress_cb, step, tot_steps, "L1 完成")
+        l1_row = out.get("l1") if isinstance(out.get("l1"), dict) else {}
+        if l1_row.get("ok"):
+            _emit(progress_cb, step, tot_steps, "L1 完成")
+        else:
+            _emit(
+                progress_cb,
+                step,
+                tot_steps,
+                str(l1_row.get("error") or "L1 未完成"),
+            )
 
     if do_l1_tau_grid:
         if _cancelled():
@@ -333,7 +695,16 @@ def _run_materialize(
         step += 1
         _emit(progress_cb, step, tot_steps, "L1 τ 完成")
 
-    if do_l2:
+    l1_failed = bool(do_l1) and not bool((out.get("l1") or {}).get("ok"))
+    if do_l2 and l1_failed:
+        out["l2"] = {
+            "ok": False,
+            "skipped": True,
+            "by_clock": {},
+            "error": "L1 未完成，未写 open 立方",
+        }
+        _emit(progress_cb, step, tot_steps, out["l2"]["error"])
+    elif do_l2:
         if _cancelled():
             return _finish_early("cancelled")
         _emit(progress_cb, step, tot_steps, "物化 L2…")
@@ -356,30 +727,65 @@ def _run_materialize(
         ]
         dual_cards = bool(do_l1 and do_l1_tau_grid)
         universe_lists = l2_sets
+        l1_doc = out.get("l1") if isinstance(out.get("l1"), dict) else {}
+        touched_days = _ymd_list(l1_doc.get("touched_dates")) if l1_doc.get("ok") else []
+        dropped_days = _ymd_list(l1_doc.get("open_dates_dropped"))
+        dropped_all = bool(l1_doc.get("open_dates_dropped_all"))
 
         def _l2_many(**kwargs: Any) -> Dict[str, Any]:
-            parts = [materialize_l2(list(lst), **kwargs) for lst in universe_lists]
-            head = dict(parts[0] if parts else {})
-            if any(not bool(part.get("ok")) for part in parts):
-                head["ok"] = False
-                if not head.get("error"):
-                    head["error"] = next(
-                        (
-                            str(part.get("error") or "")
-                            for part in parts
-                            if not part.get("ok") and part.get("error")
-                        ),
-                        "L2 未完成",
+            clocks_now = list(kwargs.get("clocks") or [])
+            open_only = bool(clocks_now) and all(
+                str(c).strip().lower() in ("open", "09:30", "0930") for c in clocks_now
+            )
+            kwargs = dict(kwargs)
+            lookback_days = int(kwargs.get("lookback_days") or 0)
+            explicit_dates = kwargs.get("dates")
+            groups: List[List[str]] = []
+            day_lists: List[List[str]] = []
+            if open_only:
+                # 每套用自己的够格成交日，再并上本批改写和删掉的日期。
+                # 分钟钟不进这里，仍用调用方自己的短窗。
+                for _name, lst in universe_lists:
+                    codes = [
+                        str(c).strip() for c in (lst or []) if str(c or "").strip()
+                    ]
+                    groups.append(codes)
+                    day_lists.append(
+                        open_dates_for_universe(
+                            codes,
+                            explicit=explicit_dates,
+                            lookback_days=lookback_days,
+                            touched=touched_days,
+                            dropped=dropped_days,
+                            dropped_all=dropped_all,
+                        )
                     )
-            if len(parts) > 1:
-                head["feature_set_codes"] = [int(part.get("n_codes") or 0) for part in parts]
-            if any(part.get("open_promoted") for part in parts):
-                head["open_promoted"] = True
-                for part in parts:
-                    if part.get("open_promote_line"):
-                        head["open_promote_line"] = part.get("open_promote_line")
-                        break
-            return head
+
+            def _each() -> Dict[str, Any]:
+                named_parts = []
+                for i, (name, lst) in enumerate(universe_lists):
+                    call = dict(kwargs)
+                    if open_only:
+                        call["dates"] = day_lists[i]
+                    named_parts.append((str(name), materialize_l2(list(lst), **call)))
+                return merge_l2_universe_reports(named_parts)
+
+            if open_only and len(universe_lists) > 1:
+                from core.research.materialize.cube_spill import shared_open_read
+
+                with shared_open_read(groups, day_lists):
+                    report = _each()
+            else:
+                report = _each()
+            if not open_only:
+                return report
+            return close_open_tails(
+                report,
+                universe_lists,
+                day_lists,
+                progress_cb=kwargs.get("progress_cb"),
+                cancel_cb=kwargs.get("cancel_cb"),
+            )
 
         if dual_cards or (open_clks and minute_clks):
             open_lb = resolve_l2_lookback(int(lookback or 0), minute=False)
@@ -444,7 +850,12 @@ def _run_materialize(
                 require_horizon_names=bool(do_l1_tau_grid or minute_clks),
             )
         step += 1
-        _emit(progress_cb, step, tot_steps, "L2 完成")
+        l2_doc = out.get("l2") if isinstance(out.get("l2"), dict) else {}
+        if l2_doc.get("ok"):
+            l2_tail = "L2 完成"
+        else:
+            l2_tail = str(l2_doc.get("error") or "L2 未完成")
+        _emit(progress_cb, step, tot_steps, l2_tail)
 
     l1_ok = (not do_l1) or bool((out.get("l1") or {}).get("ok"))
     tau_ok = (not do_l1_tau_grid) or bool((out.get("l1_tau_grid") or {}).get("ok"))
@@ -537,5 +948,6 @@ __all__ = [
     "resolve_l2_lookback",
     "request_has_minute_clock",
     "resolve_materialize_codes",
+    "merge_l2_universe_reports",
     "run_materialize",
 ]

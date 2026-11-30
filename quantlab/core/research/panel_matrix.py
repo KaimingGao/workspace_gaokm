@@ -532,9 +532,11 @@ def _tau_stock_job_pooled(
 ]:
     """ProcessPool 入口：算完 drain L2 stale，交给父进程 note。"""
     from core.research.day_cube_gc import attach_deferred_to_exc, drain_deferred_stale
+    from core.research.incremental_panel import drain_job_touch
     from core.research.materialize.consumer import MaterializeRequired
 
     if not isinstance(payload, (tuple, list)) or len(payload) < 4:
+        drain_job_touch()
         return None, drain_deferred_stale()
     item, col_names, slim_keys, kw = payload[0], payload[1], payload[2], payload[3]
     pack = None
@@ -546,6 +548,7 @@ def _tau_stock_job_pooled(
             **dict(kw or {}),
         )
     except MaterializeRequired as exc:
+        drain_job_touch()
         attach_deferred_to_exc(exc, drain_deferred_stale())
         raise
     except Exception:  # noqa: BLE001
@@ -554,7 +557,9 @@ def _tau_stock_job_pooled(
             code = str(item.get("code") or item.get("stock_code") or "")
         logger.debug("ŷ_τc 单票失败，已跳过 code=%s", code or "?", exc_info=True)
         pack = None
-    return pack, drain_deferred_stale()
+    payload = drain_deferred_stale()
+    payload.update(drain_job_touch())
+    return pack, payload
 
 
 def _tau_bar_floor(
@@ -804,6 +809,7 @@ def _tau_stock_job(
                 code,
                 bars,
                 pad=int(ALPHA_TC_PANEL_WINDOW) + 8,
+                overlap=1,
                 collect_tail=_tail,
                 family=l1_family,
                 spec_fp=_tau_open_spec,
@@ -862,6 +868,9 @@ def _tau_stock_job(
             atc_out=atc_out,
         )
     if len(ys) < 4:
+        from core.research.incremental_panel import drain_job_touch
+
+        drain_job_touch()
         return None
     if not use_minute:
         block = _assemble_tau_open_block(xs, col_names, atc_out)
@@ -915,6 +924,9 @@ def _tau_stock_job(
             )
         except Exception:  # noqa: BLE001
             logger.debug("tau L1 sync failed code=%s", code, exc_info=True)
+    from core.research.incremental_panel import note_full_dates
+
+    note_full_dates(dates_l)
     return _pack_tau_job(code, block, ys_l, dates_l, metas_l)
 
 
@@ -1524,7 +1536,8 @@ def _release_pack(bucket: Dict[str, Any], pack: Any) -> None:
         return
     bucket["n_rows"] = int(bucket.get("n_rows") or 0) + rows
     bucket["n_cols"] = max(int(bucket.get("n_cols") or 0), cols)
-    bucket["n_stocks"] = int(bucket.get("n_stocks") or 0) + 1
+    if rows > 0:
+        bucket["n_stocks"] = int(bucket.get("n_stocks") or 0) + 1
     found = bucket.setdefault("dates", set())
     for raw in dates or []:
         day = str(raw)[:10]
@@ -1634,6 +1647,11 @@ def collect_tau_compact(
         "n_stocks": 0,
         "dates": set(),
         "hits": 0,
+        "n_written": 0,
+        "n_eligible": 0,
+        "n_failed": 0,
+        "n_skipped": 0,
+        "failed_codes": [],
     }
     drop_rows = bool(release_rows) and not use_minute
     if drop_rows:
@@ -1643,10 +1661,15 @@ def collect_tau_compact(
         for it in items:
             code = str(it.get("code") or it.get("stock_code") or "").strip()
             bars = list(it.get("bars") or [])
+            mh_fp = tau_l1_min_history(
+                int(min_history),
+                include_alpha_tc=bool(include_alpha_tc),
+                use_minute=False,
+            )
             fp = make_fingerprint(
                 bars_fp=bars_fingerprint(bars),
                 tau_hm=str(tau_hm),
-                min_history=int(min_history),
+                min_history=int(mh_fp),
                 include_alpha_tc=int(bool(include_alpha_tc)),
                 include_alpha_th=int(bool(include_alpha_th)),
                 use_minute=0,
@@ -1655,6 +1678,45 @@ def collect_tau_compact(
             hit = _meta_hit_for_width(
                 tau_family, code, fp, bars, n_cols=len(col_names)
             )
+            if (
+                hit is None
+                and str(cache_head or "tc") == "tc_rank"
+                and code
+            ):
+                from core.research.incremental_panel import stem_extra_meta
+                from core.research.lake_bridge import FAMILY_TC, sync_panel_to_lake
+
+                adopted = _take_l1_matrix(FAMILY_TC, code, fp, col_names)
+                if adopted is not None:
+                    block, y_arr, dates_l, _metas_l = adopted
+                    if int(getattr(block, "shape", (0, 0))[0] or 0) >= 4:
+                        synced = False
+                        try:
+                            synced = bool(
+                                sync_panel_to_lake(
+                                    tau_family,
+                                    code,
+                                    X=block,
+                                    dates=dates_l,
+                                    names=list(col_names),
+                                    fingerprint=fp,
+                                    y=np.asarray(y_arr, dtype=np.float64),
+                                    extra_meta=stem_extra_meta(
+                                        bars, panel_dates=dates_l
+                                    ),
+                                )
+                            )
+                        except Exception:  # noqa: BLE001
+                            logger.debug(
+                                "tc_rank parent adopt failed code=%s",
+                                code,
+                                exc_info=True,
+                            )
+                        if synced:
+                            hit = {
+                                "n_rows": int(block.shape[0]),
+                                "n_cols": int(block.shape[1]),
+                            }
             if hit is None:
                 kept_items.append(it)
                 continue
@@ -1662,6 +1724,7 @@ def collect_tau_compact(
             released["n_cols"] = max(int(released["n_cols"]), int(hit["n_cols"]))
             released["n_stocks"] += 1
             released["hits"] += 1
+            released["n_eligible"] += 1
             # 与 oo 一致：日期取湖面板，禁止用整段 bars 虚增 n_dates
             try:
                 from core.research.feature_lake import load_stock_dates
@@ -1703,13 +1766,43 @@ def collect_tau_compact(
             except Exception:  # noqa: BLE001
                 logger.debug("tau compact progress_cb failed", exc_info=True)
 
+    def _account_release(item: Any, pack: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        code = str(item.get("code") or item.get("stock_code") or "").strip()
+        n_bars = len(list(item.get("bars") or []))
+        floor = _tau_bar_floor(
+            min_history,
+            include_alpha_tc=include_alpha_tc,
+            include_alpha_th=include_alpha_th,
+        )
+        if n_bars < floor:
+            released["n_skipped"] = int(released.get("n_skipped") or 0) + 1
+            return
+        rows = 0
+        if isinstance(pack, tuple) and len(pack) >= 2:
+            try:
+                rows = int(getattr(pack[1], "shape", (0,))[0])
+            except (AttributeError, IndexError, TypeError):
+                rows = 0
+        released["n_eligible"] = int(released.get("n_eligible") or 0) + 1
+        if rows > 0:
+            released["n_written"] = int(released.get("n_written") or 0) + 1
+            return
+        released["n_failed"] = int(released.get("n_failed") or 0) + 1
+        failed = released.get("failed_codes")
+        if isinstance(failed, list) and code and len(failed) < 8:
+            failed.append(code)
+
     def _fold(
         pack: Optional[
             Tuple[str, np.ndarray, List[float], List[str], List[dict], List[dict]]
         ],
+        item: Any = None,
     ) -> None:
         nonlocal n_stocks
         if drop_rows:
+            _account_release(item, pack)
             if pack:
                 _release_pack(released, pack)
             _tick()
@@ -1743,6 +1836,8 @@ def collect_tau_compact(
         }
 
     def _safe_tau_job(i: int):
+        from core.research.incremental_panel import absorb_job_touch, drain_job_touch
+
         try:
             return _tau_stock_job(items[i], col_names, slim_keys, **_job_kw())
         except Exception as exc:  # noqa: BLE001
@@ -1754,10 +1849,12 @@ def collect_tau_compact(
                 code = str(it.get("code") or it.get("stock_code") or "")
             logger.debug("ŷ_τc 单票失败，已跳过 code=%s", code or i, exc_info=True)
             return None
+        finally:
+            absorb_job_touch(released, drain_job_touch())
 
-    def _fold_one(pack) -> None:
+    def _fold_one(pack, item: Any = None) -> None:
         try:
-            _fold(pack)
+            _fold(pack, item)
         except Exception as exc:  # noqa: BLE001
             if isinstance(exc, MaterializeRequired):
                 raise
@@ -1773,7 +1870,7 @@ def collect_tau_compact(
 
     def _run_serial(start: int, end: int) -> None:
         for i in range(start, end):
-            _fold_one(_safe_tau_job(i))
+            _fold_one(_safe_tau_job(i), items[i])
             it = items[i]
             if isinstance(it, dict):
                 it.pop("bars", None)
@@ -1808,13 +1905,16 @@ def collect_tau_compact(
         def _on_done(j: int) -> None:
             # 完成序只记 stale。折行放到整批按下标，行序才跟股票列表一致。
             # 物化 release 立刻计数并丢掉矩阵，避免整池结果同时留在父进程。
+            from core.research.incremental_panel import absorb_job_touch, peel_job_touch
+
             pack, stale = _split_pool_job_result(results[j])
+            absorb_job_touch(released, peel_job_touch(stale))
             _apply_stale(stale)
             if not drop_rows:
                 return
-            _fold_one(pack)
-            results[j] = None
             it = items[start + j] if start + j < len(items) else None
+            _fold_one(pack, it)
+            results[j] = None
             if isinstance(it, dict):
                 it.pop("bars", None)
                 it.pop("minute_bars", None)
@@ -1825,12 +1925,17 @@ def collect_tau_compact(
                 return str(it.get("code") or it.get("stock_code") or (start + j))
             return str(start + j)
 
+        from core.research.materialize.pool import current_shared_pool
+
+        pool = current_shared_pool()
+        own_pool = pool is None
         try:
-            pool = ProcessPoolExecutor(
-                max_workers=n_workers,
-                initializer=research_pool_init,
-                initargs=context_initargs(),
-            )
+            if own_pool:
+                pool = ProcessPoolExecutor(
+                    max_workers=n_workers,
+                    initializer=research_pool_init,
+                    initargs=context_initargs(),
+                )
         except Exception:  # noqa: BLE001
             logger.exception("tau compact process pool unavailable; serial")
             _run_serial(start, end)
@@ -1847,10 +1952,11 @@ def collect_tau_compact(
                 on_done=_on_done,
             )
         finally:
-            try:
-                pool.shutdown(wait=True, cancel_futures=True)
-            except Exception:  # noqa: BLE001
-                logger.exception("tau compact pool shutdown failed")
+            if own_pool and pool is not None:
+                try:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                except Exception:  # noqa: BLE001
+                    logger.exception("tau compact pool shutdown failed")
         if not drop_rows:
             for j in range(end - start):
                 pack, _stale = _split_pool_job_result(results[j])
@@ -1899,6 +2005,14 @@ def collect_tau_compact(
             stats_out["n_dates"] = len(date_list)
             stats_out["n_stocks"] = int(released.get("n_stocks") or 0)
             stats_out["hits"] = int(released.get("hits") or 0)
+            stats_out["n_written"] = int(released.get("n_written") or 0)
+            stats_out["n_eligible"] = int(released.get("n_eligible") or 0)
+            stats_out["n_failed"] = int(released.get("n_failed") or 0)
+            stats_out["n_skipped"] = int(released.get("n_skipped") or 0)
+            stats_out["failed_codes"] = list(released.get("failed_codes") or [])
+            stats_out["touched_dates"] = list(released.get("touched_dates") or [])
+            stats_out["n_full_recompute"] = int(released.get("n_full_recompute") or 0)
+            stats_out["tail_days"] = int(released.get("tail_days") or 0)
             stats_out["minute_attached"] = int(minute_attached)
         return (
             np.zeros((0, int(cols)), dtype=np.float64),
@@ -1990,21 +2104,28 @@ def _assemble_tau_open_block(
 
 
 def _resolve_tau_workers(n_jobs: int, workers: Optional[int]) -> int:
-    """默认 4 进程（``TAU_RIDGE_WORKERS`` 可覆盖；硬顶 4）。
+    """默认按核数，硬顶 8（``TAU_RIDGE_WORKERS`` 可降到 2）。
 
     ``collect_tau_compact`` / ``collect_tau_grid_panels`` 均走 ProcessPool。
     """
+    from core.research.oo_model_compact import _WORKER_CAP, _default_worker_count
+
     if n_jobs <= 1:
         return 1
     if workers is None:
         if n_jobs < 4:
             return 1
-        raw = os.environ.get("TAU_RIDGE_WORKERS", "4")
-        try:
-            workers = int(raw)
-        except (TypeError, ValueError):
-            workers = 4
-    return min(max(1, int(workers)), n_jobs, 4)
+        raw = os.environ.get("TAU_RIDGE_WORKERS", "").strip()
+        if not raw:
+            raw = os.environ.get("OO_RIDGE_WORKERS", "").strip()
+        if raw:
+            try:
+                workers = int(raw)
+            except (TypeError, ValueError):
+                workers = _default_worker_count()
+        else:
+            workers = _default_worker_count()
+    return min(max(1, int(workers)), n_jobs, _WORKER_CAP)
 
 
 def named_columns(
@@ -2428,10 +2549,17 @@ def predict_ridge_matrix(
         and len(row_dates) == int(x_arr.shape[0])
     ):
         name_list = [str(n) for n in names]
-        from core.research.materialize.cube_z import cs_z_matrix_prefer_cube
+        from core.research.materialize.cube_z import cs_z_kept_rows
 
-        # 缺 L2 → MaterializeRequired；禁止退回进批现算。
-        x_arr = cs_z_matrix_prefer_cube(x_arr, name_list, row_dates)
+        # 缺日的行保持非有限，后面记成 None。整段都没有立方才 MaterializeRequired。
+        z, keep = cs_z_kept_rows(x_arr, name_list, row_dates)
+        if int(np.asarray(keep).size) == int(x_arr.shape[0]):
+            x_arr = z
+        else:
+            scored = np.full(x_arr.shape, np.nan, dtype=np.float64)
+            if int(np.asarray(keep).size):
+                scored[np.asarray(keep, dtype=np.int64)] = np.asarray(z, dtype=np.float64)
+            x_arr = scored
         means = {}
         stds = {}
     from core.signal.factors.sum_identity import filter_predict_active_names

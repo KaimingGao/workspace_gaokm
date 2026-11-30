@@ -381,3 +381,74 @@ class SpillWarmupFlagTests(unittest.TestCase):
             )
         self.assertFalse(warm.call_args.kwargs.get("seed_pool"))
         self.assertFalse(warm.call_args.kwargs.get("prefetch_l1"))
+
+
+class SharedOpenDayListTests(unittest.TestCase):
+    def test_each_universe_keeps_its_own_days(self) -> None:
+        from core.research.materialize.cube_spill import (
+            shared_open_read,
+            warmup_clock_from_spill,
+        )
+
+        seen = {}
+        writes = []
+
+        def _part(codes, days, *, clock, cancel_cb=None):
+            del clock, cancel_cb
+            seen[tuple(codes)] = list(days)
+            pending = ["2024-02-02"] if codes[0] == "000003" else []
+            return (
+                {"cubes_hit": 1, "cubes_built": 0, "days_skipped": 0, "slim_reject": 0},
+                pending,
+            )
+
+        def _build(codes, pending, **kwargs):
+            writes.append(
+                (list(codes), list(pending), kwargs.get("write"), kwargs.get("build"))
+            )
+            return True
+
+        hs = ["000001", "000002"]
+        pool = ["000003", "000004"]
+        with mock.patch(
+            "core.research.materialize.cube_spill._partition_open_days",
+            side_effect=_part,
+        ), mock.patch(
+            "core.research.materialize.cube_spill._spill_build_one",
+            side_effect=_build,
+        ):
+            with shared_open_read(
+                [hs, pool],
+                [["2024-01-02"], ["2024-01-02", "2024-02-02"]],
+            ):
+                warmup_clock_from_spill(
+                    hs,
+                    ["2024-01-02"],
+                    clock="open",
+                    family_oo="oo",
+                    family_tc="tc",
+                    min_items=2,
+                    require_oo_item=True,
+                    require_tc_day=True,
+                )
+                pool_stats = warmup_clock_from_spill(
+                    pool,
+                    ["2024-02-02", "2024-01-02"],
+                    clock="open",
+                    family_oo="oo",
+                    family_tc="tc",
+                    min_items=2,
+                    require_oo_item=True,
+                    require_tc_day=True,
+                )
+        self.assertEqual(seen[tuple(hs)], ["2024-01-02"])
+        self.assertEqual(seen[tuple(pool)], ["2024-02-02", "2024-01-02"])
+        self.assertEqual(writes[0][2], True)
+        self.assertEqual(writes[0][3], False)
+        self.assertIn("000001", writes[0][0])
+        self.assertIn("000003", writes[0][0])
+        self.assertEqual(writes[0][1], ["2024-02-02"])
+        self.assertFalse(pool_stats.get("error"))
+        self.assertEqual(writes[-1][2], False)
+        self.assertEqual(writes[-1][3], True)
+        self.assertEqual(writes[-1][0], pool)

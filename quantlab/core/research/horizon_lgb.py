@@ -550,6 +550,27 @@ def _predict_lightgbm(booster: Any, x: np.ndarray) -> np.ndarray:
     return np.asarray(booster.predict(x), dtype=np.float64)
 
 
+def scatter_lgb_preds(
+    raw: Any,
+    n: int,
+    keep: Optional[Sequence[int]] = None,
+) -> List[Optional[float]]:
+    """把一批预测写回 ``n`` 行。``keep`` 是这些预测对应的行下标；缺的行是 None。"""
+    out: List[Optional[float]] = [None] * int(n)
+    if keep is None:
+        src = range(int(n))
+    else:
+        src = [int(i) for i in keep]
+    vals = np.asarray(raw, dtype=np.float64).reshape(-1)
+    for local, row in enumerate(src):
+        if local >= int(vals.size) or row < 0 or row >= int(n):
+            continue
+        fv = float(vals[local])
+        if math.isfinite(fv):
+            out[row] = fv
+    return out
+
+
 def _importance_rows(
     names: Sequence[str],
     gain: np.ndarray,

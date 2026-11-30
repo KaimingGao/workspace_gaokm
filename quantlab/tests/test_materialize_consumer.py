@@ -131,6 +131,36 @@ class InvalidateDecisionTest(unittest.TestCase):
         self.assertFalse(l1_invalidate_decision("abc", "abc"))
         self.assertTrue(l1_invalidate_decision("abc", "zzz"))
 
+
+def _replay_price_window():
+    """80 根物化窗和它的后 70 根。后一段短于湖指纹，重叠价量相同。"""
+    from datetime import date, timedelta
+
+    from core.research.panel_fingerprint import bars_fingerprint
+
+    start = date(2024, 1, 1)
+    canon = []
+    for i in range(80):
+        day = start + timedelta(days=i)
+        canon.append(
+            {
+                "date": day.isoformat(),
+                "open": 1.0,
+                "high": 2.0,
+                "low": 0.5,
+                "close": 1.0 + i,
+                "volume": 100 + i,
+            }
+        )
+    meta = {
+        "bars_fp": bars_fingerprint(canon),
+        "end_date": canon[-1]["date"],
+        "n_bars": len(canon),
+        "schema": 1,
+    }
+    return canon, canon[-70:], meta
+
+
 class ConsumerCoverageTest(unittest.TestCase):
     def setUp(self) -> None:
         # 消费只读走 contextvar（materialized_consumer），无进程级 env
@@ -567,6 +597,62 @@ class ConsumerCoverageTest(unittest.TestCase):
         self.assertEqual(payload.get("error_code"), "materialize_required")
         self.assertIn("物化", str(payload.get("error") or ""))
         self.assertFalse(payload.get("success"))
+
+    def test_lake_bars_mismatch_blocks_cube_z(self) -> None:
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import MaterializeRequired, materialized_consumer
+        from core.research.materialize.coverage import enforce_consumer_coverage
+
+        bars = [{"date": f"2024-01-{day:02d}", "close": 1} for day in range(1, 29)]
+        bars += [{"date": f"2024-02-{day:02d}", "close": 1} for day in range(1, 29)]
+        bars += [{"date": f"2024-03-{day:02d}", "close": 1} for day in range(1, 20)]
+        items = [("000001", list(bars)), ("000002", list(bars))]
+        with materialized_consumer(), patch(
+            "core.research.feature_lake.read_stock_meta",
+            return_value={"bars_fp": "stale", "schema": 1},
+        ), self.assertRaises(MaterializeRequired) as ctx:
+            enforce_consumer_coverage(items, families=["oo"], clocks=["open"], min_history=3)
+        self.assertIn("000001", str(ctx.exception.to_dict().get("error") or ""))
+
+    def test_shorter_window_ok_when_overlap_prices_match(self) -> None:
+        """回测 lookback 短于物化窗时，重叠日价量一致不算日线变了。"""
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import materialized_consumer
+        from core.research.materialize.coverage import lake_bars_mismatch
+
+        canon, short, meta = _replay_price_window()
+        items = [("000001", short), ("000002", short)]
+        with materialized_consumer(), patch(
+            "core.research.feature_lake.read_stock_meta",
+            return_value=meta,
+        ), patch(
+            "core.research.materialize.coverage._stored_window_bars",
+            return_value=canon,
+        ):
+            self.assertIsNone(lake_bars_mismatch(items, ("oo", "tc")))
+
+    def test_shorter_window_blocks_when_overlap_price_changes(self) -> None:
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import materialized_consumer
+        from core.research.materialize.coverage import lake_bars_mismatch
+
+        canon, short, meta = _replay_price_window()
+        changed = [dict(bar) for bar in short]
+        changed[-1]["close"] = 999.0
+        items = [("000001", changed), ("000002", short)]
+        with materialized_consumer(), patch(
+            "core.research.feature_lake.read_stock_meta",
+            return_value=meta,
+        ), patch(
+            "core.research.materialize.coverage._stored_window_bars",
+            return_value=canon,
+        ):
+            got = lake_bars_mismatch(items, ("oo", "tc"))
+        self.assertIsNotNone(got)
+        self.assertIn("000001", str((got or {}).get("error") or ""))
 
     def test_empty_scorable_window_does_not_skip_ok(self) -> None:
         """消费闸：无可评分日不得 skipped=ok 放行。"""

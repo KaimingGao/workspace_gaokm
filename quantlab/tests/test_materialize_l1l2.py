@@ -68,6 +68,469 @@ class MaterializeTcBarsTests(unittest.TestCase):
         self.assertFalse(row["ok"])
         self.assertFalse(row["tc_rank"]["ok"])
 
+
+class MaterializeOpenGuardTests(unittest.TestCase):
+    def test_l1_family_ok_rejects_failed_eligible(self) -> None:
+        from core.research.materialize.l1_jobs import l1_family_ok
+
+        ok, err = l1_family_ok(
+            {
+                "n_rows": 10,
+                "n_stocks": 2,
+                "hits": 1,
+                "n_written": 0,
+                "n_eligible": 2,
+                "n_failed": 1,
+                "failed_codes": ["000002"],
+            },
+            label="tc",
+        )
+        self.assertFalse(ok)
+        self.assertIn("000002", err)
+
+    def test_l1_failure_skips_l2(self) -> None:
+        from core.research.materialize.orchestrate import run_materialize
+
+        with mock.patch(
+            "core.research.materialize.orchestrate.resolve_materialize_codes",
+            return_value=["000001", "000002"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l1",
+            return_value={"ok": False, "error": "L1 tc 未写完 failed=1 000002"},
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l2",
+            side_effect=AssertionError("L2 should not run"),
+        ):
+            out = run_materialize(
+                codes=["000001", "000002"],
+                do_l1=True,
+                do_l2=True,
+                clocks=["open"],
+            )
+        self.assertFalse(out.get("ok"), out)
+        self.assertTrue((out.get("l2") or {}).get("skipped"))
+        self.assertIn("未写", str(out.get("error") or ""))
+
+    def test_l1_failure_names_the_gap_and_skips_done_line(self) -> None:
+        from core.research.materialize.l1_jobs import materialize_l1
+
+        events: list = []
+
+        def _pcb(cur: int, tot: int, msg: str = "") -> None:
+            events.append(str(msg or ""))
+
+        with mock.patch(
+            "core.research.materialize.l1_jobs._stock_bar_items",
+            return_value=({}, [], []),
+        ), mock.patch(
+            "core.research.materialize.l1_jobs._materialize_tc",
+            return_value={
+                "family": "tc",
+                "ok": False,
+                "error": "L1 tc 未写完 failed=1 000002",
+            },
+        ):
+            report = materialize_l1(
+                ["tc"],
+                ["000001", "000002"],
+                lookback=5,
+                progress_cb=_pcb,
+            )
+        self.assertFalse(report.get("ok"))
+        self.assertIn("000002", str(report.get("error") or ""))
+        self.assertTrue(any("未写完" in msg for msg in events))
+        self.assertFalse(any(msg.startswith("L1 完成") for msg in events))
+
+    def test_recent_days_come_first(self) -> None:
+        from core.t0.score_policy import order_cube_days
+
+        ordered = order_cube_days(
+            ["2024-01-03", "2024-01-02", "2024-01-04"],
+            recent_first=True,
+        )
+        self.assertEqual(ordered, ["2024-01-04", "2024-01-03", "2024-01-02"])
+
+    def test_two_universes_keep_the_smaller_hit(self) -> None:
+        from core.research.materialize.orchestrate import merge_l2_universe_reports
+
+        merged = merge_l2_universe_reports(
+            [
+                (
+                    "hs300",
+                    {
+                        "ok": True,
+                        "n_codes": 300,
+                        "by_clock": {
+                            "open": {"ok": True, "cubes_hit": 1000, "cubes_built": 0, "days": 1000}
+                        },
+                    },
+                ),
+                (
+                    "pool",
+                    {
+                        "ok": False,
+                        "n_codes": 800,
+                        "error": "open 覆盖不足",
+                        "by_clock": {
+                            "open": {
+                                "ok": False,
+                                "cubes_hit": 10,
+                                "cubes_built": 0,
+                                "days": 1000,
+                                "error": "open 覆盖不足",
+                            }
+                        },
+                    },
+                ),
+            ]
+        )
+        self.assertFalse(merged.get("ok"))
+        self.assertEqual(merged["by_clock"]["open"]["cubes_hit"], 10)
+        self.assertEqual(
+            [row["name"] for row in merged["feature_sets"]],
+            ["hs300", "pool"],
+        )
+
+    def test_optional_oo_rank_marks_degraded(self) -> None:
+        from core.research.materialize.track import build_materialize_track
+
+        track = build_materialize_track(
+            {
+                "ok": True,
+                "do_l1": True,
+                "do_l2": True,
+                "elapsed_s": 3,
+                "l1": {"ok": True, "oo_rank_optional_failed": True, "elapsed_s": 2},
+                "l2": {"ok": True, "elapsed_s": 1, "by_clock": {"open": {"ok": True}}},
+            }
+        )
+        self.assertEqual(track.get("degraded"), ["oo_rank"])
+        self.assertIn("oo_rank 未更新", track.get("headline") or "")
+
+
+class OpenTailSealTests(unittest.TestCase):
+    def test_l1_keeps_dates_the_batch_will_drop(self) -> None:
+        from core.research.day_cube_gc import note_stale_dates
+        from core.research.materialize.l1_jobs import materialize_l1
+
+        def _body(*_a, **_k):
+            note_stale_dates(["2026-11-25", "2026-11-24"])
+            return {"ok": True, "touched_dates": ["2026-11-24"]}
+
+        with mock.patch(
+            "core.research.materialize.l1_jobs._materialize_l1_body",
+            side_effect=_body,
+        ), mock.patch(
+            "core.research.open_promote_report.hold_provisional_opens",
+            return_value=None,
+        ), mock.patch(
+            "core.research.day_cube_gc.gc_enabled",
+            return_value=True,
+        ), mock.patch(
+            "core.research.day_cube_gc.drop_dates",
+            return_value={"dates_dropped": 2, "files_removed": 4},
+        ) as drop:
+            out = materialize_l1(["oo"], ["000001", "000002"])
+        self.assertEqual(
+            out.get("open_dates_dropped"),
+            ["2026-11-24", "2026-11-25"],
+        )
+        drop.assert_called()
+
+    def test_touched_dates_do_not_replace_the_bar_window(self) -> None:
+        from core.research.materialize.orchestrate import open_dates_for_universe
+
+        with mock.patch(
+            "core.research.materialize.l2_jobs._resolve_dates",
+            return_value=["2026-11-23", "2026-11-24", "2026-11-30"],
+        ):
+            days = open_dates_for_universe(
+                ["000001", "000002"],
+                explicit=None,
+                lookback_days=10,
+                touched=["2026-11-23"],
+                dropped=["2026-11-24"],
+            )
+        self.assertEqual(days, ["2026-11-23", "2026-11-24", "2026-11-30"])
+
+    def test_explicit_open_dates_stay_put(self) -> None:
+        from core.research.materialize.orchestrate import open_dates_for_universe
+
+        days = open_dates_for_universe(
+            ["000001", "000002"],
+            explicit=["2026-11-30", "2026-11-24"],
+            lookback_days=10,
+            touched=["2026-11-23"],
+            dropped=["2020-01-02"],
+        )
+        self.assertEqual(days, ["2026-11-24", "2026-11-30"])
+
+    def test_short_universe_is_rewritten_once(self) -> None:
+        from core.research.materialize.orchestrate import close_open_tails
+
+        disk = {
+            ("000001", "000002"): ["2026-11-23"],
+            ("000003", "000004"): ["2026-11-23", "2026-11-24"],
+        }
+        calls = []
+
+        def _list(codes):
+            return tuple(disk.get(tuple(codes), []))
+
+        def _rewrite(codes, **kwargs):
+            calls.append((list(codes), list(kwargs.get("dates") or [])))
+            key = tuple(codes)
+            for day in kwargs.get("dates") or []:
+                if day not in disk[key]:
+                    disk[key].append(day)
+            disk[key].sort()
+            return {"ok": True}
+
+        report = {
+            "ok": True,
+            "by_clock": {"open": {"ok": True, "cubes_hit": 1, "cubes_built": 5}},
+            "feature_sets": [
+                {"name": "hs300", "ok": True, "n_codes": 2, "by_clock": {}, "error": ""},
+                {"name": "pool", "ok": True, "n_codes": 2, "by_clock": {}, "error": ""},
+            ],
+        }
+        with mock.patch(
+            "core.research.materialize.orchestrate.list_open_npz_days",
+            side_effect=_list,
+        ):
+            out = close_open_tails(
+                report,
+                [
+                    ("hs300", ["000001", "000002"]),
+                    ("pool", ["000003", "000004"]),
+                ],
+                [
+                    ["2026-11-23", "2026-11-24"],
+                    ["2026-11-23", "2026-11-24"],
+                ],
+                rewrite=_rewrite,
+            )
+        self.assertTrue(out.get("ok"), out)
+        self.assertEqual(calls, [(["000001", "000002"], ["2026-11-24"])])
+        self.assertEqual(out["open_tails"][0]["missing_n"], 0)
+        self.assertEqual(out["open_tails"][0]["open_end"], "2026-11-24")
+        self.assertEqual(out["feature_sets"][0]["open_missing"], 0)
+        self.assertTrue(out["feature_sets"][1]["ok"])
+
+    def test_repair_that_punches_another_hash_stays_failed(self) -> None:
+        from core.research.materialize.orchestrate import close_open_tails
+
+        hs = ("000001", "000002")
+        pool = ("000003", "000004")
+        disk = {
+            hs: ["2026-11-23"],
+            pool: ["2026-11-23", "2026-11-24"],
+        }
+        calls = []
+
+        def _list(codes):
+            return tuple(disk.get(tuple(codes), []))
+
+        def _rewrite(codes, **kwargs):
+            key = tuple(codes)
+            calls.append(key)
+            for day in kwargs.get("dates") or []:
+                if day not in disk[key]:
+                    disk[key].append(day)
+            disk[key].sort()
+            if key == hs:
+                disk[pool] = ["2026-11-23"]
+            return {"ok": True}
+
+        with mock.patch(
+            "core.research.materialize.orchestrate.list_open_npz_days",
+            side_effect=_list,
+        ):
+            out = close_open_tails(
+                {"ok": True, "by_clock": {"open": {"ok": True, "cubes_hit": 1}}},
+                [("hs300", list(hs)), ("pool", list(pool))],
+                [
+                    ["2026-11-23", "2026-11-24"],
+                    ["2026-11-23", "2026-11-24"],
+                ],
+                rewrite=_rewrite,
+            )
+        self.assertEqual(calls, [hs])
+        self.assertFalse(out.get("ok"))
+        self.assertIn("pool", str(out.get("error") or ""))
+        self.assertIn("2026-11-24", str(out.get("error") or ""))
+        self.assertEqual(out["open_tails"][1]["missing_n"], 1)
+
+    def test_tail_still_missing_fails_the_report(self) -> None:
+        from core.research.materialize.orchestrate import close_open_tails
+
+        with mock.patch(
+            "core.research.materialize.orchestrate.list_open_npz_days",
+            return_value=("2026-11-23",),
+        ):
+            out = close_open_tails(
+                {"ok": True, "by_clock": {"open": {"ok": True, "cubes_hit": 1055}}},
+                [("hs300", ["000001", "000002"])],
+                [["2026-11-23", "2026-11-24", "2026-11-30"]],
+                rewrite=lambda *_a, **_k: {"ok": True},
+            )
+        self.assertFalse(out.get("ok"))
+        err = str(out.get("error") or "")
+        self.assertIn("hs300", err)
+        self.assertIn("2026-11-24", err)
+        self.assertIn("2026-11-30", err)
+        self.assertIn("2026-11-23", err)
+        self.assertFalse(out["by_clock"]["open"]["ok"])
+
+    def test_two_universes_keep_each_near_end(self) -> None:
+        from core.research.materialize.orchestrate import run_materialize
+
+        calls = []
+
+        def _l2(codes, **kwargs):
+            calls.append((list(codes), list(kwargs.get("dates") or [])))
+            n = len(kwargs.get("dates") or [])
+            return {
+                "ok": True,
+                "n_codes": len(codes),
+                "dates": list(kwargs.get("dates") or []),
+                "by_clock": {
+                    "open": {"ok": True, "cubes_hit": n, "cubes_built": 0, "days": n}
+                },
+            }
+
+        def _resolve(dates, lookback_days=0, codes=None):
+            del lookback_days
+            if dates:
+                return sorted({str(d)[:10] for d in dates})
+            if list(codes or []) == ["000001", "000002"]:
+                return ["2026-11-23", "2026-11-24", "2026-11-30"]
+            return ["2026-11-23", "2026-11-30"]
+
+        with mock.patch(
+            "core.research.materialize.orchestrate.resolve_materialize_codes",
+            return_value=["000001", "000002", "000003", "000004"],
+        ), mock.patch(
+            "core.universe.feature_sets.materialize_universes",
+            return_value=[
+                ("hs300", ["000001", "000002"]),
+                ("pool", ["000003", "000004"]),
+            ],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l1",
+            return_value={
+                "ok": True,
+                "touched_dates": ["2026-11-23"],
+                "open_dates_dropped": ["2026-11-24"],
+            },
+        ), mock.patch(
+            "core.research.materialize.l2_jobs._resolve_dates",
+            side_effect=_resolve,
+        ), mock.patch(
+            "core.research.materialize.orchestrate.missing_open_days",
+            return_value=[],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l2",
+            side_effect=_l2,
+        ):
+            out = run_materialize(
+                do_l1=True,
+                do_l2=True,
+                clocks=["open"],
+                lookback=10,
+            )
+        self.assertTrue(out.get("ok"), out)
+        hs = next(days for codes, days in calls if codes == ["000001", "000002"])
+        pool = next(days for codes, days in calls if codes == ["000003", "000004"])
+        self.assertEqual(hs, ["2026-11-23", "2026-11-24", "2026-11-30"])
+        self.assertIn("2026-11-30", pool)
+        self.assertIn("2026-11-24", pool)
+
+    def test_session_open_does_not_seal_the_lookback(self) -> None:
+        from core.research.materialize.orchestrate import run_materialize
+
+        with mock.patch(
+            "core.research.pit_session.ensure_session_open_l2",
+            return_value={"ok": True, "elapsed_s": 0.1, "cycle_day": "2026-11-30"},
+        ), mock.patch(
+            "core.research.materialize.orchestrate.close_open_tails",
+            side_effect=AssertionError("session open must not seal the daily window"),
+        ):
+            out = run_materialize(do_session_open_l2=True, cycle_day="2026-11-30")
+        self.assertTrue(out.get("ok"), out)
+
+    def test_minute_l2_does_not_seal_open_files(self) -> None:
+        from core.research.materialize.orchestrate import run_materialize
+
+        with mock.patch(
+            "core.research.materialize.orchestrate.resolve_materialize_codes",
+            return_value=["000001", "000002"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l2",
+            return_value={"ok": True, "by_clock": {"09:35": {"ok": True}}},
+        ), mock.patch(
+            "core.research.materialize.orchestrate.close_open_tails",
+            side_effect=AssertionError("minute window must not seal open cubes"),
+        ):
+            out = run_materialize(
+                codes=["000001", "000002"],
+                do_l1=False,
+                do_l2=True,
+                clocks=["09:35"],
+                dates=["2026-01-02"],
+            )
+        self.assertTrue(out.get("ok"), out)
+
+    def test_slim_keeps_open_tails(self) -> None:
+        from core.platform.job_progress import slim_materialize_result
+
+        out = slim_materialize_result(
+            {
+                "ok": False,
+                "success": False,
+                "do_l1": True,
+                "do_l2": True,
+                "error": "hs300 open 缺 2026-11-24（目录末端 2026-11-23）",
+                "l2": {
+                    "ok": False,
+                    "elapsed_s": 3.0,
+                    "error": "hs300 open 缺 2026-11-24（目录末端 2026-11-23）",
+                    "by_clock": {
+                        "open": {
+                            "ok": False,
+                            "cubes_hit": 1055,
+                            "cubes_built": 5,
+                            "days": 1060,
+                            "error": "hs300 open 缺 2026-11-24（目录末端 2026-11-23）",
+                        }
+                    },
+                    "open_tails": [
+                        {
+                            "name": "hs300",
+                            "open_end": "2026-11-23",
+                            "missing_n": 5,
+                            "missing": [
+                                "2026-11-24",
+                                "2026-11-25",
+                                "2026-11-26",
+                                "2026-11-27",
+                                "2026-11-30",
+                            ],
+                            "n_codes": 300,
+                        }
+                    ],
+                    "by_family": {"oo": {"rows": list(range(1000))}},
+                },
+            }
+        )
+        tails = (out.get("l2") or {}).get("open_tails") or []
+        self.assertEqual(tails[0]["name"], "hs300")
+        self.assertEqual(tails[0]["open_end"], "2026-11-23")
+        self.assertEqual(tails[0]["missing_n"], 5)
+        self.assertEqual(tails[0]["missing"][0], "2026-11-24")
+        self.assertNotIn("by_family", out.get("l2") or {})
+
+
 class MaterializeTrackTests(unittest.TestCase):
     def test_open_track_headline_and_deps(self):
         from core.research.materialize.track import build_materialize_track
@@ -85,6 +548,10 @@ class MaterializeTrackTests(unittest.TestCase):
                     "elapsed_s": 40.0,
                     "n_codes": 800,
                     "families": ["oo", "tc"],
+                    "seconds": {"oo": 12.0, "tc": 18.0, "tc_rank": 1.5, "oo_rank": 0.4},
+                    "n_full_recompute": 0,
+                    "tail_days": 2,
+                    "touched_dates": ["2024-01-02", "2024-01-03"],
                     "by_family": {
                         "oo": {"ok": True, "elapsed_s": 12.0, "n_stocks": 800},
                         "tc": {"ok": True, "elapsed_s": 18.0, "n_stocks": 800},
@@ -117,6 +584,10 @@ class MaterializeTrackTests(unittest.TestCase):
             track["stages"][0]["metrics"]["families_ok"],
             ["oo", "tc"],
         )
+        self.assertEqual(track["stages"][0]["metrics"]["n_full_recompute"], 0)
+        self.assertEqual(track["stages"][0]["metrics"]["tail_days"], 2)
+        self.assertEqual(track["stages"][0]["metrics"]["touched_dates"], 2)
+        self.assertEqual(track["stages"][0]["metrics"]["seconds"]["tc_rank"], 1.5)
 
     def test_tau_track_marks_minute_deps(self):
         from core.research.materialize.track import build_materialize_track
@@ -236,6 +707,9 @@ class MaterializeOrchestrateTests(unittest.TestCase):
         ), mock.patch(
             "core.research.materialize.orchestrate.resolve_materialize_codes",
             return_value=["000001", "000002"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.missing_open_days",
+            return_value=[],
         ):
             out = run_materialize(
                 codes=["000001", "000002"],
@@ -270,6 +744,9 @@ class MaterializeOrchestrateTests(unittest.TestCase):
         with mock.patch(
             "core.research.materialize.orchestrate.resolve_materialize_codes",
             return_value=["000001", "000002"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.missing_open_days",
+            return_value=[],
         ), mock.patch(
             "core.research.materialize.orchestrate.materialize_l2",
             return_value={"ok": True, "by_clock": {"open": {"ok": True}}},
@@ -384,6 +861,9 @@ class MaterializeOrchestrateTests(unittest.TestCase):
         with mock.patch(
             "core.research.materialize.orchestrate.resolve_materialize_codes",
             return_value=["000001", "000002"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.missing_open_days",
+            return_value=[],
         ), mock.patch(
             "core.research.materialize.orchestrate.materialize_l1",
             side_effect=_fake_l1,

@@ -148,6 +148,54 @@ class TestOoLgbCsZInfer(unittest.TestCase):
         self.assertAlmostEqual(float(mu_f[0]), 1.0)
         self.assertAlmostEqual(float(sd_f[0]), 0.0)
 
+    def test_predict_keeps_days_that_have_cubes(self):
+        """Holdout 末端缺几天立方时，只弃权这几行，其余日仍打分。"""
+        import numpy as np
+        from unittest import mock
+
+        from core.research.oo_lgb import predict_oo_lgb_matrix
+
+        blob = {
+            "feature_names": ["f1"],
+            "booster": {"format": "lightgbm_string", "payload_b64": "YQ=="},
+            "schema": SCHEMA_OO_LGB,
+            "zscore_scope": "cross_section",
+        }
+        dates = ["2026-11-20", "2026-11-24", "2026-11-23", "2026-11-30"]
+        seen = {}
+
+        def _z(x, names, groups, **_kw):
+            seen["groups"] = list(groups)
+            seen["n"] = int(np.asarray(x).shape[0])
+            return np.asarray(x, dtype=np.float32)
+
+        with mock.patch(
+            "core.research.materialize.cube_z.groups_with_day_cube",
+            return_value=(
+                np.array([True, False, True, False]),
+                ["2026-11-24|open", "2026-11-30|open"],
+            ),
+        ), mock.patch(
+            "core.research.materialize.cube_z.cs_z_matrix_prefer_cube",
+            side_effect=_z,
+        ), mock.patch(
+            "core.research.horizon_tree.load_lightgbm_booster",
+            return_value=object(),
+        ), mock.patch(
+            "core.research.horizon_lgb._predict_lightgbm",
+            return_value=np.array([0.2, -0.4]),
+        ):
+            out = predict_oo_lgb_matrix(
+                blob,
+                np.ones((4, 1), dtype=np.float32),
+                ["f1"],
+                [0, 1, 2, 3],
+                row_dates=dates,
+            )
+        self.assertEqual(seen["groups"], ["2026-11-20", "2026-11-23"])
+        self.assertEqual(seen["n"], 2)
+        self.assertEqual(out, [0.2, None, -0.4, None])
+
     def test_predict_bad_index_returns_none(self):
         import numpy as np
 

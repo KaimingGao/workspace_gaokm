@@ -69,6 +69,9 @@ class DualCardMinuteFallbackTests(unittest.TestCase):
             "core.research.materialize.cover_policy.resolve_tau_l2_clocks",
             return_value=[],
         ), mock.patch(
+            "core.research.materialize.orchestrate.missing_open_days",
+            return_value=[],
+        ), mock.patch(
             "core.research.materialize.orchestrate.materialize_l2",
             side_effect=_l2,
         ):
@@ -80,9 +83,10 @@ class DualCardMinuteFallbackTests(unittest.TestCase):
                 lookback=100,
             )
         self.assertTrue(out.get("ok"), out)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(list(calls[0].get("clocks") or []), ["open"])
-        self.assertGreater(int(calls[0].get("lookback_days") or 0), 60)
+        self.assertGreaterEqual(len(calls), 1)
+        for call in calls:
+            self.assertEqual(list(call.get("clocks") or []), ["open"])
+            self.assertGreater(int(call.get("lookback_days") or 0), 60)
 
 
 class OpenTcColumnGateTests(unittest.TestCase):
