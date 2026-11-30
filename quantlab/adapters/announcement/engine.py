@@ -3,6 +3,7 @@
 
 import logging
 import re
+import threading
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Set
 
@@ -35,6 +36,31 @@ def _compile_patterns() -> List[re.Pattern]:
     return [re.compile(p, re.I) for p in REGULATORY_PATTERNS]
 
 
+def _call_with_timeout(fn, *, timeout: float = 20.0):
+    """公告/IPO 远端调用限时返回，避免新浪挂死占住刷新。"""
+    lim = float(timeout or 0)
+    if lim <= 0:
+        return fn()
+    box: Dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except Exception as exc:
+            box["error"] = exc
+
+    worker = threading.Thread(target=run, name="announcement-fetch", daemon=True)
+    worker.start()
+    worker.join(lim)
+    if worker.is_alive():
+        logger.warning("announcement fetch timeout after %.0fs", lim)
+        return None
+    if box.get("error") is not None:
+        logger.debug("announcement fetch failed", exc_info=box["error"])
+        return None
+    return box.get("value")
+
+
 def _safe_notice_rows(*, limit: int = 200) -> List[dict]:
     from core.data.ak_lock import import_akshare
 
@@ -62,23 +88,26 @@ def _safe_notice_rows(*, limit: int = 200) -> List[dict]:
 
 
 def _fetch_ipo_calendar() -> List[dict]:
+    """巨潮新股发行日历。
+
+    ``stock_ipo_info`` 是单票发行明细（item/value，默认 600004），不是日历，
+    打新浪且无超时；误用会把键值行计成「今日 N 只」且没有名称。
+    ``stock_ipo_summary_cninfo`` 也要个股代码，同样不能当日历。
+    """
     from core.data.ak_lock import import_akshare
 
     ak = import_akshare()
-    rows: List[dict] = []
-    for fn_name in ("stock_ipo_info", "stock_new_ipo_cninfo", "stock_ipo_summary_cninfo"):
-        fn = getattr(ak, fn_name, None)
-        if not fn:
-            continue
-        try:
-            df = fn()
-            if df is not None and not getattr(df, "empty", True):
-                rows.extend(df.to_dict(orient="records"))
-                if rows:
-                    break
-        except Exception:
-            logger.debug("%s failed", fn_name, exc_info=True)
-    return rows[:50]
+    fn = getattr(ak, "stock_new_ipo_cninfo", None)
+    if not fn:
+        return []
+    try:
+        df = fn()
+    except Exception:
+        logger.debug("stock_new_ipo_cninfo failed", exc_info=True)
+        return []
+    if df is None or getattr(df, "empty", True):
+        return []
+    return list(df.to_dict(orient="records") or [])
 
 
 def _row_text(row: dict) -> str:
@@ -91,7 +120,8 @@ def _row_text(row: dict) -> str:
 
 
 def _row_code(row: dict) -> str:
-    for k in ("代码", "股票代码", "code", "symbol"):
+    # 巨潮列名是「证劵代码」（劵），不是「证券代码」。
+    for k in ("证劵代码", "证券代码", "代码", "股票代码", "code", "symbol"):
         v = row.get(k)
         if v:
             s = str(v).strip()
@@ -99,6 +129,31 @@ def _row_code(row: dict) -> str:
             if len(digits) >= 6:
                 return digits[-6:]
             return s
+    return ""
+
+
+def _row_name(row: dict) -> str:
+    for k in ("证券简称", "股票简称", "名称", "name"):
+        v = row.get(k)
+        if v is None:
+            continue
+        text = str(v).strip()
+        if text and text.lower() not in ("none", "nan"):
+            return text[:40]
+    return ""
+
+
+def _row_list_day(row: dict) -> str:
+    for k in ("上市日期", "listing_date", "date"):
+        v = row.get(k)
+        if v is None:
+            continue
+        text = str(v).strip()
+        if not text or text.lower() in ("none", "nan", "nat"):
+            continue
+        compact = re.sub(r"\D", "", text)
+        if len(compact) >= 8:
+            return f"{compact[:4]}-{compact[4:6]}-{compact[6:8]}"
     return ""
 
 
@@ -144,32 +199,40 @@ def build_ipo_drain_metrics(*, sector_daily_amount: Optional[float] = None) -> D
         enrich_ipo_events,
     )
 
-    ipo_rows = _fetch_ipo_calendar()
+    ipo_rows = _call_with_timeout(_fetch_ipo_calendar, timeout=20.0) or []
     today = datetime.now().strftime("%Y-%m-%d")
     upcoming: List[Dict[str, Any]] = []
-    today_compact = today.replace("-", "")
     for row in ipo_rows:
-        text = _row_text(row)
-        list_date = str(row.get("上市日期") or row.get("listing_date") or row.get("date") or "")[:10]
-        list_compact = list_date.replace("-", "")
-        if list_compact and list_compact not in (today_compact, today):
+        if not isinstance(row, dict):
             continue
-        name = str(row.get("名称") or row.get("name") or row.get("股票简称") or "")
+        list_date = _row_list_day(row)
+        if list_date != today:
+            continue
+        name = _row_name(row)
         code = _row_code(row)
-        issue_amt = row.get("发行总数") or row.get("issue_amount") or row.get("募资总额")
+        if not name and not code:
+            continue
+        text = _row_text(row)
+        issue_amt = (
+            row.get("总发行数量")
+            or row.get("发行总数")
+            or row.get("issue_amount")
+            or row.get("募资总额")
+        )
         upcoming.append(
             {
-                "name": name[:40] if name else None,
+                "name": name or None,
                 "code": code or None,
                 "stock_code": code or None,
-                "list_date": list_date or today,
+                "list_date": list_date,
                 "issue_amount": issue_amt,
+                "issue_price": row.get("发行价") or row.get("issue_price"),
                 "title": text[:120],
             }
         )
 
     upcoming = enrich_ipo_events(upcoming)
-    concept_amounts = concept_turnover_map()
+    concept_amounts = _call_with_timeout(concept_turnover_map, timeout=20.0) or {}
     if sector_daily_amount and sector_daily_amount > 0:
         concept_amounts.setdefault("sector_proxy", float(sector_daily_amount))
 
@@ -197,7 +260,7 @@ def build_announcement_snapshot(
     enrich_concept_graph: bool = True,
 ) -> Dict[str, Any]:
     """公告 + IPO 合并快照。"""
-    rows = _safe_notice_rows()
+    rows = _call_with_timeout(_safe_notice_rows, timeout=20.0) or []
     regulatory = scan_regulatory_notices(rows)
     concept_index: Dict[str, Any] = {}
     if enrich_concept_graph and regulatory.get("active"):

@@ -57,7 +57,7 @@
             class="dialog-btn secondary"
             title="打开 AI 并发送：ops(task=prior_vs_regime, include_preview=true)"
           >Prior×Regime</button>
-          <button type="button" id="strategy-mctx-refresh" class="dialog-btn primary dialog-raise">刷新 ingest</button>
+          <button type="button" id="strategy-mctx-refresh" class="dialog-btn primary dialog-raise">刷新</button>
         </div>
       </div>
     </header>
@@ -103,6 +103,9 @@
       <header class="dashboard-card-head quant-pro-card-head">
         <h4 id="strategy-policy-title" class="strategy-desk-kicker">政策驱动</h4>
         <p id="strategy-policy-meta" class="strategy-desk-inline-meta"></p>
+        <select id="strategy-policy-day" class="strategy-policy-day" aria-label="政策日期">
+          <option value="">今天</option>
+        </select>
       </header>
       <div class="quant-pro-card-body">
         <div id="strategy-policy-events" class="strategy-event-list" aria-live="polite">

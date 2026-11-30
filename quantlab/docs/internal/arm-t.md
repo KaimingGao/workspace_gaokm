@@ -11,7 +11,7 @@ UI 入口：`/yhat-t`（**Transformer 工厂**；旧 `/yhat-tf` 重定向）。�
 
 | | **Arm·L** | **Arm·T** |
 |--|--|--|
-| 模型 | 现网 LightGBM / LambdaRank | `ArmTModel` |
+| 模型 | 现网 LightGBM / LambdaMART | `ArmTModel` |
 | 输入 | 因子面板全量列 | 因子序列（默认 60 步，末步是决策日）+ gap |
 | 样本 | **固定全量**（对齐 live） | 默认相对训练段 **100%**（不截断；可调低） |
 | 角色 | Holdout **硬闸基线** | 候选；须过相对 L 的 CS rank IC 硬门 |

@@ -146,7 +146,7 @@ def main():
         f"aoo_active={ra2.get('n_alpha_oo_active')} ({r2['elapsed']}s)"
     )
 
-    print("\n=== 汇总（LambdaRank + 旁路 OLS active）===")
+    print("\n=== 汇总（LambdaMART + 旁路 OLS active）===")
     hdr = f"{'场景':<10} {'feats':>6} {'rank_ic':>10} {'rank_topk':>12} {'active':>7} {'aoo':>5}"
     print(hdr)
     print(

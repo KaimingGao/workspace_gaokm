@@ -1,7 +1,7 @@
 """离线 Holdout：四头 ŷ_* 工厂单臂 / 可选双臂（默认 head=oo；研究轨，不入库）。
 
 ``--factory``：
-  L = 仅 Arm·L（因子 + LightGBM / LambdaRank；不建序列面板）
+  L = 仅 Arm·L（因子 + LightGBM / LambdaMART；不建序列面板）
   R = 仅 Arm·R（因子 + Ridge；不建序列面板）
   T = 仅 Arm·T（序列塔 ∥ 因子支；L2 立方 CS-z）
   LT = 旧 Scheme 双臂对照（页已拆分；CLI 保留）
@@ -582,7 +582,7 @@ def _run_arm_l_rank(
     head_id: str = "oo_rank",
     t0: float,
 ) -> Dict[str, Any]:
-    """排序 Arm·L：日包 ``fit_lambdarank``。
+    """排序 Arm·L（LambdaMART）：日包 ``fit_lambdarank``。
 
     truncation=30，120 棵，深度 5，叶子 32，subsample=0.85，colsample=0.9，L2=1。
     threads=1，至少 5 个交易日，特征走截面立方 z。
@@ -1163,7 +1163,7 @@ def _run_arm_r(
 
     训练窗在调用前已收到 open 立方起点。回归头只把训练行送进对应拟合，
     垫根不参与。排序头只给训练行和 Holdout 行打 z，这两段里的缺日仍
-    ``MaterializeRequired``。排序头按 LambdaRank 同样裁 ±Z，评测仍对照实现收益。
+    ``MaterializeRequired``。排序头与另两臂共用 ``LAMBDARANK_Z_CLIP``，模型仍是 Ridge。评测仍对照实现收益。
     """
     import gc
 
@@ -1558,7 +1558,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         pass
     gc.collect()
 
-    # 排序头与 Arm·L LambdaRank 同裁 ±Z_CLIP；回归头不裁
+    # 排序头与 Arm·L LambdaMART 同裁 ±Z_CLIP；回归头不裁
     head_id = str(getattr(args, "head", "") or "").strip().lower()
     z_clip = None
     if head_id in ("oo_rank", "tc_rank"):

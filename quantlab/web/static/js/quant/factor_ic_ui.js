@@ -678,14 +678,14 @@ export function createFactorIcUi(deps) {
     const isTcLgb = isTc && isReturnLgb;
     // 表壳/gain% 列：ŷ_oo 与 ŷ_τc LightGBM 共用（变量名沿用 isOoLgb）
     const isOoLgb = (isOo && isReturnLgb) || isTcLgb;
-    // 启用自适应后 return_model 可能是 Ridge；增益文案仅 LambdaRank booster
+    // 启用自适应后 return_model 可能是 Ridge；增益文案仅 LambdaMART booster
     const isOoRankRidge =
       isOoRank &&
       (_ooBe === "ridge" || (_ooSolver === "ridge" && !rm.booster_b64));
-    // ŷ_oo / ŷ_τc LGB 与 oo_rank LambdaRank 分开，避免 tip/排序误用 rank 分支语义
+    // ŷ_oo / ŷ_τc LGB 与 oo_rank LambdaMART 分开，避免 tip/排序误用 rank 分支语义
     const isOoLgbGain = isOoLgb;
     const isOoRankGain = (isOoRank && !isOoRankRidge) || isOoLgbGain;
-    // ŷ_oo_rank 画 Ridge 包时并入 LambdaRank gain；ŷ_τ* 画 Ridge 时并入 LightGBM gain
+    // ŷ_oo_rank 画 Ridge 包时并入 LambdaMART gain；ŷ_τ* 画 Ridge 时并入 LightGBM gain
     const isOoDual = isOoRank && isOoRankRidge;
     const isT30 = opts.head === "t30";
     const isT45 = opts.head === "t45";
@@ -906,7 +906,7 @@ export function createFactorIcUi(deps) {
     let rows = canonActive
       .map((name) => {
         // ŷ_oo / ŷ_τc LightGBM：无 β，用 gain% 作主列；无 gain 仍留行（空单元格）
-        // LambdaRank：无 β 时同样走 gain%（勿因空 coefficients 整表空白）
+        // LambdaMART：无 β 时同样走 gain%（勿因空 coefficients 整表空白）
         if (isOoLgb || (isOoRank && !isOoRankRidge && !Object.keys(coefs).length)) {
           const gShare = gainByKey[name];
           const hasGain = gShare > 0;
@@ -942,7 +942,7 @@ export function createFactorIcUi(deps) {
     const absSum = rows.reduce((s, r) => s + r.abs, 0) || 1;
     const maxAbs = Math.max(...rows.map((r) => r.abs), 1e-9);
     const hasOoGain = isDual && Object.keys(gainByKey).length > 0;
-    // Ridge 滤掉的恒等对（SUMP/SUMN 等）仍可能有树/LambdaRank gain：补行，β 空缺
+    // Ridge 滤掉的恒等对（SUMP/SUMN 等）仍可能有树/LambdaMART gain：补行，β 空缺
     if (hasOoGain) {
       const have = new Set(rows.map((r) => r.name));
       for (const [k, gShare0] of Object.entries(gainByKey)) {
@@ -1649,13 +1649,13 @@ export function createFactorIcUi(deps) {
       if (r.ols == null || !Number.isFinite(Number(r.ols))) {
         return fmtEmptyCell(
           r.gainOnly
-            ? "Ridge 未入模（恒等份额对已滤）；左侧 gain% 为 LambdaRank/树贡献"
+            ? "Ridge 未入模（恒等份额对已滤）；左侧 gain% 为 LambdaMART/树贡献"
             : isOoLgb
               ? "无 gain"
               : "无 β"
         );
       }
-      // LambdaRank / ŷ_oo LGB：份额作百分数条
+      // LambdaMART / ŷ_oo LGB：份额作百分数条
       if (isOoRankGain) {
         const raw = Number(r.ols);
         const pct =
@@ -1665,7 +1665,7 @@ export function createFactorIcUi(deps) {
         return (
           `<div class="quant-rem-share-cell" title="${esc(
             `gain=${pct.toFixed(2)}%：${
-              isOoLgb ? "LightGBM" : "LambdaRank"
+              isOoLgb ? "LightGBM" : "LambdaMART"
             } 分裂增益份额（全特征归一化 Σ≈100%；与 tip gain% 同口径）`
           )}">` +
           `<div class="quant-rem-share-track" aria-hidden="true">` +
@@ -1763,7 +1763,7 @@ export function createFactorIcUi(deps) {
         return `${shown}${key}：PIT 历史真实标签（不含当日）。正 β 表示该值偏高时 ${yhatTag} 更高。`;
       }
       if (isOoRank) {
-        return `${shown}${key}：开锚 alpha_oo（raw_aoo_* · ≤T−1 + 今开）。gain 为 LambdaRank 分裂贡献份额；β 为同窗 Ridge。`;
+        return `${shown}${key}：开锚 alpha_oo（raw_aoo_* · ≤T−1 + 今开）。gain 为 LambdaMART 分裂贡献份额；β 为同窗 Ridge。`;
       }
       if (nm.startsWith("z_τh_")) {
         return `${shown}${key}：ŷ_τ* Z（z_τh_* · 开盘/截面 + 非 OC 分钟 + τ lag）。正 β 表示该值偏高时 ${yhatTag} 更高。`;
@@ -1801,7 +1801,7 @@ export function createFactorIcUi(deps) {
     const gainHeadTip =
       isHorizon || isOoLgb
         ? "LightGBM 增益份额（全特征归一化 Σ≈100%；条长相对 Top 表最大）"
-        : "LambdaRank 增益份额（全特征归一化 Σ≈100%；条长相对 Top 表最大，对齐 v2 ŷ_oo）";
+        : "LambdaMART 增益份额（全特征归一化 Σ≈100%；条长相对 Top 表最大，对齐 v2 ŷ_oo）";
     const gainCol = hasOoGain
       ? [
           {
@@ -1861,10 +1861,10 @@ export function createFactorIcUi(deps) {
         title: isOoLgb
           ? "LightGBM 分裂增益份额（Σ≈100%）；与 tip gain% 同口径"
           : isOoRankGain
-            ? "LambdaRank 分裂增益份额（Σ≈100%）；与 tip / 成交拆解 gain% 同口径"
+            ? "LambdaMART 分裂增益份额（Σ≈100%）；与 tip / 成交拆解 gain% 同口径"
             : "标准化斜率：右正左负；数值叠在彩条靠右",
       },
-      // LightGBM / LambdaRank 主列已是 gain%；双训才另开 gain 旁列。勿再挂 |β|%
+      // LightGBM / LambdaMART 主列已是 gain%；双训才另开 gain 旁列。勿再挂 |β|%
       ...(isDual || isOoRank || isOoLgb
         ? []
         : [
@@ -1901,7 +1901,7 @@ export function createFactorIcUi(deps) {
       }
       const pct = Number(r.gainShare);
       const w = Math.max(6, Math.min(100, (pct / maxGainShare) * 100));
-      const gainEngine = isHorizon || isOoLgb ? "LightGBM" : "LambdaRank";
+      const gainEngine = isHorizon || isOoLgb ? "LightGBM" : "LambdaMART";
       return (
         `<div class="quant-rem-share-cell" title="${esc(
           `${gainEngine} gain 份额 ${fmtGainPct(pct)}%（全特征归一化 Σ≈100%；条长相对 Top 表最大）`

@@ -1,10 +1,10 @@
-"""ŷ_oo_rank：单头 LambdaRank（无 Ridge 对照）。
+"""ŷ_oo_rank：单头 LambdaMART（无 Ridge 对照）。
 
-训练：LambdaRank；标签为日截面收益稠密名次 ``0..n-1``（高收益 = 高 label）。
+训练：LambdaMART（LightGBM ``objective=lambdarank``）；标签为日截面收益稠密名次 ``0..n-1``（高收益 = 高 label）。
 鲁棒默认：``lambdarank_truncation_level`` 盯前 30、截面 z 裁 ±``LAMBDARANK_Z_CLIP``、
 更高 ``min_child`` / L2、略浅树，减轻换池/极端 z 切歪。
 推理：相对分 → 当日截面 1..n 名次（1=最高）。
-启用研究/执行：落盘 LambdaRank（``backend=auto`` / ``lambdarank`` 同义；``ridge`` 拒）。
+启用研究/执行：落盘 LambdaMART（``backend=auto`` / ``lambdarank`` 同义；``ridge`` 拒）。
 回测 / live 只消费已启用模型，无 backend 开关。
 不进 y_oo_fuse；相对分进合成 rank_score（买序/阈值；UI「rank 阈值」）。
 """
@@ -276,7 +276,7 @@ def _backend_pack_from_report(
     pack = backends.get(backend) if isinstance(backends, dict) else None
     if isinstance(pack, dict) and isinstance(pack.get("return_model"), dict):
         return pack
-    # 顶层回落仅当确实是 LambdaRank 包（勿把旧 Ridge 草稿当成 LambdaRank）
+    # 顶层回落仅当确实是 LambdaMART 包（勿把旧 Ridge 草稿当成 LambdaMART）
     if backend == "lambdarank" and isinstance(report.get("return_model"), dict):
         top = report.get("return_model")
         if _oo_rank_use_booster(top):
@@ -333,7 +333,7 @@ def persist_oo_rank_model(
             view.pop("return_model_research", None)
             model = select_fit_return_model(view)
             if not isinstance(model, dict) or not _oo_rank_use_booster(model):
-                return {"success": False, "error": "全样本报告缺少可用 LambdaRank 包"}
+                return {"success": False, "error": "全样本报告缺少可用 LambdaMART 包"}
             model = _scrub_rank_label_meta(dict(model))
             model["model_role"] = MODEL_ROLE_LIVE
             model["backend"] = backend
@@ -440,7 +440,7 @@ def persist_oo_rank_model(
             "success": False,
             "error": (
                 "lambdarank pack missing（请先拟合再启用；"
-                "旧 Ridge 草稿不可晋级为 LambdaRank）"
+                "旧 Ridge 草稿不可晋级为 LambdaMART）"
             ),
         }
     view = dict(report)
@@ -455,7 +455,7 @@ def persist_oo_rank_model(
             "success": False,
             "error": (
                 "lambdarank pack missing（请先拟合再启用；"
-                "旧 Ridge 草稿不可晋级为 LambdaRank）"
+                "旧 Ridge 草稿不可晋级为 LambdaMART）"
             ),
         }
     if not _oo_rank_model_valid(model):
@@ -514,7 +514,7 @@ def persist_oo_rank_model(
                 doc["return_model_research"][k] = report.get(k)
     backends = report.get("backends")
     if isinstance(backends, dict) and backends:
-        # 仅保留 LambdaRank 包；旧报告里的 ridge 对照不再落盘
+        # 仅保留 LambdaMART 包；旧报告里的 ridge 对照不再落盘
         lr_only = {
             k: _scrub_rank_label_meta(v)
             for k, v in backends.items()
@@ -558,7 +558,7 @@ def _ndcg_at_k(
     """NDCG@K：gain = 真实收益的截面升序 rank（0=最差，n-1=最好）。
 
     按模型预测分降序取前 K 计算 DCG，除以按真实收益降序的理想 DCG。
-    与 LambdaRank 训练目标（NDCG）对齐，聚焦头部排位质量。
+    与 LambdaMART 训练目标（NDCG）对齐，聚焦头部排位质量。
     """
     n = len(pred)
     if n < 2 or k < 1:
@@ -961,7 +961,7 @@ def _slice_finite_label_rows(
 
 
 def _rank_labels(ys: Sequence[float]) -> List[int]:
-    """日截面 ys → LambdaRank 整数标签：稠密升序名次 ``0..n-1``（高 ys = 高 label）。
+    """日截面 ys → LambdaMART 整数标签：稠密升序名次 ``0..n-1``（高 ys = 高 label）。
 
     头部聚焦靠 ``lambdarank_truncation_level``，不靠相关度分档。
     """
@@ -980,7 +980,7 @@ _LEGACY_RANK_LABEL_META_KEYS = ("n_relevance_buckets", "label_gain_mode")
 
 
 def _scrub_rank_label_meta(obj: Any) -> Any:
-    """剥掉 LambdaRank 旧相关度档审计键（``n_relevance_buckets`` / ``label_gain_mode``）。"""
+    """剥掉 LambdaMART 旧相关度档审计键（``n_relevance_buckets`` / ``label_gain_mode``）。"""
     if not isinstance(obj, dict):
         return obj
     out = dict(obj)
@@ -1081,7 +1081,9 @@ def fit_lambdarank(
     truncation_level: int = LAMBDARANK_TRUNCATION_LEVEL,
     z_clip: float = LAMBDARANK_Z_CLIP,
 ) -> Dict[str, Any]:
-    """LightGBM LambdaRank：按日截面 group，优化 NDCG。
+    """LightGBM LambdaMART：按日截面 group，优化 NDCG。
+
+    库的目标参数是 ``objective=lambdarank``。梯度是 LambdaRank，树是 GBDT，算法名是 LambdaMART。
 
     日截面 z **先按当天全行**计算，再按 ``train_codes``（可选）缩损失行，
     再丢掉非有限 y 及对应 Z 行后才打标签。
@@ -1278,7 +1280,7 @@ def _predict_rows_lightgbm(
     *,
     impute_missing: bool = True,
 ) -> List[Optional[float]]:
-    """LightGBM LambdaRank 推理：z-score → booster.predict → 浮点分数（相对分）。"""
+    """LightGBM LambdaMART 推理：z-score → booster.predict → 浮点分数（相对分）。"""
     import base64 as _b64
 
     import lightgbm as lgb
@@ -1358,7 +1360,7 @@ def _oo_rank_use_booster(model: Dict[str, Any]) -> bool:
 
 
 def _oo_rank_use_ridge(model: Dict[str, Any]) -> bool:
-    """已标注的 oo_rank Ridge 包（非旧 LambdaRank gain→β 误用包）。"""
+    """已标注的 oo_rank Ridge 包（非旧 LambdaMART gain→β 误用包）。"""
     if not isinstance(model, dict) or not _is_ridge_linear(model):
         return False
     backend = str(model.get("backend") or "").strip().lower()
@@ -1408,7 +1410,7 @@ def _predict_oo_rank_rows(
     *,
     impute_missing: bool = True,
 ) -> List[Optional[float]]:
-    """LambdaRank booster 或已标注 Ridge 包；旧 lambdarank 无 booster 线性包不打分。"""
+    """LambdaMART booster 或已标注 Ridge 包；旧 lambdarank 无 booster 线性包不打分。"""
     xs = list(rows or [])
     if _oo_rank_use_booster(model):
         return _predict_rows_lightgbm(model, xs, impute_missing=impute_missing)
@@ -1474,7 +1476,7 @@ def _resolve_oo_rank_fit(
     model_doc: Optional[Dict[str, Any]] = None,
     fit: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """接受 LambdaRank booster 或已标注 Ridge 包；旧 lambdarank 无 booster 线性包拒绝。
+    """接受 LambdaMART booster 或已标注 Ridge 包；旧 lambdarank 无 booster 线性包拒绝。
 
     显式传入的 ``fit`` / ``model_doc`` 无效时不回落磁盘，避免误用执行套。
     """
@@ -1573,7 +1575,7 @@ def _explain_oo_rank_lambdarank_rows(
     *,
     hats: Optional[Sequence[Optional[float]]] = None,
 ) -> List[Optional[Dict[str, Any]]]:
-    """LambdaRank：LightGBM pred_contrib → tip 因子表（无 β 列，model_role=tree）。"""
+    """LambdaMART：LightGBM pred_contrib → tip 因子表（无 β 列，model_role=tree）。"""
     import base64 as _b64
 
     import lightgbm as lgb
@@ -1734,7 +1736,7 @@ def explain_oo_rank_prediction(
     fit: Optional[Dict[str, Any]] = None,
     y_hat: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
-    """单行 tip 组成：Ridge=α+Σβ·z；LambdaRank=pred_contrib（树表）。"""
+    """单行 tip 组成：Ridge=α+Σβ·z；LambdaMART=pred_contrib（树表）。"""
     model = _resolve_oo_rank_fit(model_doc=model_doc, fit=fit)
     if not isinstance(model, dict):
         return None
@@ -1995,7 +1997,7 @@ def _series_ir(xs: Sequence[float], *, min_days: int = DEFAULT_GATE_MIN_DAYS) ->
 
 
 def _is_ridge_linear(model: Dict[str, Any]) -> bool:
-    """同窗 Ridge ŷ_oo 基线：系数包，不是 LambdaRank booster。"""
+    """同窗 Ridge ŷ_oo 基线：系数包，不是 LambdaMART booster。"""
     if not isinstance(model, dict) or _oo_rank_use_booster(model):
         return False
     solver = str(model.get("solver") or "").strip().lower()
@@ -2311,7 +2313,7 @@ def fit_oo_rank_report(
     lookback: Optional[int] = None,
     progress_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """拟合 ŷ_oo_rank：单头 LambdaRank。
+    """拟合 ŷ_oo_rank：单头 LambdaMART。
 
     ``day_panels``：若已预计算日截面（矩阵 ``X`` 或 raw sub_score dict），可跳过建面板。
     特征与 ŷ_oo 同口径：原始 sub_score；拟合固定日截面 Z。
@@ -2324,7 +2326,7 @@ def fit_oo_rank_report(
     ``cs_ic`` / ``cs_icir`` 与 ŷ_oo 同口径：Holdout 日截面 Pearson(排序分, y_oo) 的均值，
     ICIR = 该日序列 mean/std（不足 3 日不出）。用原始排序分，不用 1..n 名次。
     ``lookback``：训练日历只留最近 N 日。日线里多出来的特征垫根不进训练。
-    ``progress_cb(cur, tot, msg)``：建面板 / LambdaRank / Holdout 阶段刷新。
+    ``progress_cb(cur, tot, msg)``：建面板 / LambdaMART / Holdout 阶段刷新。
     """
     from core.research.feature_standardize import reject_global_zscore
     from core.research.holdout import (
@@ -2436,7 +2438,7 @@ def fit_oo_rank_report(
         lgb_kw.update(lightgbm_params)
         lgb_kw["cross_section_zscore"] = True
         lgb_kw["train_codes"] = train_allow
-    _prog(0, 1, f"ŷ_oo_rank LambdaRank · 训 {len(days_tr)} 日…")
+    _prog(0, 1, f"ŷ_oo_rank LambdaMART · 训 {len(days_tr)} 日…")
     fit_tr = fit_lambdarank(
         days_tr,
         feature_names=feat_names,
@@ -2461,7 +2463,7 @@ def fit_oo_rank_report(
         train_codes=train_allow,
     )
 
-    # 只训 Holdout 前一套 LambdaRank
+    # 只训 Holdout 前一套 LambdaMART
     lambda_holdout = dict(fit_tr)
     recommended = select_oo_rank_backend()
     chosen = "lambdarank"
@@ -2475,7 +2477,7 @@ def fit_oo_rank_report(
 
     def _pack(backend_key: str, holdout_src: Dict[str, Any]) -> Dict[str, Any]:
         note = (
-            "LambdaRank；模型输出相对分；live/回测成交明细编成当日截面 1..n 名次（1=最高）；"
+            "LambdaMART；模型输出相对分；live/回测成交明细编成当日截面 1..n 名次（1=最高）；"
             "不进 y_oo_fuse；相对分进合成 rank_score（买序/阈值）"
         )
         y_spec = dict(y_spec_base, backend=backend_key, note=note)
@@ -2530,7 +2532,7 @@ def fit_oo_rank_report(
         "cross_section_zscore": True,
         "zscore_universe": "pool",
         "note": (
-            "ŷ_oo_rank=LambdaRank；只训 Holdout 前一套；"
+            "ŷ_oo_rank=LambdaMART；只训 Holdout 前一套；"
             "启用研究→研究槽；启用执行=研究槽晋级；"
             "OOS 主看 Gate lift；IC / ICIR 仅对照；"
             "不进 y_oo_fuse；相对分进合成 rank_score；成交明细编当日截面 1..n 名次；"
@@ -2550,7 +2552,7 @@ def compare_oo_rank_shadow_track(
     stock_bars: Sequence[Dict[str, Any]],
     **kwargs: Any,
 ) -> Dict[str, Any]:
-    """历史跑路入口：拟合报告 + LambdaRank OOS（Gate lift 主，IC / ICIR 对照）。"""
+    """历史跑路入口：拟合报告 + LambdaMART OOS（Gate lift 主，IC / ICIR 对照）。"""
     report = fit_oo_rank_report(stock_bars, persist=False, **kwargs)
     if not report.get("success"):
         return report

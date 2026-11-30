@@ -81,11 +81,11 @@ def _hhmm(when: str) -> str:
 
 
 def _stamp(when: str) -> str:
-    """月-日 + 钟点。电报跨日，只留 HH:MM 会把同一时刻配到另一天。"""
+    """年-月-日 + 钟点。电报跨日，只留 HH:MM 会把同一时刻配到另一天。"""
     text = str(when or "")
     hm = _hhmm(text)
-    m = re.search(r"\d{4}-(\d{2})-(\d{2})", text)
-    day = f"{m.group(1)}-{m.group(2)}" if m else ""
+    m = re.search(r"(\d{4}-\d{2}-\d{2})", text)
+    day = m.group(1) if m else ""
     if day and hm:
         return f"{day} {hm}"
     return hm or day
@@ -262,6 +262,101 @@ def preopen_items(items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if clock < (9, 25):
             out.append(item)
     return out
+
+
+_DAY_FILE = re.compile(r"^events-(\d{4}-\d{2}-\d{2})\.jsonl$")
+_DAY_TOKEN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def list_policy_event_days(*, log_dir: Optional[str] = None) -> List[str]:
+    """已落盘的日期，新的在前。今天没有文件也列入，方便卡头默认停在当天。"""
+    if log_dir:
+        base = log_dir
+    else:
+        from core.market.context_store import market_context_dir
+
+        base = market_context_dir("policy_driver")
+    found: List[str] = []
+    try:
+        names = os.listdir(base) if os.path.isdir(base) else []
+    except OSError:
+        logger.debug("policy driver day list failed", exc_info=True)
+        names = []
+    for name in names:
+        match = _DAY_FILE.match(name)
+        if match:
+            found.append(match.group(1))
+    today = _today()
+    if today not in found:
+        found.append(today)
+    return sorted(set(found), reverse=True)
+
+
+def _public_policy_item(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    title = str(item.get("title") or "").strip()
+    if not title:
+        return None
+    return {
+        "time": str(item.get("time") or "")[:19],
+        "source": str(item.get("source") or "")[:8],
+        "category": str(item.get("category") or "")[:16],
+        "stance": str(item.get("stance") or "neutral")[:16],
+        "title": title[:120],
+    }
+
+
+def read_policy_driver_log(
+    day: Optional[str] = None,
+    *,
+    log_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """只读某一天的政策日志。不拉电报，也不用现行词表重滤旧文件。"""
+    today = _today()
+    raw = str(day or "").strip()[:10]
+    days = list_policy_event_days(log_dir=log_dir)
+    explicit = bool(raw)
+    valid = bool(_DAY_TOKEN.match(raw))
+    if explicit and not valid:
+        return {
+            "ok": True,
+            "day": raw,
+            "today": today,
+            "days": days,
+            "items": [],
+            "count": 0,
+            "archived": False,
+            "degraded": False,
+            "missing": True,
+            "headline": None,
+            "note": NOTE,
+        }
+    chosen = raw if valid else today
+    missing = chosen != today and chosen not in days
+    stored = [] if missing else load_events(chosen, log_dir=log_dir)
+    items = [row for row in (_public_policy_item(it) for it in stored) if row]
+    items.sort(key=lambda row: str(row.get("time") or ""), reverse=True)
+    degraded = False
+    if chosen == today and log_dir is None:
+        try:
+            from core.market.context_store import load_policy_driver_snapshot
+
+            snap, _meta = load_policy_driver_snapshot(max_age_hours=24 * 14)
+            degraded = bool(isinstance(snap, dict) and snap.get("degraded"))
+        except Exception:
+            logger.debug("policy driver degraded flag skipped", exc_info=True)
+    return {
+        "ok": True,
+        "day": chosen,
+        "today": today,
+        "days": days,
+        "items": items,
+        "count": len(items),
+        "archived": chosen != today,
+        "degraded": degraded,
+        "missing": missing,
+        "headline": build_headline(items) or None,
+        "note": NOTE,
+    }
 
 
 def load_events(day: str, *, log_dir: Optional[str] = None) -> List[Dict[str, Any]]:

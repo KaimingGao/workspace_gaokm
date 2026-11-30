@@ -401,7 +401,7 @@ function eodModelHint(raw) {
     (expl && (expl.model_role || expl.score_model_role)) || ""
   ).toLowerCase();
   if (be === "lambdarank" || role === "lambdarank") {
-    return "LambdaRank · pred_contrib";
+    return "LambdaMART · pred_contrib";
   }
   const suiteLgb =
     be === "lightgbm" ||
@@ -1099,7 +1099,7 @@ function formatCompactOoRankTip(raw) {
   const backendHint = armRank
     ? armRank
     : tree
-      ? "LambdaRank · pred_contrib · 下表合计=相对分"
+      ? "LambdaMART · pred_contrib · 下表合计=相对分"
       : backend === "ridge"
         ? "Ridge · α+Σβ·z · 下表合计=相对分"
         : "已启用模型 · 下表合计=相对分";
@@ -1146,7 +1146,7 @@ function formatCompactTcRankTip(raw) {
   const backendHint = armRank
     ? armRank
     : tree
-      ? "LambdaRank · pred_contrib · 下表合计=相对分"
+      ? "LambdaMART · pred_contrib · 下表合计=相对分"
       : backend === "ridge"
         ? "Ridge · α+Σβ·z · 下表合计=相对分"
         : "已启用模型 · 下表合计=相对分";
@@ -1499,7 +1499,7 @@ export function formatFormulaTermsSection(raw, opts = {}) {
     explBe === "lgb" ||
     explBe === "lambdarank" ||
     hasTermGain;
-  // Ridge：缺特征 z≈0 → β·z=0，可隐藏。LambdaRank/tree：缺特征仍可能有非零
+  // Ridge：缺特征 z≈0 → β·z=0，可隐藏。LambdaMART/tree：缺特征仍可能有非零
   // pred_contrib（ŷ_τc_rank 的 theme_day/gap_atr），必须留在表里，否则组成不全。
   const keepMissingTree =
     treeTable ||
@@ -2710,7 +2710,7 @@ export function createScoreTooltipController() {
           : termsHtml ||
             `<div class="score-formula-section">` +
               `<div class="score-section-title">ŷ_τc_rank 组成</div>` +
-              `<div class="score-formula-caption">无因子拆解（旧回测未落盘）。重跑回测后悬停可见 LambdaRank pred_contrib。进合成 rank_score。</div>` +
+              `<div class="score-formula-caption">无因子拆解（旧回测未落盘）。重跑回测后悬停可见 LambdaMART pred_contrib。进合成 rank_score。</div>` +
               `</div>`,
       ].filter(Boolean);
       showCompactScoreTip(cell, parts.join(""), { sticky });
@@ -2730,7 +2730,7 @@ export function createScoreTooltipController() {
           : termsHtml ||
             `<div class="score-formula-section">` +
               `<div class="score-section-title">ŷ_oo_rank 组成</div>` +
-              `<div class="score-formula-caption">无因子拆解（旧回测未落盘）。重跑回测后悬停可见 LambdaRank pred_contrib。</div>` +
+              `<div class="score-formula-caption">无因子拆解（旧回测未落盘）。重跑回测后悬停可见 LambdaMART pred_contrib。</div>` +
               `</div>`,
       ].filter(Boolean);
       showCompactScoreTip(cell, parts.join(""), { sticky });

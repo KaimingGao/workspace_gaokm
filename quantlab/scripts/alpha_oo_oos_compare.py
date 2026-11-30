@@ -1,6 +1,6 @@
 """alpha_oo 引入前后 OOS IC 对比（真实数据）。
 
-LightGBM LambdaRank：基线（无 alpha_oo）vs 引入 alpha_oo 后的 OOS spearman IC。
+LightGBM LambdaMART：基线（无 alpha_oo）vs 引入 alpha_oo 后的 OOS spearman IC。
 """
 
 import sys

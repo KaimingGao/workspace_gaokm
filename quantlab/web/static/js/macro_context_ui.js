@@ -465,7 +465,7 @@ export function renderMacroContextStrip(ctx, escapeHtml) {
   const techTip = techLag
     ? `海外科技均涨仅含与会话 ${techMeta.session || "—"} 同日的成分；滞后：${lagNames}（末日 ${techMeta.stale
         .map((k) => `${String(k).toUpperCase()} ${shortMd(techMeta.dates[k])}`)
-        .join(" · ")}）。点刷新 ingest。不改 ŷ。`
+        .join(" · ")}）。点刷新。不改 ŷ。`
     : catReason
       ? `SOX/NDX/QQQ 隔夜均涨跌。涨因：${catReason}。供跨市场 M prior；不改 ŷ。`
       : "SOX/NDX/QQQ/KWEB 等隔夜均涨跌。越负越利空 A 股科技；供跨市场 M prior 触发，不改 ŷ。";

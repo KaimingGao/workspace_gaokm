@@ -47,7 +47,7 @@ Horizon 工厂（/yhat-hl · /yhat-ht）     →  ŷ_τ30…90 同五窗换结�
 
 | | `/yhat-l` · Arm·L | `/yhat-t` · Arm·T |
 |--|--|--|
-| 模型 | LightGBM / LambdaRank | `ArmTModel` |
+| 模型 | LightGBM / LambdaMART | `ArmTModel` |
 | Holdout | `--factory L`（不建序列面板） | `--factory T`（序列+因子） |
 | 落盘 | `live/yhat_l/` | `live/yhat_t/`（旧 `yhat_tf/` 迁此或别名） |
 | 页内 Gate | 绝对指标（无 vs T） | 绝对指标（无 vs L）；跨厂对照留给枢纽 |
@@ -143,7 +143,7 @@ Holdout OOS 之外，还要看这版模型的历史回测收益。每个成功�
 
 离线验证在回测中心 `/yhat-bt`：四头各选 Arm·R / Arm·L / Arm·T，再各选该臂一版带权重的研究套配方，后台加载权重并预估，用本页自己的 rank_lots 算出收益。研究枢纽的执行套（`suite=live`，含未标套别且 Holdout 为 0 的跑次）不进这份版本列表。臂只决定本页看哪一家工厂的版本，不写 `arms.json`。同臂四头和跨厂组合都在这里，不在三家工厂页底。权重、入场、强档、y_*>0、形态闸和本金只写在 `live/yhat_bt/`，不回写历史回测，也不改 live。日分价闸和可调成交钟仍只在历史回测页。成交固定 09:30。它不调用历史回测页的跑回测入口，不写研究套、不写执行套。
 
-`/yhat-bt` 只读三家工厂已经落盘的研究套版本，四头可以来自不同后端。两条排序头后端相同时买序用原始分（main 组合：Arm·R 的 ŷ_oo / ŷ_τc，Arm·L 的 LambdaRank）；后端不同时买序改用当日分位。历史回测和 live 调仓用同一条规则，计划完成后把模型原始分写回成交明细。回归头保持预测收益。回测中心不写套槽，不改 live 账户。
+`/yhat-bt` 只读三家工厂已经落盘的研究套版本，四头可以来自不同后端。两条排序头后端相同时买序用原始分（main 组合：Arm·R 的 ŷ_oo / ŷ_τc，Arm·L 的 LambdaMART）；后端不同时买序改用当日分位。历史回测和 live 调仓用同一条规则，计划完成后把模型原始分写回成交明细。回归头保持预测收益。回测中心不写套槽，不改 live 账户。
 
 离线回测对观察池全池打分并成交（截面 z 与打分同一份池）。运行台展示累计收益、超额、最大回撤、决策收益、准确率、命中率和窗口，不展示换手。
 
@@ -188,7 +188,7 @@ Holdout OOS 之外，还要看这版模型的历史回测收益。每个成功�
 
 | 套配方 | 卡上参数组 | 卡体 |
 |--|--|--|
-| LightGBM / LambdaRank | 数据：Holdout、训练窗。ŷ_τc / ŷ_τc_rank 另有前缀 | 因子表 |
+| LightGBM / LambdaMART | 数据：Holdout、训练窗。ŷ_τc / ŷ_τc_rank 另有前缀 | 因子表 |
 | Ridge | 数据，另加 λ | 系数表 |
 | Arm·T | 实验、数据、训练、模型与工厂同一套，可改。回归 mse；排序 LambdaRank（截断 30） | 运行台：排序头 Rank IC、ICIR、NDCG@30、Top10% y；回归头 MSE、Rank IC、ICIR、命中、Top10% y。无因子表 |
 

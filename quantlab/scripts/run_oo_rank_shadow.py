@@ -1,4 +1,4 @@
-"""跑一轮 ŷ_oo_rank LambdaRank OOS（Gate lift 主，IC / ICIR 对照）。
+"""跑一轮 ŷ_oo_rank LambdaMART OOS（Gate lift 主，IC / ICIR 对照）。
 
 特征与 ŷ_oo 同口径：原始 sub_score。
 标签: excess_mode=index（扣指数后的超额收益）
@@ -100,7 +100,7 @@ def run_one(stock_bars, index_bars, day_panels, excess_mode: str = "index"):
         print(f"  backend: {rec}")
     gn = rank_m.get("gate_n") or oos.get("gate_n") or 10
     print()
-    print(f"  {'':28s}  {'LambdaRank':>10s}")
+    print(f"  {'':28s}  {'LambdaMART':>10s}")
     print(f"  {f'Gate lift<{gn}':28s}  {_f(rank_m.get('gate_lift')):>10s}")
     print(f"  {f'Gate y%<{gn}':28s}  {_f(rank_m.get('gate_mean_y')):>10s}")
     print(f"  {'NDCG@10':28s}  {_f(rank_m.get('ndcg_at_k'), fmt='', w=4):>10s}")
@@ -145,13 +145,13 @@ def main():
         return
 
     print(f"\n{'=' * 70}")
-    print("  汇总: LambdaRank Top-10 均值收益(%)")
+    print("  汇总: LambdaMART Top-10 均值收益(%)")
     print(f"{'=' * 70}")
     oos = track.get("oos") or {}
     rank_m = oos.get("oo_rank") or {}
     rv = rank_m.get("topk_mean_y_oo")
     if rv is not None:
-        print(f"  LambdaRank={rv:+.4f}%")
+        print(f"  LambdaMART={rv:+.4f}%")
     else:
         print("  N/A")
 

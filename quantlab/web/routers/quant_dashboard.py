@@ -412,6 +412,17 @@ def dashboard_market_context() -> Dict[str, Any]:
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
+@router.get("/api/dashboard/policy-driver")
+
+def dashboard_policy_driver(day: str = "") -> Dict[str, Any]:
+    """政策驱动按日回看。只读已落盘日志，不拉电报、不重滤。"""
+    from adapters.macro.policy_driver import read_policy_driver_log
+
+    try:
+        return read_policy_driver_log(day=day or None)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
 @router.get("/api/dashboard/risk-metrics")
 
 def dashboard_risk_metrics() -> Dict[str, Any]:

@@ -178,7 +178,7 @@ def _prepare_complete_panel(
     剔除缺测过多的列和真常数（max−min≤eps）。不按原始标准差设下限。
     一列至少盖住训练行的 1/4；交集仍不到 1/4 时，继续丢掉最空的列。
     另丢掉 SUMP/SUMN（及 V 对）恒等冗余，只留 SUMD/VSUMD（Ridge 路径；
-    LightGBM/LambdaRank 不经此函数，L1 仍算全份额对）。
+    LightGBM/LambdaMART 不经此函数，L1 仍算全份额对）。
     ``impute_keys``：这些列缺测按观测均值填后再挑完整行（标准化后 z=0），
     与 live 缺键填均值对齐；未列出的列仍缺则整行丢掉。
     """

@@ -602,7 +602,7 @@ class AgentOpsService:
                 "ok": not stale and not missing,
                 "label": "盘前 ingest 新鲜度",
                 "detail": (
-                    "上下文过期或缺失 · 请在 Prior Desk 点「刷新 ingest」或跑 pre_market_ingest"
+                    "上下文过期或缺失 · 请在市场先验点「刷新」或跑 pre_market_ingest"
                     if (stale or missing)
                     else "freshness 可用"
                 ),
@@ -674,7 +674,7 @@ class AgentOpsService:
             "impact_note": "不进 ŷ；仅纸面买/持仓缩放",
             "disclaimer": "只读简报；数字来自 market_context；AI 不得改写；不写 signal_config。",
             "hint": (
-                "若 freshness 过期：Prior Desk「刷新 ingest」或 schedule pre_market_ingest。"
+                "若 freshness 过期：市场先验「刷新」或 schedule pre_market_ingest。"
                 if (stale or missing)
                 else None
             ),

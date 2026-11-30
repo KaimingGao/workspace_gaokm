@@ -207,7 +207,7 @@ function normalizeLoss(raw) {
   return "mse";
 }
 
-/** Arm·L 回归头固定 l2，排序头固定 LambdaRank。 */
+/** Arm·L 回归头固定 l2，排序头固定 LambdaMART（损失键仍是 lambdarank）。 */
 function shownLoss(head) {
   if (head === "oo_rank" || head === "tc_rank") return "lambdarank";
   return "l2";

@@ -1,4 +1,4 @@
-"""ŷ_oo_rank LambdaRank 截面名次测试。"""
+"""ŷ_oo_rank LambdaMART 截面名次测试。"""
 
 from __future__ import annotations
 
@@ -307,7 +307,7 @@ class TestNanLabelRank(unittest.TestCase):
         self.assertEqual(fit.get("n_rank_rows_dropped"), 7)
 
 def _synth_varying_pool_days(seed: int = 0):
-    """每日池大小不一（22~55），专门复现 LightGBM LambdaRank label 映射 bug。
+    """每日池大小不一（22~55），专门复现 LightGBM LambdaMART label 映射 bug。
 
     旧版默认 label_gain=[0,1,3,...,2^30-1] 仅 31 项，label>=31 即抛
     "Label X is not less than the number of label mappings (31)"。
@@ -444,7 +444,7 @@ class TestRankLabels(unittest.TestCase):
 
 
 class TestOoRankVaryingPool(unittest.TestCase):
-    """回归测试：日池大小不齐时 LambdaRank 不应崩在 label 映射。"""
+    """回归测试：日池大小不齐时 LambdaMART 不应崩在 label 映射。"""
 
     @unittest.skipUnless(_has_lightgbm(), "lightgbm 未安装")
     def test_fit_lambdarank_varying_pool_sizes(self):
@@ -634,7 +634,7 @@ class TestOoRankFit(unittest.TestCase):
         self.assertAlmostEqual(by["600000"]["y_oo_rank_score"], 1.5)
 
     def test_legacy_lambdarank_coefficients_only_rejected(self):
-        """旧 LambdaRank 无 booster 的线性包不再打分（gain 误当 β 会错）。"""
+        """旧 LambdaMART 无 booster 的线性包不再打分（gain 误当 β 会错）。"""
         from core.research.oo_rank_lambdarank import (
             _resolve_oo_rank_fit,
             predict_oo_rank_from_features,
@@ -856,7 +856,7 @@ class TestOoRankFit(unittest.TestCase):
                 self.assertNotIn("shadow_only", doc or {})
 
     def test_persist_rejects_ridge_only_draft(self):
-        """旧 Ridge 草稿不得被标成 LambdaRank 晋级。"""
+        """旧 Ridge 草稿不得被标成 LambdaMART 晋级。"""
         from core.research.oo_rank_lambdarank import persist_oo_rank_model
 
         ridge_m = {
@@ -1195,7 +1195,7 @@ class TestOoRankFittedAt(unittest.TestCase):
             self.assertTrue(doc.get("fitted_at"))
 
     def test_get_model_merges_lambdarank_from_last_report(self):
-        """落盘包无 backends 时，同窗 last_report 补 LambdaRank；旧 ridge 包剔除。"""
+        """落盘包无 backends 时，同窗 last_report 补 LambdaMART；旧 ridge 包剔除。"""
         import json
 
         from quant.services.quant_service import QuantService
@@ -1558,7 +1558,7 @@ class TestRankCrossSectionZ(unittest.TestCase):
 
 class TestOoRankLookback(unittest.TestCase):
     def test_fit_lookback_drops_feature_pad(self):
-        """垫根可以进面板；标签隔离 1 日后，LambdaRank 只看见训练窗。"""
+        """垫根可以进面板；标签隔离 1 日后，LambdaMART 只看见训练窗。"""
         from core.research.oo_rank_lambdarank import fit_oo_rank_report
 
         start = date(2024, 1, 1)

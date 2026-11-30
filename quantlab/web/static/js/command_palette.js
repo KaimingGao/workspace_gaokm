@@ -20,7 +20,7 @@ const COMMANDS = [
     label: "前往 · 模型中心 Arm·L",
     hint: "/yhat-l",
     href: "/yhat-l",
-    keywords: "模型中心 arm-l lightgbm lambdarank yhat-l oo τc tau rank lgb l4 拟合 隐藏",
+    keywords: "模型中心 arm-l lightgbm lambdarank lambdamart yhat-l oo τc tau rank lgb l4 拟合 隐藏",
   },
   {
     id: "nav-yhat-r",

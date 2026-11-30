@@ -229,8 +229,8 @@ function renderMarketContext(ctx) {
 
   if (!ctx || ctx.ok === false) {
     host.innerHTML =
-      `<div class="dashboard-market-context-empty">盘前上下文未就绪 · 点击「刷新 ingest」拉取 macro/情绪/公告</div>` +
-      `<div class="dashboard-market-context-toolbar"><button type="button" class="dialog-btn secondary dashboard-market-context-refresh" id="dashboard-context-refresh">刷新 ingest</button></div>`;
+      `<div class="dashboard-market-context-empty">盘前上下文未就绪 · 点击「刷新」拉取宏观、情绪、公告</div>` +
+      `<div class="dashboard-market-context-toolbar"><button type="button" class="dialog-btn secondary dashboard-market-context-refresh" id="dashboard-context-refresh">刷新</button></div>`;
     wireMarketContextRefresh(host);
     return;
   }
@@ -338,7 +338,7 @@ function renderMarketContext(ctx) {
       sub: ctx.computed_at ? ctx.computed_at.slice(0, 16) : "—",
       cls: stale,
       tip:
-        "盘前上下文最近一次计算/展示时间。需刷新时请点「刷新 ingest」（过期约 18h）。非盘中 tick。",
+        "盘前上下文最近一次计算/展示时间。需更新时请点「刷新」（过期约 18h）。非盘中 tick。",
     },
   ];
 
@@ -353,7 +353,7 @@ function renderMarketContext(ctx) {
         }
         ${
           showIngestBtn
-            ? `<button type="button" class="dialog-btn secondary dashboard-market-context-refresh" id="dashboard-context-refresh" title="重新拉取 macro / 情绪 / 公告快照">刷新 ingest</button>`
+            ? `<button type="button" class="dialog-btn secondary dashboard-market-context-refresh" id="dashboard-context-refresh" title="重新拉取 macro / 情绪 / 公告快照">刷新</button>`
             : ""
         }
       </div>
@@ -375,7 +375,7 @@ function renderMarketContext(ctx) {
               macroErrHint || "akshare/网络"
             )}）· 情绪/公告/Regime 仍可用</p>`
           : !dataReady
-            ? `<p class="dashboard-mctx-degraded-hint">尚未 ingest · 点「刷新 ingest」</p>`
+            ? `<p class="dashboard-mctx-degraded-hint">尚未拉取 · 点「刷新」</p>`
             : ""
       }
       ${
@@ -436,24 +436,23 @@ function wireMarketContextRefresh(host, btnEl) {
   refreshBtn.dataset.bound = "1";
   refreshBtn.addEventListener("click", async () => {
     refreshBtn.disabled = true;
-    refreshBtn.textContent = "ingest…";
+    refreshBtn.classList.add("is-busy");
+    refreshBtn.setAttribute("aria-busy", "true");
+    refreshBtn.textContent = "刷新";
     try {
       const res = await runMarketContextIngest(apiFetch, { backfill: true });
       if (res && res.ok !== false) {
-        refreshBtn.textContent = "完成";
+        refreshBtn.removeAttribute("title");
         loadDashboardData(readActiveRange(), readBenchmarkFlag());
       } else {
-        refreshBtn.textContent = res?.error || "失败";
+        refreshBtn.title = res?.error || "刷新失败";
       }
-    } catch (_) {
-      refreshBtn.textContent = "失败";
+    } catch (err) {
+      refreshBtn.title = String(err?.message || err || "刷新失败");
     } finally {
-      setTimeout(() => {
-        refreshBtn.disabled = false;
-        if (refreshBtn.textContent === "完成" || refreshBtn.textContent === "失败") {
-          refreshBtn.textContent = "刷新 ingest";
-        }
-      }, 1200);
+      refreshBtn.disabled = false;
+      refreshBtn.classList.remove("is-busy");
+      refreshBtn.removeAttribute("aria-busy");
     }
   });
 }

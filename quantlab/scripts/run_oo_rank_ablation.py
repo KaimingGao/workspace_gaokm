@@ -1,6 +1,6 @@
-"""ŷ_oo_rank 单段 raw holdout 验证（单头 LambdaRank）。
+"""ŷ_oo_rank 单段 raw holdout 验证（单头 LambdaMART）。
 
-一次建面板，再拟合 LambdaRank。
+一次建面板，再拟合 LambdaMART。
 
 用法: PYTHONUNBUFFERED=1 python scripts/run_oo_rank_ablation.py
 结果: data/oo_rank_ablation_matrix.json
@@ -79,7 +79,7 @@ def main() -> None:
         _log("ERROR: 截面日不足")
         sys.exit(1)
 
-    _log("\n>>> LambdaRank")
+    _log("\n>>> LambdaMART")
     track = compare_oo_rank_shadow_track(
         stock_bars,
         holdout_trading_days=20,
@@ -130,7 +130,7 @@ def main() -> None:
             (r.get("gate") or {}).get("pass") for r in rows if r.get("success")
         ),
         "note": (
-            "单段 holdout · 单头 LambdaRank；正式推进需 ≥2 段互不重叠 holdout 均过闸。"
+            "单段 holdout · 单头 LambdaMART；正式推进需 ≥2 段互不重叠 holdout 均过闸。"
         ),
     }
     path = os.path.join(ROOT, "data", "oo_rank_ablation_matrix.json")

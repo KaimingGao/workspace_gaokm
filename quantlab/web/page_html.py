@@ -122,7 +122,7 @@ def _yhat_factory_panel(factory: str) -> str:
     if fac == "L":
         arms_rail = (
             '<span class="quant-path-step quant-pro-path-step is-active" data-state="busy" '
-            'title="LightGBM / LambdaRank · 全量因子">'
+            'title="LightGBM / LambdaMART · 全量因子">'
             '<span class="quant-pro-path-num">Arm·L</span> LightGBM</span>'
         )
         fills = {
@@ -130,13 +130,14 @@ def _yhat_factory_panel(factory: str) -> str:
             "{{EYEBROW}}": "LightGBM Factory",
             "{{PAGE_H2}}": "模型中心 · Arm·L",
             "{{HELP_BLURB}}": (
-                "本页只训 <strong>Arm·L（LightGBM / LambdaRank）</strong>。"
+                "本页只训 <strong>Arm·L（LightGBM / LambdaMART）</strong>。"
                 "四头各自拟合与评测；绝对指标，无页内 vs T 硬闸；跨厂对照留给研究枢纽。不写 live。"
             ),
             "{{ARMS_TITLE}}": "本厂模型臂",
             "{{ARMS_RAIL}}": arms_rail,
             "open[T]→open[T+1] · mse": "open[T]→open[T+1] · LightGBM",
             "price[τ]→close[T] · mse": "price[τ]→close[T] · LightGBM",
+            "CS rank · LambdaRank": "CS rank · LambdaMART",
         }
     elif fac == "R":
         arms_rail = (

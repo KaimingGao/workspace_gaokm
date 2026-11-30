@@ -85,8 +85,8 @@ def _preopen_policy_snip(policy: Dict[str, Any]) -> str:
     text = build_headline(items)
     if not text:
         return ""
-    # 去掉月-日和钟点，芯片里只留短标题
-    title = re.sub(r"^(?:\d{2}-\d{2}\s+)?\d{1,2}:\d{2}\s+", "", text).strip()
+    # 去掉日期和钟点，芯片里只留短标题
+    title = re.sub(r"^(?:(?:\d{4}-)?\d{2}-\d{2}\s+)?\d{1,2}:\d{2}\s+", "", text).strip()
     if len(title) > 18:
         title = title[:17].rstrip() + "…"
     return title
@@ -298,7 +298,7 @@ def build_overnight_headline(
             )
 
     parts = [str(seg.get("text") or "") for seg in segments if seg.get("text")]
-    text = " · ".join(parts) if parts else "盘前上下文未齐 · 刷新 ingest"
+    text = " · ".join(parts) if parts else "盘前上下文未齐 · 点刷新"
     return {
         "text": text,
         "tone": tone,

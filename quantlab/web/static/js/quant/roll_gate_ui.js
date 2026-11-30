@@ -128,7 +128,7 @@ export function installRollGateUi(q) {
         label = "拟合 oo 名次";
         step = 2;
       } else if (/OO\s*Lambda|oo\s*lambda/i.test(msg)) {
-        label = "拟合 oo LambdaRank";
+        label = "拟合 oo LambdaMART";
         step = 2;
       } else if (
         /τc\s*LightGBM|tc\s*lightgbm|τc\s*LGB|tc\s*lgb|τc\s*Ridge|tc\s*ridge/i.test(
@@ -141,7 +141,7 @@ export function installRollGateUi(q) {
         label = "拟合 τc 名次";
         step = 4;
       } else if (/τc\s*Lambda|tc\s*lambda/i.test(msg)) {
-        label = "拟合 τc LambdaRank";
+        label = "拟合 τc LambdaMART";
         step = 4;
       }
       return {

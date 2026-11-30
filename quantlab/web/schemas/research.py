@@ -137,7 +137,7 @@ class TcLgbRequest(_CrossSectionZscore):
 
 
 class OoRankRequest(_CrossSectionZscore):
-    """ŷ_oo_rank：单头 LambdaRank；成交 oo_rank=1..n；进合成 rank_score（买序/阈值）。"""
+    """ŷ_oo_rank：单头 LambdaMART；成交 oo_rank=1..n；进合成 rank_score（买序/阈值）。"""
 
     lookback: int = Field(default=700, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -165,7 +165,7 @@ class OoRankRequest(_CrossSectionZscore):
         default=5.0,
         ge=0.0,
         le=100.0,
-        description="LambdaRank L2；默认 5（与 LAMBDARANK_L2 鲁棒默认一致）",
+        description="LambdaMART L2；默认 5（与 LAMBDARANK_L2 鲁棒默认一致）",
     )
     backend: str = Field(
         default="auto",
@@ -174,7 +174,7 @@ class OoRankRequest(_CrossSectionZscore):
     )
     persist: bool = Field(
         default=False,
-        description="True=写入 LambdaRank 到模型文件（路径由 persist_role 决定；不重训）",
+        description="True=写入 LambdaMART 到模型文件（路径由 persist_role 决定；不重训）",
     )
     persist_role: str = Field(
         default="live",
@@ -207,7 +207,7 @@ class OoRankRequest(_CrossSectionZscore):
 
 
 class TcRankRequest(OoRankRequest):
-    """ŷ_τc_rank：单头 LambdaRank；标签 price[τ]→close[T]。启用只落盘；不进 fuse；进合成 rank_score（买序/阈值）。"""
+    """ŷ_τc_rank：单头 LambdaMART；标签 price[τ]→close[T]。启用只落盘；不进 fuse；进合成 rank_score（买序/阈值）。"""
 
     sync: bool = Field(
         default=False,

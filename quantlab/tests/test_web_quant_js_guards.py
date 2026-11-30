@@ -452,7 +452,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("paintRidgeEnableStatus", quant_js)
         self.assertIn("renderOoRankCoefTable(rm", quant_js)
         self.assertIn("backend: \"lambdarank\"", quant_js)
-        self.assertIn('quant-rank-backend is-lambdarank">LambdaRank', quant_js)
+        self.assertIn('quant-rank-backend is-lambdarank">LambdaMART', quant_js)
         self.assertIn('quant-rank-backend is-ridge">Ridge', quant_js)
         self.assertIn("messageHtml", quant_js)
         self.assertNotIn("quant-oos-compare-note", quant_js)
@@ -2612,7 +2612,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("ŷ_τc_rank 组成", tip_js)
         self.assertIn("formula_terms_oo_rank", tip_js)
         self.assertIn("formula_terms_tc_rank", tip_js)
-        # LambdaRank tip 因子表 gain%（与枢纽同数；按本票 |贡献| 截 Top）
+        # LambdaMART tip 因子表 gain%（与枢纽同数；按本票 |贡献| 截 Top）
         # 落盘已是百分数；勿再把 ≤1.5 当 0–1 份额（1.46% 会显示成 146%）
         self.assertIn("gain%", tip_js)
         self.assertIn("showGain", tip_js)
@@ -3088,7 +3088,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("formula_terms_t45", table_js)
         self.assertIn("formula_terms_t75", table_js)
         self.assertIn('!String(t.note || "").includes("缺特征")', tip_js)
-        # LambdaRank / τc_rank：缺特征仍可能有非零 pred_contrib，不得整表滤掉
+        # LambdaMART / τc_rank：缺特征仍可能有非零 pred_contrib，不得整表滤掉
         self.assertIn("keepMissingTree", tip_js)
         self.assertIn('key === "tc_rank"', tip_js)
         self.assertIn("另 ${missingN} 项缺特征未列出", tip_js)
@@ -5980,7 +5980,9 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("strategy-path-step", quant_js)
         self.assertNotIn("正在刷新盘前快照", strat_js)
         self.assertNotIn('btn.classList.add("is-busy")', strat_js)
-        self.assertIn('setMctxStatus("ingest…", { busy: true })', strat_js)
+        self.assertIn('setMctxStatus("刷新中", { busy: true })', strat_js)
+        self.assertIn('id="strategy-policy-day"', panel)
+        self.assertIn("/api/dashboard/policy-driver", strat_js)
         self.assertIn('id="strategy-mctx-status"', panel)
         self.assertNotIn("setStrategyMetaStatus(", strat_js)
         self.assertIn('id="strategy-regime-board"', panel)

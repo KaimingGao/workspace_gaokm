@@ -228,6 +228,10 @@ body[data-page="strategy"] .strategy-mctx-status {
 }
 
 body[data-page="strategy"] .strategy-mctx-status.is-busy {
+  display: inline-flex;
+  align-items: center;
+  overflow: visible;
+  text-overflow: unset;
   color: var(--ink-2, #374151);
 }
 
@@ -607,7 +611,7 @@ body[data-page="strategy"] #strategy-mctx-regime-pill.quant-fingerprint {
 }
 
 /* 页内按钮对齐数据中心：芯片高、2px、无大写。
-   盘前简报 / 刷新 ingest 为主按钮（带投影）；其余 AI 动作为描边次按钮。 */
+   盘前简报 / 刷新 为主按钮（带投影）；其余 AI 动作为描边次按钮。 */
 body[data-page="strategy"] .strategy-page .dialog-btn {
   display: inline-flex;
   align-items: center;
@@ -821,6 +825,22 @@ body[data-page="strategy"] .strategy-event-card .strategy-desk-inline-meta {
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+body[data-page="strategy"] .strategy-policy-day {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: var(--sys-desk-chip-h);
+  max-width: 12rem;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--bg-card, #fff);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--sys-fs-micro);
+  line-height: var(--sys-desk-chip-h);
 }
 
 body[data-page="strategy"] .strategy-event-card .quant-pro-card-body {

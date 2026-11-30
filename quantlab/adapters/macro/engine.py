@@ -3,8 +3,7 @@
 
 import logging
 import os
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeoutError
+import threading
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -33,24 +32,39 @@ _SINA_INDEX_SYMBOL = {
 
 
 def _call_with_timeout(fn, *args, timeout: Optional[float] = None, **kwargs):
-    """避免 akshare 卡死拖垮 pre_market_ingest。"""
+    """避免 akshare 卡死拖垮 pre_market_ingest。
+
+    超时后立刻返回。daemon 线程，不在退出时再等挂死的远端调用。
+    """
     lim = float(timeout if timeout is not None else _FETCH_TIMEOUT_SEC)
     if lim <= 0:
         return fn(*args, **kwargs)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        fut = pool.submit(fn, *args, **kwargs)
+    box: Dict[str, Any] = {}
+
+    def run() -> None:
         try:
-            return fut.result(timeout=lim)
-        except FuturesTimeoutError:
-            logger.warning("macro fetch timeout after %.0fs: %s", lim, getattr(fn, "__name__", fn))
-            return None
-        except Exception:
-            logger.warning(
-                "macro fetch raised in thread: %s",
-                getattr(fn, "__name__", fn),
-                exc_info=True,
-            )
-            return None
+            box["value"] = fn(*args, **kwargs)
+        except Exception as exc:
+            box["error"] = exc
+
+    worker = threading.Thread(
+        target=run,
+        name=f"macro-{getattr(fn, '__name__', 'fetch')}",
+        daemon=True,
+    )
+    worker.start()
+    worker.join(lim)
+    if worker.is_alive():
+        logger.warning("macro fetch timeout after %.0fs: %s", lim, getattr(fn, "__name__", fn))
+        return None
+    if box.get("error") is not None:
+        logger.warning(
+            "macro fetch raised in thread: %s",
+            getattr(fn, "__name__", fn),
+            exc_info=box["error"],
+        )
+        return None
+    return box.get("value")
 
 
 # 符号别名 → ingest 键
@@ -620,13 +634,22 @@ def _series_payload(
     }
 
 
-def build_macro_snapshot(*, lookback: int = 30) -> Dict[str, Any]:
+def build_macro_snapshot(*, lookback: int = 30, on_step=None) -> Dict[str, Any]:
     """拉取跨市场序列并汇总为盘前 macro 快照。"""
     lookback = max(5, min(int(lookback or 30), 120))
     series: Dict[str, Any] = {}
     errors: List[str] = []
 
+    def _beat(label: str) -> None:
+        if on_step is None:
+            return
+        try:
+            on_step(str(label))
+        except Exception:
+            logger.debug("macro on_step failed", exc_info=True)
+
     # SOX / NDX via global index; fallback SOXX ETF
+    _beat("macro · 美股指数")
     for key, idx_name in (("sox", "费城半导体"), ("ndx", "纳斯达克")):
         got = _call_with_timeout(_fetch_global_index, idx_name, limit=lookback)
         bars, src = got if isinstance(got, tuple) else ([], "timeout")
@@ -641,11 +664,13 @@ def build_macro_snapshot(*, lookback: int = 30) -> Dict[str, Any]:
         else:
             errors.append(f"{key}:{src}")
 
+    _beat("macro · QQQ")
     got = _call_with_timeout(_fetch_us_etf, "QQQ", limit=lookback)
     bars, src = got if isinstance(got, tuple) else ([], "timeout")
     if bars:
         series["qqq"] = _series_payload("qqq", bars, source=src)
 
+    _beat("macro · KWEB")
     got = _call_with_timeout(_fetch_us_etf, "KWEB", limit=lookback)
     bars, src = got if isinstance(got, tuple) else ([], "timeout")
     if bars:
@@ -653,6 +678,7 @@ def build_macro_snapshot(*, lookback: int = 30) -> Dict[str, Any]:
     else:
         errors.append(f"kweb:{src}")
 
+    _beat("macro · A50")
     got = _call_with_timeout(_fetch_a50_futures, limit=lookback)
     bars, src = got if isinstance(got, tuple) else ([], "timeout")
     if bars:
@@ -661,6 +687,7 @@ def build_macro_snapshot(*, lookback: int = 30) -> Dict[str, Any]:
         errors.append(f"a50:{src}")
 
     # ES/NQ 当月连续：与 A50 共用东财 spot 缓存，补齐 Wind 外盘期货条
+    _beat("macro · 外盘期货")
     for fut_key, fut_name in (
         ("nq_fut", _EM_CONTINUOUS["nq_fut"]),
         ("es_fut", _EM_CONTINUOUS["es_fut"]),
@@ -673,6 +700,7 @@ def build_macro_snapshot(*, lookback: int = 30) -> Dict[str, Any]:
             errors.append(f"{fut_key}:{src}")
 
     # 大宗：铜优先连续名，原油按 NYMEX 成交量主力
+    _beat("macro · 大宗")
     for cmd_key, exact_or_pat in (
         ("copper", _EM_CONTINUOUS["copper"]),
         ("wti", _EM_VOLUME_PATTERNS["wti"]),
@@ -694,6 +722,7 @@ def build_macro_snapshot(*, lookback: int = 30) -> Dict[str, Any]:
         else:
             errors.append(f"{cmd_key}:{src}")
 
+    _beat("macro · 汇率利率")
     cnh_got = _call_with_timeout(_fetch_cnh_fx) or (None, None, "timeout", [])
     cnh_level, cnh_chg, cnh_src, cnh_bars = cnh_got
     if cnh_bars:
@@ -746,6 +775,7 @@ def build_macro_snapshot(*, lookback: int = 30) -> Dict[str, Any]:
         errors.append(f"us10y:{us10y_src}")
 
     # 波动：QVIX（A 股期权波动）作 VIX 代理
+    _beat("macro · 波动")
     got = _call_with_timeout(_fetch_qvix_bars, limit=lookback, timeout=20)
     bars, src = got if isinstance(got, tuple) else ([], "timeout")
     if bars:

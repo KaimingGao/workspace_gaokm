@@ -38,7 +38,7 @@ class PolicyDriverTests(unittest.TestCase):
         for word in ("国务院常务会议", "稳市", "中央汇金", "平准", "中长期资金"):
             self.assertIn(word, hit["hits"])
         self.assertIsNone(classify_flash(NVIDIA))
-        self.assertTrue(build_headline([hit]).startswith("11-27 12:05 "))
+        self.assertTrue(build_headline([hit]).startswith("2026-11-27 12:05 "))
         self.assertIn("国", build_headline([hit]))
         self.assertIsNone(
             classify_flash(
@@ -59,7 +59,7 @@ class PolicyDriverTests(unittest.TestCase):
             }
         )
         assert later is not None
-        self.assertTrue(build_headline([later, hit]).startswith("11-27 12:05 "))
+        self.assertTrue(build_headline([later, hit]).startswith("2026-11-27 12:05 "))
 
     def test_same_clock_keeps_its_own_day(self):
         from adapters.macro.policy_driver import build_headline, classify_flash
@@ -82,7 +82,7 @@ class PolicyDriverTests(unittest.TestCase):
         )
         assert day1 is not None and day2 is not None
         text = build_headline([day1, day2])
-        self.assertTrue(text.startswith("11-29 08:10 "))
+        self.assertTrue(text.startswith("2026-11-29 08:10 "))
         self.assertIn("降准", text)
         self.assertNotIn("11-28", text)
 
@@ -273,6 +273,51 @@ class PolicyDriverTests(unittest.TestCase):
         self.assertTrue(out["ok"])
         polled.assert_called_once_with(force=True)
 
+    def test_log_read_keeps_stored_rows_without_refilter(self):
+        from adapters.macro.policy_driver import read_policy_driver_log, write_events
+
+        stored = [
+            {
+                "id": "old",
+                "time": "2026-11-27 09:00:00",
+                "source": "em",
+                "category": "stabilize",
+                "stance": "risk_on",
+                "title": "这条标题已不再命中现行词表",
+            },
+            {
+                "id": "new",
+                "time": "2026-11-27 15:00:00",
+                "source": "cls",
+                "category": "liquidity",
+                "stance": "risk_on",
+                "title": "降准",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            write_events("2026-11-27", stored, log_dir=tmp)
+            path = os.path.join(tmp, "events-2026-11-27.jsonl")
+            with open(path, encoding="utf-8") as handle:
+                before = handle.read()
+            out = read_policy_driver_log(day="2026-11-27", log_dir=tmp)
+            with open(path, encoding="utf-8") as handle:
+                after = handle.read()
+            self.assertEqual(before, after)
+            self.assertTrue(out["ok"])
+            self.assertTrue(out["archived"])
+            self.assertFalse(out["missing"])
+            self.assertEqual(out["count"], 2)
+            self.assertEqual([row["title"] for row in out["items"]], ["降准", "这条标题已不再命中现行词表"])
+            self.assertIn("2026-11-27", out["days"])
+            bad = read_policy_driver_log(day="nope", log_dir=tmp)
+            self.assertTrue(bad["ok"])
+            self.assertTrue(bad["missing"])
+            self.assertEqual(bad["items"], [])
+            self.assertIn("2026-11-27", bad["days"])
+            absent = read_policy_driver_log(day="2020-01-02", log_dir=tmp)
+            self.assertTrue(absent["missing"])
+            self.assertEqual(absent["items"], [])
+
     def test_desk_shape(self):
         from web.dashboard.market import _policy_driver_desk
 
@@ -293,7 +338,7 @@ class PolicyDriverTests(unittest.TestCase):
                 ],
             }
         )
-        self.assertEqual(desk["headline"], "11-27 12:05 国务院常务会议")
+        self.assertEqual(desk["headline"], "2026-11-27 12:05 国务院常务会议")
         self.assertEqual(len(desk["items"]), 1)
         self.assertIn("不改", desk["note"])
         noisy = [

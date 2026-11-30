@@ -77,12 +77,12 @@ def invalidate_market_context_cache() -> None:
     _CTX_CACHE = None
 
 
-def ingest_macro(*, lookback: int = 30) -> Dict[str, Any]:
+def ingest_macro(*, lookback: int = 30, on_step=None) -> Dict[str, Any]:
     from core.ports.market import build_macro_snapshot
     from core.research.macro_history import save_macro_history_index
 
     prior, _meta = load_macro_snapshot(max_age_hours=168.0)
-    snap = build_macro_snapshot(lookback=lookback)
+    snap = build_macro_snapshot(lookback=lookback, on_step=on_step)
     if prior and (snap.get("errors") or not snap.get("success")):
         snap = merge_macro_snapshots(snap, prior)
     path = save_market_snapshot("macro", snap, data_source="macro_ingest")
@@ -188,31 +188,47 @@ def ingest_tech_catalyst(*, tech_1d_pct: Optional[float] = None) -> Dict[str, An
     return {"ok": bool(snap.get("success")), "path": path, "snapshot": snap}
 
 
-def ingest_pre_market_bundle(*, lookback: int = 30) -> Dict[str, Any]:
+def ingest_pre_market_bundle(*, lookback: int = 30, on_step=None) -> Dict[str, Any]:
     """盘前一键：macro + 情绪 + 公告 + 北向/概念流/日历/科技涨因/政策驱动。"""
-    macro_r = ingest_macro(lookback=lookback)
+
+    def _beat(label: str) -> None:
+        if on_step is None:
+            return
+        try:
+            on_step(str(label))
+        except Exception:
+            logger.debug("pre_market on_step failed", exc_info=True)
+
+    _beat("macro")
+    macro_r = ingest_macro(lookback=lookback, on_step=on_step)
+    _beat("情绪")
     sent_r = ingest_market_sentiment()
+    _beat("公告")
     ann_r = ingest_announcement()
     north_r: Dict[str, Any] = {}
     flow_r: Dict[str, Any] = {}
     cal_r: Dict[str, Any] = {}
     tech_r: Dict[str, Any] = {}
     policy_r: Dict[str, Any] = {}
+    _beat("北向")
     try:
         north_r = ingest_northbound()
     except Exception:
         logger.debug("northbound ingest skipped", exc_info=True)
         north_r = {"ok": False}
+    _beat("概念流")
     try:
         flow_r = ingest_concept_flow()
     except Exception:
         logger.debug("concept flow ingest skipped", exc_info=True)
         flow_r = {"ok": False}
+    _beat("宏观日历")
     try:
         cal_r = ingest_macro_calendar()
     except Exception:
         logger.debug("macro calendar ingest skipped", exc_info=True)
         cal_r = {"ok": False}
+    _beat("隔夜涨因")
     try:
         tech_pct = None
         snap = (macro_r or {}).get("snapshot") if isinstance(macro_r, dict) else None
@@ -222,11 +238,13 @@ def ingest_pre_market_bundle(*, lookback: int = 30) -> Dict[str, Any]:
     except Exception:
         logger.debug("tech catalyst ingest skipped", exc_info=True)
         tech_r = {"ok": False}
+    _beat("政策电报")
     try:
         policy_r = ingest_policy_driver()
     except Exception:
         logger.debug("policy driver ingest skipped", exc_info=True)
         policy_r = {"ok": False}
+    _beat("概念图谱")
     concept_r = None
     try:
         from core.signal.config import load_signal_config
@@ -236,6 +254,7 @@ def ingest_pre_market_bundle(*, lookback: int = 30) -> Dict[str, Any]:
             concept_r = refresh_concept_graph(max_concepts=int(pm.get("concept_graph_cap") or 8))
     except Exception:
         logger.debug("concept graph on ingest skipped", exc_info=True)
+    _beat("分钟预热")
     minute_r = None
     try:
         from core.signal.config import load_signal_config

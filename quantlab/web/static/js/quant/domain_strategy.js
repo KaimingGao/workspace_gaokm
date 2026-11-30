@@ -204,11 +204,11 @@ export function installStrategy(q) {
   }
 
   function policyDay(raw) {
-    const m = String(raw || "").match(/\d{4}-(\d{2})-(\d{2})/);
-    return m ? `${m[1]}-${m[2]}` : "";
+    const m = String(raw || "").match(/(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : "";
   }
 
-  /** 政策电报时间标题：月-日 + 钟点。条目跨日，只留 HH:MM 会串天。 */
+  /** 政策电报时间标题：年-月-日 + 钟点。条目跨日，只留 HH:MM 会串天。 */
   function policyStamp(raw) {
     const day = policyDay(raw);
     const clock = policyClock(raw);
@@ -218,7 +218,7 @@ export function installStrategy(q) {
 
   function policyHeadline(head, items) {
     const text = String(head || "").trim();
-    if (!text || /^\d{2}-\d{2}\s+\d{1,2}:\d{2}/.test(text)) return text;
+    if (!text || /^(?:\d{4}-)?\d{2}-\d{2}\s+\d{1,2}:\d{2}/.test(text)) return text;
     const lead = (text.match(/^(\d{1,2}:\d{2})\b/) || [])[1];
     if (!lead) return text;
     const clock = policyClock(lead);
@@ -269,11 +269,119 @@ export function installStrategy(q) {
     else el.removeAttribute("aria-busy");
   }
 
+  let policyViewDay = "";
+
+  function paintPolicyLog(pack) {
+    const policyMeta = document.getElementById("strategy-policy-meta");
+    const policyHost = document.getElementById("strategy-policy-events");
+    const select = document.getElementById("strategy-policy-day");
+    const data = pack && typeof pack === "object" ? pack : {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    const today = String(data.today || "");
+    const day = String(data.day || today || "");
+    const days = Array.isArray(data.days) && data.days.length ? data.days : today ? [today] : [];
+    if (select) {
+      const sig = `${days.join("|")}#${day}`;
+      if (select.dataset.sig !== sig) {
+        select.dataset.sig = sig;
+        select.innerHTML = days
+          .map((d) => {
+            const label = d === today ? `今天 ${d}` : String(d);
+            return `<option value="${escapeHtml(d)}">${escapeHtml(label)}</option>`;
+          })
+          .join("");
+      }
+      if (day) select.value = day;
+    }
+    const archived = !!data.archived || (!!today && day && day !== today);
+    const md = day;
+    const head = policyHeadline(data.headline, items);
+    if (policyMeta) {
+      if (archived) {
+        policyMeta.textContent = [md, `${data.count ?? items.length} 条`, "日志"]
+          .filter(Boolean)
+          .join(" · ");
+      } else if (data.degraded) {
+        policyMeta.textContent = head
+          ? `${head} · 快讯超时，保留已合并`
+          : "快讯超时，保留已合并";
+      } else {
+        policyMeta.textContent =
+          head || (items.length ? `${items.length} 条` : "当日无政策电报");
+      }
+    }
+    if (!policyHost) return;
+    const stanceLab = { risk_on: "偏暖", risk_off: "偏冷", neutral: "中性" };
+    const catLab = { stabilize: "稳市", liquidity: "流动性", regulator: "监管" };
+    const srcLab = { cls: "财联社", em: "东财" };
+    if (!items.length) {
+      policyHost.innerHTML = `<p class="strategy-desk-empty">${
+        archived || data.missing ? "该日无政策电报" : "当日无政策电报"
+      }</p>`;
+      return;
+    }
+    policyHost.innerHTML = items
+      .map((item) => {
+        const when = policyStamp(item.time);
+        const tags = [
+          srcLab[item.source] || item.source || "",
+          catLab[item.category] || "",
+          stanceLab[item.stance] || "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          `<article class="strategy-event-item">` +
+          `<div class="strategy-event-head">` +
+          (when ? `<span class="strategy-event-code">${escapeHtml(when)}</span>` : "") +
+          (tags ? `<span class="strategy-event-tag">${escapeHtml(tags)}</span>` : "") +
+          `</div>` +
+          `<div class="strategy-event-title">${escapeHtml(String(item.title || ""))}</div>` +
+          `</article>`
+        );
+      })
+      .join("");
+  }
+
+  function bindPolicyDay() {
+    const select = document.getElementById("strategy-policy-day");
+    if (!select || select.dataset.bound === "1") return;
+    select.dataset.bound = "1";
+    select.addEventListener("change", () => {
+      policyViewDay = select.value || "";
+      loadPolicyHistory(policyViewDay).catch((err) => {
+        paintPolicyLog({ missing: true, items: [] });
+        const meta = document.getElementById("strategy-policy-meta");
+        if (meta) meta.textContent = String(err.message || err);
+      });
+    });
+  }
+
+  async function loadPolicyHistory(day) {
+    bindPolicyDay();
+    const query = day ? `?day=${encodeURIComponent(day)}` : "";
+    const res = await apiFetch(`/api/dashboard/policy-driver${query}`);
+    const data = res && res.ok !== false && res.data ? res.data : null;
+    if (!data || data.ok === false) {
+      paintPolicyLog({ missing: true, items: [] });
+      const meta = document.getElementById("strategy-policy-meta");
+      if (meta) meta.textContent = (res && res.error) || "政策日志读取失败";
+      return;
+    }
+    policyViewDay = String(data.day || "");
+    paintPolicyLog(data);
+  }
+
   async function loadMarketContextPanel() {
     const macroHost = document.getElementById("quant-macro-context-strip");
     if (macroHost) {
       loadAndPaintMacroStrip(macroHost, apiFetch, escapeHtml).catch(() => {});
     }
+    const policyP = loadPolicyHistory(policyViewDay).catch((err) => {
+      paintPolicyLog({ missing: true, items: [] });
+      const meta = document.getElementById("strategy-policy-meta");
+      if (meta) meta.textContent = String(err.message || err);
+    });
     try {
       const ctxRes = await apiFetch("/api/dashboard/market-context");
       const ctx = ctxRes.ok !== false && ctxRes.data ? ctxRes.data : null;
@@ -281,8 +389,7 @@ export function installStrategy(q) {
         renderRegimeBoard({});
         paintPriorDesk(null);
         setMctxStatus("盘前上下文未就绪", { tone: "warn" });
-        return;
-      }
+      } else {
       const fresh = ctx.freshness || {};
       const age = ageLabel(fresh.parts);
       const bits = [];
@@ -299,11 +406,13 @@ export function installStrategy(q) {
       setMctxStatus(bits.join(" · "), { tone });
       renderRegimeBoard(ctx.regime || {});
       paintPriorDesk(ctx);
+      }
     } catch (err) {
       renderRegimeBoard({});
       paintPriorDesk(null);
       setMctxStatus(String(err.message || err), { tone: "bad" });
     }
+    await policyP;
   }
 
   function ageText(h) {
@@ -367,7 +476,7 @@ export function installStrategy(q) {
       const body = document.getElementById("strategy-trust-body");
       if (body) {
         body.innerHTML = `<p class="strategy-desk-empty">${
-          ctx ? "无可信度快照 · 点刷新 ingest" : "盘前上下文未就绪"
+          ctx ? "无可信度快照 · 点刷新" : "盘前上下文未就绪"
         }</p>`;
       }
     } else {
@@ -495,7 +604,7 @@ export function installStrategy(q) {
         seriesMeta.textContent = rows.length ? `${rows.length} 标的 · 1D/5D` : "";
       }
       if (!rows.length) {
-        seriesHost.innerHTML = `<p class="strategy-desk-empty">无分项 · 刷新 ingest</p>`;
+        seriesHost.innerHTML = `<p class="strategy-desk-empty">无分项 · 点刷新</p>`;
       } else {
         seriesHost.innerHTML =
           `<table class="strategy-desk-table strategy-desk-table--series"><thead><tr>` +
@@ -541,7 +650,7 @@ export function installStrategy(q) {
             : "";
       }
       if (!reason && !items.length) {
-        catHost.innerHTML = `<p class="strategy-desk-empty">暂无涨因 · 刷新 ingest</p>`;
+        catHost.innerHTML = `<p class="strategy-desk-empty">暂无涨因 · 点刷新</p>`;
       } else {
         const tone = String(cat.tone || "flat");
         const toneCls =
@@ -797,55 +906,6 @@ export function installStrategy(q) {
       }
     }
 
-    const policy = desk.policy_driver || {};
-    const policyMeta = document.getElementById("strategy-policy-meta");
-    const policyHost = document.getElementById("strategy-policy-events");
-    if (policyHost) {
-      const policyItems = policy.items || [];
-      const stanceLab = { risk_on: "偏暖", risk_off: "偏冷", neutral: "中性" };
-      const catLab = { stabilize: "稳市", liquidity: "流动性", regulator: "监管" };
-      const srcLab = { cls: "财联社", em: "东财" };
-      if (policyMeta) {
-        const head = policyHeadline(policy.headline, policyItems);
-        policyMeta.textContent = policy.degraded
-          ? head
-            ? `${head} · 快讯超时，保留已合并`
-            : "快讯超时，保留已合并"
-          : head || (policyItems.length ? `${policyItems.length} 条` : "当日无政策电报");
-      }
-      if (!policyItems.length) {
-        policyHost.innerHTML = `<p class="strategy-desk-empty">当日无政策电报</p>`;
-      } else {
-        policyHost.innerHTML = policyItems
-          .map((item) => {
-            const when = policyStamp(item.time);
-            const tags = [
-              srcLab[item.source] || item.source || "",
-              catLab[item.category] || "",
-              stanceLab[item.stance] || "",
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              `<article class="strategy-event-item">` +
-              `<div class="strategy-event-head">` +
-              (when
-                ? `<span class="strategy-event-code">${escapeHtml(when)}</span>`
-                : "") +
-              (tags
-                ? `<span class="strategy-event-tag">${escapeHtml(tags)}</span>`
-                : "") +
-              `</div>` +
-              `<div class="strategy-event-title">${escapeHtml(
-                String(item.title || "")
-              )}</div>` +
-              `</article>`
-            );
-          })
-          .join("");
-      }
-    }
-
     const exp = desk.exposure || {};
     paintKpiRow("strategy-exposure-kpi-body", [
       { label: "观察池", value: exp.watching_n ?? "—", sub: "名单只数" },
@@ -999,21 +1059,25 @@ export function installStrategy(q) {
   async function refreshMarketContextPanel() {
     const btn = document.getElementById("strategy-mctx-refresh");
     if (btn) btn.disabled = true;
-    setMctxStatus("ingest…", { busy: true });
+    policyViewDay = "";
+    setMctxStatus("刷新中", { busy: true });
     try {
       const res = await runMarketContextIngest(apiFetch, { backfill: true });
-      if (res && res.ok === false) {
-        setMctxStatus(res.error || "ingest 失败", { tone: "bad" });
-        return;
-      }
+      const failed = !!(res && res.ok === false);
+      const failMsg = failed ? res.error || "刷新失败" : "";
       await loadMarketContextPanel();
+      if (failed) {
+        const cur = document.getElementById("strategy-mctx-status");
+        const fresh = cur && cur.textContent ? cur.textContent : "";
+        setMctxStatus(fresh ? `${failMsg} · ${fresh}` : failMsg, { tone: "bad" });
+      }
     } catch (err) {
       setMctxStatus(String(err.message || err), { tone: "bad" });
     } finally {
       if (btn) btn.disabled = false;
       const cur = document.getElementById("strategy-mctx-status");
-      if (cur && cur.textContent === "ingest…" && cur.classList.contains("is-busy")) {
-        setMctxStatus("ingest 超时或未返回", { tone: "warn" });
+      if (cur && cur.textContent === "刷新中" && cur.classList.contains("is-busy")) {
+        setMctxStatus("刷新超时或未返回", { tone: "warn" });
       }
     }
   }

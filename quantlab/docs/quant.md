@@ -107,7 +107,7 @@ score_bars → sub_scores（特征）
 | 样本 (code, date) | 日线 bar / watching 截面 |
 | 特征 X | `sub_scores` · `z_oo_*` · `raw_aoo_*` 等 |
 | 标签 y | `open[T+1]/open[T]-1`（ŷ_oo）；τ→close（ŷ_τc） |
-| 模型 f | ŷ_oo LightGBM · ŷ_τc LightGBM · LambdaRank · τ* |
+| 模型 f | ŷ_oo LightGBM · ŷ_τc LightGBM · LambdaMART · τ* |
 | 评估 | IC / IR · OOS · paper_replay · 纸面净值 |
 | 决策层 | `hard_reject` · `compute_buy_stance` · rank_lots 闸 |
 
@@ -444,7 +444,7 @@ open(t) ──y_τ(t)──► close(t) ──隔夜──► open(t+1)
 
 配置门：`scoring.rank_mode=predicted_score` · `min_predicted_score`。
 
-**拟合控件（ŷ_oo / ŷ_τc LightGBM · ŷ_oo_rank / ŷ_τc_rank 单头 LambdaRank · ŷ_τ30…90 LightGBM / Transformer）**：卡头训练窗 / Holdout；**日截面 Z 恒开**（UI 无勾选）。只训 Holdout 前一套；**启用研究**=草稿→研究槽；**启用执行**=研究槽→执行槽（晋级）。旧 Ridge 草稿拒晋级，须重训 LightGBM。
+**拟合控件（ŷ_oo / ŷ_τc LightGBM · ŷ_oo_rank / ŷ_τc_rank 单头 LambdaMART · ŷ_τ30…90 LightGBM / Transformer）**：卡头训练窗 / Holdout；**日截面 Z 恒开**（UI 无勾选）。只训 Holdout 前一套；**启用研究**=草稿→研究槽；**启用执行**=研究槽→执行槽（晋级）。旧 Ridge 草稿拒晋级，须重训 LightGBM。
 - **日截面 Z**（产品固定开）：入模特征按决策日截面 μ/σ。API `cross_section_zscore=false`（训练窗全局 μ/σ）已下线；缺省/true。物化层：**L1 Feature Lake**（按股×日 raw）+ **L2 DayCube**（按日 μ/σ / gap breadth，键含 `universe_hash`）；拟合写穿、回测/调仓/T0 复用。开关见 `QUANTLAB_FEATURE_LAKE` / `QUANTLAB_DAY_CUBE` / `QUANTLAB_BATCH_SCORE`。旧全局 μ/σ 落盘包推理仍可读，主路径 miss 时须重拟合。
 
 **调仓回测 ŷ_oo / ŷ_τc=LightGBM**；Horizon τ30…90 见 §4.3d（模型中心 L/T；枢纽套槽启用 L）。
@@ -482,9 +482,9 @@ score_stock(code) 续——
 | `predicted_score_blend` | ŷ_trade | 盘中：w·ŷ_oo + w·(缺口∘ŷ_τ)；**收盘后 eod_next：= ŷ_oo** |
 | `dual_score_fusion` | `"blend"` | 正交加权 |
 
-### 4.3 ŷ_oo_rank（LambdaRank · 截面名次）
+### 4.3 ŷ_oo_rank（LambdaMART · 截面名次）
 
-单头 **LightGBM LambdaRank**（按日 group 优化 NDCG）。特征与 ŷ_oo 同口径：原始 `sub_scores`；**日截面 Z 恒开**。因子表 KPI **主看** Gate lift / Gate y%（Holdout 日对本头相对分编 1..n，取 `rank < N` 默认 10 的等权标签均值及其相对全日 lift；另报强档 `rank < 100`）——研究 OOS 近似，**不是**调仓 UI「rank 名次」（`oo_rank_max` / `oo_rank_strong_max`，默认 6 / 12）。截面人数 `< N` 的日跳过；日度 lift **winsor** 后再平均（默认两端各 10%，至少 3 日才出）。IC / ICIR / Rank IC 同口径保留为对照（全截面相关不预示调仓）。启用写入研究/执行槽。
+单头 **LightGBM LambdaMART**（库参数仍是 ``objective=lambdarank``；按日 group 优化 NDCG）。特征与 ŷ_oo 同口径：原始 `sub_scores`；**日截面 Z 恒开**。因子表 KPI **主看** Gate lift / Gate y%（Holdout 日对本头相对分编 1..n，取 `rank < N` 默认 10 的等权标签均值及其相对全日 lift；另报强档 `rank < 100`）——研究 OOS 近似，**不是**调仓 UI「rank 名次」（`oo_rank_max` / `oo_rank_strong_max`，默认 6 / 12）。截面人数 `< N` 的日跳过；日度 lift **winsor** 后再平均（默认两端各 10%，至少 3 日才出）。IC / ICIR / Rank IC 同口径保留为对照（全截面相关不预示调仓）。启用写入研究/执行槽。
 相对分 `s` 经**当日观察池截面**编成整数名次 `y_oo_rank ∈ 1..n`（**1=相对分最高**），写入成交明细 **oo_rank** 列；原始分保留在 `y_oo_rank_score`。
 **不**代入 `y_oo_fuse`。过 fuse 入场门槛后，买序按 `y_oo_rank_score` 降序（缺相对分回退 fuse 降序）。可选 **rank 名次** `oo_rank_max`（UI「rank 名次」，默认 `6`；显式 null=关）：`max(oo_rank, τc_rank) < N`——**不是** y_oo / y_τc，也不是 rank 原始分（两头都缺不拦；未过则已持仓清仓）。`y_oo_fuse > fuse_strong` 时改看 `oo_rank_strong_max`（默认 12；与强档手数同一比较）。
 
@@ -493,15 +493,15 @@ score_stock(code) 续——
 | 训练宇宙 | 截面 z 与损失 / Holdout **均整观察池**。落盘 `train_universe=pool`（`zscore_universe` 恒 `pool`）。拟合 `watching_limit` 默认满池（`MODEL_FIT_MAX_SIZE`；UI 走 `readWatchingLimit()`） |
 | 训练窗 | 允许 **100～1060** 交易日；默认 **700** |
 | Holdout | 卡头 **1～60** 交易日，默认 **20**；拟合按该值切分 |
-| 训练 | `POST /api/quant/oo-rank` 拟合写 last report（单头 LambdaRank）；标签为日截面 **稠密名次** ``0..n-1``；鲁棒默认：truncation=30、截面 z 裁 ±3、min_leaf=50、num_leaves=16、L2=5（API/UI 同默认）；人审「启用研究 / 启用执行」写入槽（须有 booster；旧 Ridge 顶层戳若同窗已有 LambdaRank 包，重新启用即可改写，不重训；无包则拒晋级），不重训 |
+| 训练 | `POST /api/quant/oo-rank` 拟合写 last report（单头 LambdaMART）；标签为日截面 **稠密名次** ``0..n-1``；鲁棒默认：truncation=30、截面 z 裁 ±3、min_leaf=50、num_leaves=16、L2=5（API/UI 同默认）；人审「启用研究 / 启用执行」写入槽（须有 booster；旧 Ridge 顶层戳若同窗已有 LambdaMART 包，重新启用即可改写，不重训；无包则拒晋级），不重训 |
 | 回测 / live | 加载已启用模型（无 backend 开关），打相对分再编名次写入 `y_oo_rank`；成交明细 **oo_rank** 列。过门槛后买序按 `oo_rank_score`。两条排序头后端不同时，live、历史回测和回测中心都先把两路相对分换成当日分位再加权，计划后明细仍写原始分。`oo_rank_max` 开则未过强档另须 `max(oo_rank, τc_rank) < N`（不是 y_oo / y_τc）；fuse 过强档改看 `oo_rank_strong_max`。排序头截面 z **只吃全池 L2**（不进批现算；缺 Cube 跳过写分）。名次写全池。旧落盘 `train_universe` / `zscore_universe=tier_a` 只审计，新戳强制 `pool` |
 | OOS | **Gate lift / Gate y%**（主；研究用 `rank < N`，默认 10/100，不是调仓名次 6/12）/ **NDCG@K** / TopK；**IC** / **ICIR** / **Rank IC** 仅对照 |
 
 实现：`core/research/oo_rank_panel.py` · `core/research/oo_rank_lambdarank.py`。
 
-### 4.3c ŷ_τc_rank（LambdaRank · 截面名次）
+### 4.3c ŷ_τc_rank（LambdaMART · 截面名次）
 
-与 ŷ_oo_rank **同协议**：单头 **LambdaRank**（训练标签同为 **稠密截面名次**；truncation / z 裁剪 / 叶子与 L2 同 oo_rank 鲁棒默认；须有 booster，旧 Ridge 草稿拒晋级）；**日截面 Z 恒开**。标签为 `price[τ]→close[T]`（与 **ŷ_τc 同前缀族**；默认 09:30=open 即 close/open−1；百分点），embargo=0。特征为 **alpha_τc**（`z_τc_*` ∪ `raw_atc_*`；面板按股缓存在 `tc_rank/`，fingerprint 一致时可从 `tc/` 复制）。非开盘前缀按 **`date|clock`** 成 LambdaRank 组（同钟截面内排）。
+与 ŷ_oo_rank **同协议**：单头 **LambdaMART**（训练标签同为 **稠密截面名次**；truncation / z 裁剪 / 叶子与 L2 同 oo_rank 鲁棒默认；须有 booster，旧 Ridge 草稿拒晋级）；**日截面 Z 恒开**。标签为 `price[τ]→close[T]`（与 **ŷ_τc 同前缀族**；默认 09:30=open 即 close/open−1；百分点），embargo=0。特征为 **alpha_τc**（`z_τc_*` ∪ `raw_atc_*`；面板按股缓存在 `tc_rank/`，fingerprint 一致时可从 `tc/` 复制）。非开盘前缀按 **`date|clock`** 成 LambdaMART 组（同钟截面内排）。
 相对分编成当日截面名次 `y_tc_rank ∈ 1..n`（1=最高），写入成交明细 **τc_rank** 列。
 **不**进 `y_oo_fuse`。买序与 oo_rank 合成 `rank_score`。名次门槛与 oo_rank 共用：`max(oo_rank, τc_rank) < N`（不是 y_oo / y_τc，也不是原始分）。
 
@@ -608,7 +608,7 @@ score_stock(code) 续——
 | 模型 | 默认**研究套**（Holdout 前训）；表单「模型」可选**执行**对照 live 槽版本。所选槽缺失时该头不挂分，**不**静默换另一槽（ŷ_oo 研究档可回落草稿预览，仍不读执行套） | 执行套（研究槽晋级）；缺执行套不回落研究套 |
 | 金额 | 表单入场/强档金额；不够一手则跳过；单票≤强档×120%；保存规则写入交易执行 | 已保存 `lot_base_amount` / `lot_strong_amount`（缺省 1 万 / 2 万）；同上单票上限 |
 | 成交 | 开盘 rank_lots；T+1；本金默认 **20 万**（表单可改，不留地板）；**成交钟**默认 09:30（可选至 10:00）。**09:30 用日 K 开盘、不读 5m**（本地首根标 09:35）；09:35–10:00 才加载分钟线。缺该钟：买入跳过、清仓回退其后～10:00 再回退日开盘；「日分价闸」要窗内分钟才生效（09:30 跳过加载后闸空跑；阈跟做 T） | 同规则，账本为 `paper.json`；live 另受 15 万市值帽；现价；**不**套日分价闸 |
-| 成交明细 | 列序股数 / 开盘价 / 收盘价 / 成交价 / 收益率（卖出总额/买入总额−1；未卖完含收盘市值）/ fuse 预估(真实)=open[T+1]/price(τ)−1 / y_oo / y_τc / **oo_rank**（ŷ_oo_rank 1..n）/ **τc_rank**（ŷ_τc_rank；买序与 rank 阈值看合成 rank_score）。不挂 R_τ / y_τw / y_τ30 / y_τ60 / y_τ90。09:30 冷启动：小名单批量写 **ŷ_oo / ŷ_τc / oo_rank / τc_rank** 组成；全池/大名单只写分数，plan 后对成交/续持票懒补 tip（`stamp_trade_formula_tips`；ŷ_oo / ŷ_τc=LightGBM pred_contrib；排序头亦可为 LambdaRank）。跳过腿仍不挂。**y_oo / y_τc / oo_rank / τc_rank tip** 均列 **gain%**（与研究枢纽同口径） | live 仍可透传对照头 |
+| 成交明细 | 列序股数 / 开盘价 / 收盘价 / 成交价 / 收益率（卖出总额/买入总额−1；未卖完含收盘市值）/ fuse 预估(真实)=open[T+1]/price(τ)−1 / y_oo / y_τc / **oo_rank**（ŷ_oo_rank 1..n）/ **τc_rank**（ŷ_τc_rank；买序与 rank 阈值看合成 rank_score）。不挂 R_τ / y_τw / y_τ30 / y_τ60 / y_τ90。09:30 冷启动：小名单批量写 **ŷ_oo / ŷ_τc / oo_rank / τc_rank** 组成；全池/大名单只写分数，plan 后对成交/续持票懒补 tip（`stamp_trade_formula_tips`；ŷ_oo / ŷ_τc=LightGBM pred_contrib；排序头亦可为 LambdaMART）。跳过腿仍不挂。**y_oo / y_τc / oo_rank / τc_rank tip** 均列 **gain%**（与研究枢纽同口径） | live 仍可透传对照头 |
 
 回测合成 paper 必须写 `rebalance_timing.rank_lots`（`get_path_matrix_cfg` 优先该键）。只写旧键 `path_matrix` 时，其它 live 缺省（如持仓市值帽）会漏进合成账本。
 

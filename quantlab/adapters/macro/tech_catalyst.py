@@ -5,9 +5,8 @@ from __future__ import annotations
 import html
 import logging
 import re
+import threading
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
@@ -45,23 +44,36 @@ def _today() -> str:
 
 
 def _call_with_timeout(fn, *args, timeout: Optional[float] = None, **kwargs):
+    """超时立刻返回。daemon 线程，避免退出时再等挂死的远端调用。"""
     lim = float(timeout if timeout is not None else _FETCH_TIMEOUT_SEC)
     if lim <= 0:
         return fn(*args, **kwargs)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        fut = pool.submit(fn, *args, **kwargs)
+    box: Dict[str, Any] = {}
+
+    def run() -> None:
         try:
-            return fut.result(timeout=lim)
-        except FuturesTimeoutError:
-            logger.warning("tech catalyst timeout after %.0fs: %s", lim, getattr(fn, "__name__", fn))
-            return None
-        except Exception:
-            logger.debug(
-                "tech catalyst raised: %s",
-                getattr(fn, "__name__", fn),
-                exc_info=True,
-            )
-            return None
+            box["value"] = fn(*args, **kwargs)
+        except Exception as exc:
+            box["error"] = exc
+
+    worker = threading.Thread(
+        target=run,
+        name=f"tech-catalyst-{getattr(fn, '__name__', 'fetch')}",
+        daemon=True,
+    )
+    worker.start()
+    worker.join(lim)
+    if worker.is_alive():
+        logger.warning("tech catalyst timeout after %.0fs: %s", lim, getattr(fn, "__name__", fn))
+        return None
+    if box.get("error") is not None:
+        logger.debug(
+            "tech catalyst raised: %s",
+            getattr(fn, "__name__", fn),
+            exc_info=box["error"],
+        )
+        return None
+    return box.get("value")
 
 
 def _clean_text(raw: Any, *, limit: int = 160) -> str:

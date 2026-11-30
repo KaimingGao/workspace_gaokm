@@ -463,7 +463,7 @@ def _scheme_blob(factory: Optional[str] = None) -> Dict[str, Any]:
         package = "yhat_transformer"
     if fac == "L":
         arms = [
-            {"id": "L", "title": "Arm·L", "desc": "LightGBM / LambdaRank · 全量因子"},
+            {"id": "L", "title": "Arm·L", "desc": "LightGBM / LambdaMART · 全量因子"},
         ]
         gate = "单臂绝对指标；跨厂对照留给研究枢纽；不直连生产 score"
     elif fac == "R":

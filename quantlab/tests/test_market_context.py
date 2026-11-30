@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from unittest import mock
 
 from adapters.announcement.concept_graph import enrich_regulatory_with_concepts
@@ -760,6 +761,56 @@ class TestPriorDeskPayload(unittest.TestCase):
         self.assertEqual(len(desk["events"]["regulatory_hits"]), 1)
         self.assertEqual(desk["events"]["ipo_events"], [])
         self.assertEqual(desk["events"]["summary"]["ipo_today"], 2)
+
+    def test_macro_timeout_does_not_wait_for_hung_fetch(self):
+        import time
+
+        from adapters.macro.engine import _call_with_timeout
+
+        started = time.time()
+        out = _call_with_timeout(lambda: time.sleep(30), timeout=0.3)
+        self.assertIsNone(out)
+        self.assertLess(time.time() - started, 2.0)
+
+    def test_ipo_calendar_reads_cninfo_columns_for_today_only(self):
+        import pandas as pd
+
+        from adapters.announcement import engine as eng
+
+        today = datetime.now().strftime("%Y-%m-%d")
+        df = pd.DataFrame(
+            [
+                {
+                    "证劵代码": "301999",
+                    "证券简称": "测试新股",
+                    "上市日期": today,
+                    "总发行数量": 1000,
+                    "发行价": 12.5,
+                },
+                {
+                    "证劵代码": "301998",
+                    "证券简称": "非今日",
+                    "上市日期": "2020-01-02",
+                    "总发行数量": 1,
+                },
+                {"item": "上市日期", "value": today},
+            ]
+        )
+        ak = mock.Mock()
+        ak.stock_ipo_info = mock.Mock(side_effect=AssertionError("single-stock sheet"))
+        ak.stock_new_ipo_cninfo = mock.Mock(return_value=df)
+        with mock.patch("core.data.ak_lock.import_akshare", return_value=ak), mock.patch(
+            "adapters.announcement.ipo_metrics.concept_turnover_map", return_value={}
+        ), mock.patch(
+            "adapters.announcement.ipo_metrics.estimate_ipo_market_cap", return_value=None
+        ):
+            out = eng.build_ipo_drain_metrics()
+        ak.stock_ipo_info.assert_not_called()
+        self.assertEqual(out["ipo_today_count"], 1)
+        event = out["ipo_events"][0]
+        self.assertEqual(event["name"], "测试新股")
+        self.assertEqual(event["code"], "301999")
+        self.assertEqual(event["list_date"], today)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
-"""ŷ_τc_rank：与 ŷ_oo_rank 同协议的截面排序头（单头 LambdaRank）。
+"""ŷ_τc_rank：与 ŷ_oo_rank 同协议的截面排序头（单头 LambdaMART）。
 
 标签：price[τ]→close[T]（与 ŷ_τc 同前缀族；默认 09:30=open 即 close/open−1），embargo=0。
 特征：alpha_τc（z_τc_* ∪ raw_atc_*），日截面 z-score；非开盘前缀按 date|clock 成组。
 面板按股落在 ``tc_rank/``；与 ŷ_τc 的 ``tc/`` 分片 fingerprint 一致时直接复制，不重算。
-落盘 LambdaRank（``backend=auto`` / ``lambdarank`` 同义；``ridge`` 拒）。
+落盘 LambdaMART（``backend=auto`` / ``lambdarank`` 同义；``ridge`` 拒）。
 研究枢纽启用只落盘；不进 y_oo_fuse。
 回测/live 写入当日截面名次；相对分进合成 rank_score（买序/阈值）。
 """
@@ -177,9 +177,9 @@ def fit_tc_rank_report(
 
     前缀与 ŷ_τc 同族：``tau_end_hm`` → ``resolve_tau_train_prefix``。
     拟合固定日截面 Z；``train_codes`` 给定时损失与 Holdout 缩到该子集。
-    非开盘前缀按 ``date|clock`` 成 LambdaRank 组。
+    非开盘前缀按 ``date|clock`` 成 LambdaMART 组。
     ``lookback``：训练日历只留最近 N 日。日线里多出来的特征垫根不进训练。
-    ``progress_cb(cur, tot, msg)``：建面板 / LambdaRank / Holdout 阶段刷新。
+    ``progress_cb(cur, tot, msg)``：建面板 / LambdaMART / Holdout 阶段刷新。
     """
     from core.research.feature_standardize import reject_global_zscore
     from core.research.holdout import (
@@ -372,7 +372,7 @@ def fit_tc_rank_report(
         str(c).strip() for c in (train_codes or []) if str(c or "").strip()
     } or None
     try:
-        _prog(0, 1, f"ŷ_τc_rank LambdaRank · 训 {len(days_tr)} 日…")
+        _prog(0, 1, f"ŷ_τc_rank LambdaMART · 训 {len(days_tr)} 日…")
         fit_tr = fit_lambdarank(
             days_tr,
             feature_names=kept_names,
@@ -433,7 +433,7 @@ def fit_tc_rank_report(
 
     def _pack(backend_key: str, holdout_src: Dict[str, Any]) -> Dict[str, Any]:
         note = (
-            "LambdaRank 相对分；不进 y_oo_fuse；进合成 rank_score（买序/阈值）；"
+            "LambdaMART 相对分；不进 y_oo_fuse；进合成 rank_score（买序/阈值）；"
             "前缀与 ŷ_τc 同组"
         )
         y_spec = dict(y_spec_base, backend=backend_key, note=note)
@@ -497,7 +497,7 @@ def fit_tc_rank_report(
         "cross_section_zscore": True,
         "zscore_universe": "pool",
         "note": (
-            "ŷ_τc_rank=LambdaRank；只训 Holdout 前一套；"
+            "ŷ_τc_rank=LambdaMART；只训 Holdout 前一套；"
             "前缀与 ŷ_τc 同组（默认 09:30）；"
             "启用研究→研究槽；启用执行=研究槽晋级；"
             "OOS 主看 Gate lift；IC / ICIR 仅对照；"
@@ -561,7 +561,7 @@ def persist_tc_rank_model(
             view.pop("return_model_research", None)
             model = select_fit_return_model(view)
             if not isinstance(model, dict) or not _oo_rank_use_booster(model):
-                return {"success": False, "error": "全样本报告缺少可用 LambdaRank 包"}
+                return {"success": False, "error": "全样本报告缺少可用 LambdaMART 包"}
             model = _scrub_rank_label_meta(dict(model))
             model["model_role"] = MODEL_ROLE_LIVE
             model["backend"] = backend
@@ -671,7 +671,7 @@ def persist_tc_rank_model(
             "success": False,
             "error": (
                 "lambdarank pack missing（请先拟合再启用；"
-                "旧 Ridge 草稿不可晋级为 LambdaRank）"
+                "旧 Ridge 草稿不可晋级为 LambdaMART）"
             ),
         }
     view = dict(report)
@@ -686,7 +686,7 @@ def persist_tc_rank_model(
             "success": False,
             "error": (
                 "lambdarank pack missing（请先拟合再启用；"
-                "旧 Ridge 草稿不可晋级为 LambdaRank）"
+                "旧 Ridge 草稿不可晋级为 LambdaMART）"
             ),
         }
     if not _oo_rank_model_valid(model):

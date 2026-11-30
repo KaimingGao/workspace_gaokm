@@ -3,7 +3,7 @@
 宇宙 = 沪深300成分，不用大池（股票分档已下线，不再切 A 档）。
 模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
 ``fit_oo_ridge_matrix``，ŷ_τc 同 ``fit_keepall_ridge_matrix``），Arm·L 用 LightGBM。
-排序头 Arm·L 用 LambdaRank，Arm·R 用日内稠密名次的 Ridge。每折在 fit_end 前重训。
+排序头 Arm·L 用 LambdaMART，Arm·R 用日内稠密名次的 Ridge。每折在 fit_end 前重训。
 门槛不跟 fuse：OO 看 ŷ_oo>y_min 且 oo 当天名次 < rank_max；τc 看 ŷ_τc>y_min
 且 τc 当天名次 < rank_max（开盘钟）。按名次最多取 top_n。
 名次 1 = 排序分最高。有仓日收益 = 入选等权均值；命中 = 等权收益 > 0。
@@ -309,7 +309,7 @@ def _rank_fit_label(head: str, backend: str) -> str:
     name = "oo" if head == "oo" else "τc"
     if backend == "ridge":
         return f"{name} 名次 Ridge"
-    return f"{name} LambdaRank"
+    return f"{name} LambdaMART"
 
 
 def _theme_day_weights(x: np.ndarray, names: Sequence[str]) -> Optional[np.ndarray]:

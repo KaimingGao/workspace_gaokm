@@ -35,7 +35,7 @@ class TestTcRank(unittest.TestCase):
         self.assertEqual(meta.get("train_days"), days[-10:])
 
     def test_fit_lookback_trains_only_the_tail(self):
-        """垫根可以进面板，LambdaRank 只看见训练窗尾部。"""
+        """垫根可以进面板，LambdaMART 只看见训练窗尾部。"""
         from datetime import date, timedelta
         from unittest.mock import patch
 

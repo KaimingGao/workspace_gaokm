@@ -784,8 +784,14 @@ def run_pre_market_ingest(*, lookback: int = 30) -> Dict[str, Any]:
 
     job_id = slot.start(kind="pre_market_ingest", total=3, message="盘前上下文…")
     try:
-        slot.update(current=1, message="macro+sentiment+announcement")
-        result = ingest_pre_market_bundle(lookback=int(lookback or 30))
+        def _step(message: str) -> None:
+            slot.update(current=1, message=message)
+
+        _step("macro")
+        result = ingest_pre_market_bundle(
+            lookback=int(lookback or 30),
+            on_step=_step,
+        )
         result = {**result, "kind": "pre_market_ingest"}
         path = _write_last_run({"ts": time.time(), "job_id": job_id, **result})
         result["path"] = path

@@ -44,12 +44,13 @@ const _QV =
   (typeof window !== "undefined" && window.__ASSET_V__) || "dev";
 
 /**
- * 统一格式化树/排序后端名（旧 solver 名 lightgbm_lambda 仅展示为 LambdaRank）。
+ * 统一格式化树/排序后端名（旧 solver 名 lightgbm_lambda 仅展示为 LambdaMART）。
+ * 落盘键仍是 lambdarank；LightGBM 目标参数也是这个字符串。
  */
 function formatTreeBackend(backend) {
   const s = String(backend || "").toLowerCase().trim();
   if (s === "lightgbm" || s === "lgb" || s === "") return "LightGBM";
-  if (s === "lambdarank" || s === "lightgbm_lambda") return "LambdaRank";
+  if (s === "lambdarank" || s === "lightgbm_lambda") return "LambdaMART";
   return s;
 }
 
@@ -2601,7 +2602,7 @@ export function initQuant(ctx) {
       if (lr.return_model_research) packs.push(lr.return_model_research);
       if (lr.return_model) packs.push(lr.return_model);
     }
-    // backends 缺嵌套时：顶层 LambdaRank 包也作增益来源
+    // backends 缺嵌套时：顶层 LambdaMART 包也作增益来源
     for (const top of [data.return_model_research, data.return_model]) {
       if (!top || typeof top !== "object") continue;
       const be0 = String(top.backend || "").trim().toLowerCase();
@@ -2639,7 +2640,7 @@ export function initQuant(ctx) {
     return solver === "ridge" || be === "" || solver === "";
   }
 
-  /** 系数表取 LambdaRank 包（gain%）；不再回落 Ridge β。 */
+  /** 系数表取 LambdaMART 包（gain%）；不再回落 Ridge β。 */
   function ooRankCoefModel(data) {
     if (!data || typeof data !== "object") return null;
     const be =
@@ -2691,7 +2692,7 @@ export function initQuant(ctx) {
       return '<span class="quant-rank-backend is-ridge">Ridge</span>';
     }
     if (key === "lambdarank") {
-      return '<span class="quant-rank-backend is-lambdarank">LambdaRank</span>';
+      return '<span class="quant-rank-backend is-lambdarank">LambdaMART</span>';
     }
     if (key === "tree" || key === "lightgbm" || key === "lgb") {
       return '<span class="quant-rank-backend is-lambdarank">LightGBM</span>';
@@ -2699,7 +2700,7 @@ export function initQuant(ctx) {
     return "";
   }
 
-  /** 报告/落盘包是否已有可启用的 LambdaRank booster（旧 Ridge 顶层戳仍可能嵌套有）。 */
+  /** 报告/落盘包是否已有可启用的 LambdaMART booster（旧 Ridge 顶层戳仍可能嵌套有）。 */
   function rankHasLambdaPack(src) {
     const doc = src && typeof src === "object" ? src : {};
     const be = doc.backends && typeof doc.backends === "object" ? doc.backends : {};
@@ -4997,7 +4998,7 @@ export function initQuant(ctx) {
           status.research_fitted_at = slots.research;
           if (stData.suite_live) status.suite_live = stData.suite_live;
           if (stData.suite_research) status.suite_research = stData.suite_research;
-          // 优先保留带 LambdaRank booster 的 backends
+          // 优先保留带 LambdaMART booster 的 backends
           const beA =
             data.backends && typeof data.backends === "object"
               ? data.backends

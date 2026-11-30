@@ -1363,7 +1363,7 @@ class QuantFactorMixin:
         progress_cb: Optional[Any] = None,
         job_alive_cb: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """ŷ_oo_rank：单头 LambdaRank。
+        """ŷ_oo_rank：单头 LambdaMART。
 
         日线与 ŷ_oo / ŷ_τc 同源（``load_portfolio_stock_bars``：
         本地仓够长则不补远端，避免拟合时把当日 K 线刷进仓里）。
@@ -1567,7 +1567,7 @@ class QuantFactorMixin:
                 suite_live_doc=live,
             )
         out = dict(chosen)
-        # 单头 LambdaRank：若落盘缺 backends.lambdarank，从同窗 last_report 补
+        # 单头 LambdaMART：若落盘缺 backends.lambdarank，从同窗 last_report 补
         def _has_lambda_backend(doc: Any) -> bool:
             be = doc.get("backends") if isinstance(doc, dict) else None
             if not isinstance(be, dict):
@@ -1751,7 +1751,7 @@ class QuantFactorMixin:
         progress_cb: Optional[Any] = None,
         job_alive_cb: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """ŷ_τc_rank：单头 LambdaRank。
+        """ŷ_τc_rank：单头 LambdaMART。
 
         日线与 ŷ_oo / ŷ_τc 同源（``load_portfolio_stock_bars``：
         本地仓够长则不补远端）。
