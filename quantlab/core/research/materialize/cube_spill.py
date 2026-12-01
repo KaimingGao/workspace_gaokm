@@ -298,9 +298,11 @@ def warmup_clock_from_spill(
     day_pos: Optional[Dict[str, int]] = None,
     n_days: int = 0,
     slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
+    as_of: Optional[str] = None,
 ) -> Dict[str, int]:
     """先扫哪些日子缺立方，oo / tc 各解开一次，再按 80 天一块向量化落盘。
 
+    ``as_of``：一次性日线终点，避免逐日重复查日线库。
     不走逐票 item。返回 ``cubes_hit`` / ``cubes_built``。
     """
     code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
@@ -322,6 +324,7 @@ def warmup_clock_from_spill(
             day_pos=day_pos if isinstance(day_pos, dict) else None,
             n_days=int(n_days or len(day_list)),
             slim_by_day=slim_by_day,
+            as_of=as_of,
         )
         if shared_stats is not None:
             return shared_stats
@@ -330,6 +333,7 @@ def warmup_clock_from_spill(
         day_list,
         clock=clock,
         cancel_cb=cancel_cb,
+        as_of=as_of,
     )
     if len(code_list) < 2 or not day_list or not pending or _cancelled(cancel_cb):
         return stats
@@ -367,6 +371,7 @@ def _partition_open_days(
     *,
     clock: str,
     cancel_cb: CancelCb = None,
+    as_of: Optional[str] = None,
 ) -> Tuple[Dict[str, int], List[str]]:
     """终态且截面够的日子计 hit。其余进 pending。"""
     from core.research.day_cube import day_cube_status
@@ -406,7 +411,7 @@ def _partition_open_days(
                 )
 
                 force_rebuild = force_open_rebuild_after_status_ok(
-                    day, code_list, clock=str(clock)
+                    day, code_list, clock=str(clock), as_of=as_of
                 )
             if not force_rebuild:
                 stats["cubes_hit"] += 1
@@ -717,6 +722,7 @@ def _prepare_shared_spill(
     family_tc: str,
     progress_cb: ProgressCb,
     cancel_cb: CancelCb,
+    as_of: Optional[str] = None,
 ) -> None:
     if state.rows is not None:
         return
@@ -732,6 +738,7 @@ def _prepare_shared_spill(
             own_days,
             clock=clock,
             cancel_cb=cancel_cb,
+            as_of=as_of,
         )
         rows[codes] = (stats, pending)
         for code in codes:
@@ -790,6 +797,7 @@ def _warmup_on_shared_spill(
     day_pos: Optional[Dict[str, int]],
     n_days: int,
     slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
+    as_of: Optional[str] = None,
 ) -> Optional[Dict[str, int]]:
     """命中共享面板时返回这套宇宙的统计。对不上这批股票就返回 None，调用方自己写。"""
     key = tuple(code_list)
@@ -803,6 +811,7 @@ def _warmup_on_shared_spill(
         family_tc=family_tc,
         progress_cb=progress_cb,
         cancel_cb=cancel_cb,
+        as_of=as_of,
     )
     found = (state.rows or {}).get(key)
     if found is None:

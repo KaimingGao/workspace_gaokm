@@ -122,33 +122,43 @@ def daily_bars_ready_for_day(
     codes: Sequence[str] | None = None,
     *,
     now: Optional[datetime] = None,
+    as_of: Optional[str] = None,
 ) -> bool:
-    """本地完整日线已覆盖到 ``day``（可晋升 final）。"""
+    """本地完整日线已覆盖到 ``day``（可晋升 final）。
+
+    ``as_of``：调用方一次算好的完整日线终点。逐日判定时传进来可避免
+    每天都重复扫一遍日线库（``complete_daily_as_of`` 只取决于 codes/now，
+    与具体 day 无关）。
+    """
     day_s = str(day or "")[:10]
     if len(day_s) < 10:
         return False
-    try:
-        from core.research.materialize.coverage import complete_daily_as_of
+    if as_of is None:
+        try:
+            from core.research.materialize.coverage import complete_daily_as_of
 
-        as_of = str(complete_daily_as_of(codes, now=now) or "")[:10]
-    except Exception:  # noqa: BLE001
-        logger.debug("complete_daily_as_of failed", exc_info=True)
-        return False
-    return len(as_of) >= 10 and as_of >= day_s
+            as_of = complete_daily_as_of(codes, now=now)
+        except Exception:  # noqa: BLE001
+            logger.debug("complete_daily_as_of failed", exc_info=True)
+            return False
+    text = str(as_of or "")[:10]
+    return len(text) >= 10 and text >= day_s
 
 
 def should_force_open_lake_rebuild(
     day: str,
     codes: Sequence[str],
     meta: Optional[Dict[str, Any]],
+    *,
+    as_of: Optional[str] = None,
 ) -> bool:
     """日线已齐且立方仍是 provisional/legacy/半池 final → L2 预热必须重建。"""
     if meta_needs_lake_rebuild(meta):
-        return daily_bars_ready_for_day(day, codes)
+        return daily_bars_ready_for_day(day, codes, as_of=as_of)
     # 已 final 但截面成员明显少于宇宙门槛 → 半池卡住，强制重建
     if not isinstance(meta, dict):
         return False
-    if not daily_bars_ready_for_day(day, codes):
+    if not daily_bars_ready_for_day(day, codes, as_of=as_of):
         return False
     try:
         from core.research.materialize.cover_policy import LAKE_COVER_FRAC, cover_need
@@ -166,9 +176,11 @@ def force_open_rebuild_after_status_ok(
     codes: Sequence[str],
     *,
     clock: str = "open",
+    as_of: Optional[str] = None,
 ) -> bool:
     """``day_cube_status==ok`` 后是否仍须重建。
 
+    ``as_of``：一次性日线终点，逐日调用时传入避免重复查询。
     读 meta / provenance 失败时 fail-closed：日线已齐 → 重建；连日线状态都读不了 → 重建。
     warmup / spill 共用，避免「异常吞掉后当 hit」。
     """
@@ -176,7 +188,7 @@ def force_open_rebuild_after_status_ok(
         from core.research.day_cube import read_day_cube_meta
 
         meta = read_day_cube_meta(day, codes, clock=str(clock or "open"))
-        return should_force_open_lake_rebuild(day, codes, meta)
+        return should_force_open_lake_rebuild(day, codes, meta, as_of=as_of)
     except Exception:  # noqa: BLE001
         logger.warning(
             "open provenance check failed day=%s clock=%s",
@@ -185,7 +197,7 @@ def force_open_rebuild_after_status_ok(
             exc_info=True,
         )
         try:
-            return bool(daily_bars_ready_for_day(day, codes))
+            return bool(daily_bars_ready_for_day(day, codes, as_of=as_of))
         except Exception:  # noqa: BLE001
             return True
 

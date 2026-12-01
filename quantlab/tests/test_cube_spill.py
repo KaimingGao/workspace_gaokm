@@ -393,8 +393,8 @@ class SharedOpenDayListTests(unittest.TestCase):
         seen = {}
         writes = []
 
-        def _part(codes, days, *, clock, cancel_cb=None):
-            del clock, cancel_cb
+        def _part(codes, days, *, clock, cancel_cb=None, as_of=None):
+            del clock, cancel_cb, as_of
             seen[tuple(codes)] = list(days)
             pending = ["2024-02-02"] if codes[0] == "000003" else []
             return (

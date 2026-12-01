@@ -158,15 +158,10 @@ def format_cube_cover_error(
     hit: int = 0,
     built: int = 0,
     n_days: int,
-    frac: float = LAKE_COVER_FRAC,
     slim_reject: int = 0,
     skipped: int = 0,
 ) -> str:
-    """统一 L2 写入失败文案：按日齐套 ``hit+built=1/50 need≥50``。
-
-    ``frac`` 保留兼容调用方；日子门槛为全部请求日（与消费 assess 对齐）。
-    """
-    del frac
+    """统一 L2 写入失败文案：按日齐套 ``hit+built=1/50 need≥50``。"""
     h = _as_int(hit)
     b = _as_int(built)
     days = _as_int(n_days)
@@ -211,13 +206,10 @@ def format_l1_clock_cover_error(
 def finalize_l2_report(
     report: Dict[str, Any],
     clocks: Sequence[str],
-    *,
-    lake_frac: float = LAKE_COVER_FRAC,
 ) -> Dict[str, Any]:
     """对账 by_clock：有失败钟或 hit+built 全 0 则 report.ok=False。
 
-    写入成功要求请求窗内每一天都 hit/built（按日齐套）；``lake_frac`` 仅用于
-    文案里的票级 need 展示，不再放宽「日子只齐一半」。
+    写入成功要求请求窗内每一天都 hit/built（按日齐套）。
     """
     if not isinstance(report, dict):
         return {"ok": False, "error": "L2 report invalid"}
@@ -230,7 +222,6 @@ def finalize_l2_report(
         clock_list = [str(k) for k in by.keys()]
     ok_n = 0
     total_have = 0
-    frac = float(lake_frac) if lake_frac is not None else float(LAKE_COVER_FRAC)
     for clk in clock_list:
         row = by.get(clk) if isinstance(by.get(clk), dict) else None
         if row is None:
@@ -257,7 +248,6 @@ def finalize_l2_report(
                     hit=_as_int(row.get("cubes_hit")),
                     built=_as_int(row.get("cubes_built")),
                     n_days=days,
-                    frac=frac,
                     slim_reject=_as_int(row.get("slim_reject")),
                     skipped=_as_int(row.get("days_skipped")),
                 )
@@ -270,7 +260,6 @@ def finalize_l2_report(
                 hit=_as_int(row.get("cubes_hit")),
                 built=_as_int(row.get("cubes_built")),
                 n_days=days,
-                frac=frac,
                 slim_reject=_as_int(row.get("slim_reject")),
                 skipped=_as_int(row.get("days_skipped")),
             )

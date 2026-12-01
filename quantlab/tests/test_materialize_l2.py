@@ -2110,5 +2110,92 @@ class CubeBuildParallelTaskTests(unittest.TestCase):
         self.assertAlmostEqual(dst["write_ms"], 3.0)
 
 
+class OpenBackfillTests(unittest.TestCase):
+    def test_backfill_promotes_only_untouched_non_final(self) -> None:
+        from core.research.materialize import l2_jobs as lj
+
+        state = {"final": False}
+        calls = {}
+
+        def _force(day, codes, *, clock="open", as_of=None):
+            return not state["final"]
+
+        def _warm(codes, days, **kwargs):
+            calls["days"] = list(days)
+            state["final"] = True
+            return {"cubes_built": len(days)}
+
+        with mock.patch(
+            "core.research.day_cube.day_cube_status", return_value="ok"
+        ), mock.patch(
+            "core.research.pit_session.force_open_rebuild_after_status_ok",
+            side_effect=_force,
+        ), mock.patch(
+            "core.research.materialize.coverage.complete_daily_as_of",
+            return_value="2024-01-05",
+        ), mock.patch.object(
+            lj, "_open_slim_by_day", return_value={}
+        ), mock.patch.object(
+            lj,
+            "_open_cube_mtime",
+            # 01-02 本轮刚写过；01-03 是历史残留
+            side_effect=lambda day, codes: 999.0 if day == "2024-01-02" else 0.0,
+        ), mock.patch(
+            "core.t0.score_policy.warmup_watching_day_cubes", side_effect=_warm
+        ):
+            out = lj._backfill_open_promotion(
+                ["000001", "000002"],
+                ["2024-01-02", "2024-01-03"],
+                lake_frac=0.5,
+                since=1000.0,
+            )
+
+        self.assertEqual(calls.get("days"), ["2024-01-03"])
+        self.assertEqual(out["candidates"], 1)
+        self.assertEqual(out["promoted"], 1)
+        self.assertEqual(out["remaining"], 0)
+
+    def test_backfill_caps_days_per_run(self) -> None:
+        from core.research.materialize import l2_jobs as lj
+
+        state = {"final": False}
+        calls = {}
+
+        def _warm(codes, days, **kwargs):
+            calls["days"] = list(days)
+            state["final"] = True
+            return {"cubes_built": len(days)}
+
+        days = ["2024-01-02", "2024-01-03", "2024-01-04"]
+        with mock.patch(
+            "core.research.day_cube.day_cube_status", return_value="ok"
+        ), mock.patch(
+            "core.research.pit_session.force_open_rebuild_after_status_ok",
+            side_effect=lambda *a, **k: not state["final"],
+        ), mock.patch(
+            "core.research.materialize.coverage.complete_daily_as_of",
+            return_value="2024-01-05",
+        ), mock.patch.object(
+            lj, "_open_slim_by_day", return_value={}
+        ), mock.patch.object(
+            lj, "_open_cube_mtime", return_value=0.0
+        ), mock.patch(
+            "core.t0.score_policy.warmup_watching_day_cubes", side_effect=_warm
+        ):
+            out = lj._backfill_open_promotion(
+                ["000001", "000002"],
+                days,
+                lake_frac=0.5,
+                since=1000.0,
+                max_days=1,
+            )
+
+        self.assertEqual(calls.get("days"), ["2024-01-02"])
+        self.assertEqual(out["candidates"], 3)
+        self.assertEqual(out["deferred"], 2)
+        self.assertEqual(out["promoted"], 1)
+        self.assertEqual(out["remaining"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

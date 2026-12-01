@@ -2953,7 +2953,6 @@ def _refresh_tau_oc_from_feats(
         item["as_of_tau"] = as_of
         item["rem_tau"] = as_of
     expl_now = item.get("formula_terms_tau")
-    src = "ridge"
     try:
         from core.research.tc_model import explain_tau_prediction, predict_tau_from_features
 
@@ -3232,7 +3231,7 @@ def rescore_scores_at_fixed_prefix(
     prefix = [b for b in (minute_prefix or []) if isinstance(b, dict)]
     fallback = dict(open_snap or {}) if isinstance(open_snap, dict) else {}
 
-    def _missing(reason: str = "minute_data_missing") -> Dict[str, Any]:
+    def _missing() -> Dict[str, Any]:
         out = dict(fallback)
         out["_minute_data_missing"] = True
         out["_score_source"] = "prefix_minute_missing"
@@ -4406,6 +4405,7 @@ def warmup_watching_day_cubes(
     seed_pool: bool = True,
     recent_first: bool = False,
     slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
+    as_of: Optional[str] = None,
 ) -> Dict[str, int]:
     """prefetch L1 + 按日期块 ensure DayCube（命中则跳过）。
 
@@ -4440,6 +4440,16 @@ def warmup_watching_day_cubes(
     }
     if len(code_list) < 2 or not day_list:
         return out
+
+    # 日线终点只取决于宇宙与当前时刻；逐日判定时复用，避免每天都扫一遍日线库。
+    if as_of is None and any(str(c) == "open" for c in clock_list):
+        try:
+            from core.research.materialize.coverage import complete_daily_as_of
+
+            as_of = str(complete_daily_as_of(code_list) or "")[:10] or None
+        except Exception:  # noqa: BLE001
+            logger.debug("warmup daily as_of failed", exc_info=True)
+            as_of = None
 
     def _cancelled() -> bool:
         if not cancel_cb:
@@ -4558,6 +4568,7 @@ def warmup_watching_day_cubes(
                 day_pos=day_pos,
                 n_days=n_days,
                 slim_by_day=slim_by_day if is_open else None,
+                as_of=as_of,
             )
             spilled = spilled if isinstance(spilled, dict) else {}
             out["cubes_hit"] += int(spilled.get("cubes_hit") or 0)
@@ -4603,7 +4614,7 @@ def warmup_watching_day_cubes(
                         )
 
                         force_rebuild = force_open_rebuild_after_status_ok(
-                            day, code_list, clock=str(clock)
+                            day, code_list, clock=str(clock), as_of=as_of
                         )
                     if not force_rebuild:
                         out["cubes_hit"] += 1

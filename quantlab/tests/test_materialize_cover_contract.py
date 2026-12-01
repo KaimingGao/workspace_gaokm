@@ -163,14 +163,12 @@ class CoverPolicyUnitTests(unittest.TestCase):
         self.assertNotIn("10:30", clks2)
 
     def test_l2_empty_build_fails_cover(self) -> None:
-        from core.research.materialize.cover_policy import LAKE_COVER_FRAC
         from core.research.materialize.l2_jobs import _clock_reaches_days
 
         self.assertFalse(
             _clock_reaches_days(
                 {"cubes_hit": 0, "cubes_built": 0},
                 n_days=50,
-                lake_frac=LAKE_COVER_FRAC,
             )
         )
         # 按日齐套：30/50 不足
@@ -178,14 +176,12 @@ class CoverPolicyUnitTests(unittest.TestCase):
             _clock_reaches_days(
                 {"cubes_hit": 10, "cubes_built": 20},
                 n_days=50,
-                lake_frac=LAKE_COVER_FRAC,
             )
         )
         self.assertTrue(
             _clock_reaches_days(
                 {"cubes_hit": 20, "cubes_built": 30},
                 n_days=50,
-                lake_frac=LAKE_COVER_FRAC,
             )
         )
 

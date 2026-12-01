@@ -36,7 +36,7 @@ def _stage_status(*, planned: bool, report: Optional[Dict[str, Any]]) -> str:
     return "fail"
 
 
-def _kind_meta(do_l1: bool, do_tau: bool, do_l2: bool) -> Dict[str, str]:
+def _kind_meta(do_l1: bool, do_tau: bool) -> Dict[str, str]:
     if do_l1 and not do_tau:
         return {"id": "materialize_open", "label": "日线物化"}
     if do_tau and not do_l1:
@@ -303,7 +303,7 @@ def build_materialize_track(out: Dict[str, Any] | None) -> Dict[str, Any]:
     do_l1 = bool(doc.get("do_l1"))
     do_tau = bool(doc.get("do_l1_tau_grid"))
     do_l2 = bool(doc.get("do_l2"))
-    kind = _kind_meta(do_l1, do_tau, do_l2)
+    kind = _kind_meta(do_l1, do_tau)
     stages: List[Dict[str, Any]] = []
     if do_l1:
         stages.append(_l1_stage(doc.get("l1"), planned=True))

@@ -339,7 +339,7 @@ def _row_finite(block: Any, n: int):
     return np.isfinite(arr).any(axis=1)
 
 
-def _pick_source(cols: Dict[str, Any], n: int, names: Sequence[str]):
+def _pick_source(cols: Dict[str, Any], names: Sequence[str]):
     import numpy as np
 
     src = None
@@ -374,12 +374,12 @@ def _apply_pairs(cols: Dict[str, Any], n: int, pairs: Sequence[tuple], *, kind: 
     for item in pairs:
         if kind == "th":
             leg, tc_name, th_name = item
-            src = _pick_source(cols, n, (leg, tc_name, th_name))
+            src = _pick_source(cols, (leg, tc_name, th_name))
             _write_alias(cols, n, src, th_name)
             _write_alias(cols, n, src, leg)
             continue
         leg, canon = item
-        src = _pick_source(cols, n, (leg, canon))
+        src = _pick_source(cols, (leg, canon))
         _write_alias(cols, n, src, canon)
         _write_alias(cols, n, src, leg)
 

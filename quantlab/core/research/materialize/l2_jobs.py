@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 ProgressCb = Optional[Callable[[int, int, str], None]]
 CancelCb = Optional[Callable[[], bool]]
 
+# 收尾补扫单轮最多补建多少天，避免某个持续失败日把耗时拖长
+_OPEN_BACKFILL_MAX_DAYS = 20
+
 
 def _emit(cb: ProgressCb, cur: int, tot: int, msg: str) -> None:
     if not cb:
@@ -71,12 +74,28 @@ def _resolve_dates(
 
 
 def _open_slim_by_day(
-    codes: Sequence[str], days: Sequence[str]
+    codes: Sequence[str],
+    days: Sequence[str],
+    *,
+    window_days: Optional[Sequence[str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
-    """一次性算出 open 立方要用的 τ 池 slim（按日）。"""
+    """一次性算出 open 立方要用的 τ 池 slim（按日）。
+
+    只覆盖 ``days``（待办日）；``window_days`` 是整体回看窗，用来把每票日线
+    限制到「最早待办日→窗末」这一段，避免全历史重扫。
+    """
     day_list = [str(d)[:10] for d in (days or []) if len(str(d or "")[:10]) >= 10]
     if not day_list:
         return {}
+    window = sorted(
+        {
+            str(d)[:10]
+            for d in (window_days or days)
+            if len(str(d or "")[:10]) >= 10
+        }
+    )
+    earliest = min(day_list)
+    span = [d for d in window if d >= earliest] or day_list
     try:
         from core.t0.score_policy import (
             build_tau_pool_by_date,
@@ -85,7 +104,8 @@ def _open_slim_by_day(
     except Exception:  # noqa: BLE001
         logger.warning("open slim imports failed", exc_info=True)
         return {}
-    limit = max(20, min(1500, len(day_list) + 8))
+    # +2 日留出前一日缺口所需的 bar
+    limit = max(20, min(1500, len(span) + 2))
     try:
         bars = load_bars_by_code_for_tau_pool(codes, limit=limit)
         pool = build_tau_pool_by_date(bars) or {}
@@ -134,7 +154,9 @@ def _days_missing_open_slim(
     return need
 
 
-def _days_pending_open(codes: Sequence[str], days: Sequence[str]) -> List[str]:
+def _days_pending_open(
+    codes: Sequence[str], days: Sequence[str], *, as_of: Optional[str] = None
+) -> List[str]:
     """尚未建成、或命中但需强制重建的 open 日（决定是否需要预计算 slim）。"""
     from core.research.day_cube import day_cube_status
     from core.research.pit_session import force_open_rebuild_after_status_ok
@@ -153,10 +175,128 @@ def _days_pending_open(codes: Sequence[str], days: Sequence[str]) -> List[str]:
             out.append(day)
             continue
         try:
-            if force_open_rebuild_after_status_ok(day, codes, clock="open"):
+            if force_open_rebuild_after_status_ok(
+                day, codes, clock="open", as_of=as_of
+            ):
                 out.append(day)
         except Exception:  # noqa: BLE001
             out.append(day)
+    return out
+
+
+def _open_cube_mtime(day: str, codes: Sequence[str]) -> float:
+    """open 立方 npz 的落盘时间（epoch 秒）；读不到返回 0。"""
+    try:
+        import os
+
+        from core.research.day_cube import _disk_paths
+        from core.research.feature_registry import universe_hash
+
+        paths = _disk_paths(universe_hash(list(codes)), "open", str(day)[:10])
+        return float(os.path.getmtime(paths["npz"]))
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _backfill_open_promotion(
+    code_list: Sequence[str],
+    day_list: Sequence[str],
+    *,
+    lake_frac: float,
+    since: float,
+    progress_cb: ProgressCb = None,
+    cancel_cb: CancelCb = None,
+    max_days: int = _OPEN_BACKFILL_MAX_DAYS,
+) -> Dict[str, Any]:
+    """收尾补扫：重建「日线已齐、命中但非终态」且本轮没碰过的 open 日。
+
+    只处理 ``day_cube_status == ok`` 的非终态残留（provisional / legacy）；
+    缺立方属于正常 pending，由主流程负责。``since`` 是本轮开始时间，本轮刚
+    重建过（哪怕仍失败）的天跳过，避免同轮重复劳动；单轮最多补 ``max_days``
+    天，其余留给下一轮。
+    """
+    days = [str(d)[:10] for d in (day_list or []) if len(str(d or "")[:10]) >= 10]
+    out: Dict[str, Any] = {
+        "scanned": 0,
+        "candidates": 0,
+        "deferred": 0,
+        "promoted": 0,
+        "remaining": 0,
+    }
+    if not days or len(code_list) < 2:
+        return out
+    try:
+        from core.research.day_cube import day_cube_status
+        from core.research.materialize.coverage import complete_daily_as_of
+        from core.research.pit_session import force_open_rebuild_after_status_ok
+    except Exception:  # noqa: BLE001
+        logger.debug("open backfill imports failed", exc_info=True)
+        return out
+    as_of: Optional[str] = None
+    try:
+        as_of = str(complete_daily_as_of(code_list) or "")[:10] or None
+    except Exception:  # noqa: BLE001
+        logger.debug("open backfill daily as_of failed", exc_info=True)
+
+    leftovers: List[str] = []
+    for day in days:
+        if _cancelled(cancel_cb):
+            break
+        out["scanned"] += 1
+        try:
+            if day_cube_status(day, code_list, clock="open") != "ok":
+                continue
+            if not force_open_rebuild_after_status_ok(
+                day, code_list, clock="open", as_of=as_of
+            ):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        if _open_cube_mtime(day, code_list) >= float(since or 0) - 2.0:
+            continue
+        leftovers.append(day)
+    out["candidates"] = len(leftovers)
+    if not leftovers:
+        return out
+    keep = max(1, int(max_days or 1))
+    picked = leftovers[:keep]
+    out["deferred"] = max(0, len(leftovers) - len(picked))
+    try:
+        from core.t0.score_policy import warmup_watching_day_cubes
+
+        slim = _open_slim_by_day(code_list, picked, window_days=days)
+        warm = warmup_watching_day_cubes(
+            code_list,
+            picked,
+            progress_cb=progress_cb,
+            cancel_cb=cancel_cb,
+            min_lake_frac=lake_frac,
+            prefetch_l1=False,
+            seed_pool=False,
+            recent_first=True,
+            slim_by_day=slim,
+            as_of=as_of,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("open backfill build failed: %s", exc)
+        logger.debug("open backfill build failed", exc_info=True)
+        out["error"] = str(exc).strip()[:200] or "backfill failed"
+        out["remaining"] = len(picked)
+        return out
+    out["built"] = int((warm or {}).get("cubes_built") or 0)
+    for day in picked:
+        try:
+            still = day_cube_status(day, code_list, clock="open") != "ok" or bool(
+                force_open_rebuild_after_status_ok(
+                    day, code_list, clock="open", as_of=as_of
+                )
+            )
+        except Exception:  # noqa: BLE001
+            still = True
+        if still:
+            out["remaining"] += 1
+        else:
+            out["promoted"] += 1
     return out
 
 
@@ -218,15 +358,13 @@ def _attach_open_slim(
     return out
 
 
-def _clock_reaches_days(row: dict, *, n_days: int, lake_frac: float) -> bool:
+def _clock_reaches_days(row: dict, *, n_days: int) -> bool:
     """单钟：请求窗内每一天都要 hit 或 built（与消费 assess 按日齐套对齐）。
 
-    单日截面票数门槛仍由构建侧 ``LAKE_COVER_FRAC`` / ``min_items`` 约束；
-    ``lake_frac`` 保留入参以兼容调用方，不再用于「日子也可以只齐一半」。
+    单日截面票数门槛由构建侧 ``LAKE_COVER_FRAC`` / ``min_items`` 约束。
     """
     from core.research.materialize.cover_policy import dates_reach_span
 
-    del lake_frac  # 按日齐套；票级 frac 在 cube build
     try:
         hit = int(row.get("cubes_hit") or 0) + int(row.get("cubes_built") or 0)
     except (TypeError, ValueError):
@@ -240,7 +378,6 @@ def _mark_clock_cover_short(
     clock: str,
     *,
     n_days: int,
-    lake_frac: float,
 ) -> None:
     """写入统一覆盖不足文案（含 need / slim_reject）。"""
     from core.research.materialize.cover_policy import format_cube_cover_error
@@ -251,7 +388,6 @@ def _mark_clock_cover_short(
         hit=int(row.get("cubes_hit") or 0),
         built=int(row.get("cubes_built") or 0),
         n_days=n_days,
-        frac=lake_frac,
         slim_reject=int(row.get("slim_reject") or 0),
         skipped=int(row.get("days_skipped") or 0),
     )
@@ -276,12 +412,30 @@ def _warmup_open_clock(
     from core.t0.score_policy import warmup_watching_day_cubes
 
     days = [str(d)[:10] for d in (day_list or []) if len(str(d or "")[:10]) >= 10]
+    # 日线终点与具体 day 无关：整轮只算一次，逐日判定直接比较。
+    as_of: Optional[str] = None
+    if days and len(code_list) >= 2:
+        try:
+            from core.research.materialize.coverage import complete_daily_as_of
+
+            as_of = str(complete_daily_as_of(code_list) or "")[:10] or None
+        except Exception:  # noqa: BLE001
+            logger.debug("open warmup daily as_of failed", exc_info=True)
+            as_of = None
     # 全部命中且已有 slim 时无需重算 τ 池；有新建/重建或旧立方缺 slim 才算。
     need_slim_pre = _days_missing_open_slim(code_list, days)
-    pending = _days_pending_open(code_list, days)
+    pending = _days_pending_open(code_list, days, as_of=as_of)
     t_slim = _time.perf_counter()
+    slim_days = list(
+        dict.fromkeys(
+            list(pending)
+            + [str(d)[:10] for d in (need_slim_pre or []) if len(str(d)[:10]) >= 10]
+        )
+    )
     slim_by_day = (
-        _open_slim_by_day(code_list, days) if (pending or need_slim_pre) else {}
+        _open_slim_by_day(code_list, slim_days, window_days=days)
+        if slim_days
+        else {}
     )
     slim_prep_s = round(_time.perf_counter() - t_slim, 3)
     try:
@@ -295,6 +449,7 @@ def _warmup_open_clock(
             seed_pool=False,
             recent_first=True,
             slim_by_day=slim_by_day,
+            as_of=as_of,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("l2 open warmup failed: %s", exc)
@@ -359,10 +514,8 @@ def _warmup_open_clock(
             report["error"] = msg
         report["by_clock"][clock] = row
         return
-    if days and not _clock_reaches_days(row, n_days=len(days), lake_frac=lake_frac):
-        _mark_clock_cover_short(
-            report, row, clock, n_days=len(days), lake_frac=lake_frac
-        )
+    if days and not _clock_reaches_days(row, n_days=len(days)):
+        _mark_clock_cover_short(report, row, clock, n_days=len(days))
     report["by_clock"][clock] = row
 
 
@@ -850,10 +1003,8 @@ def _materialize_l2_with_minute(
             reused += int(row.get("cubes_hit") or 0)
             if report.get("error") == "cancelled":
                 continue
-            if not _clock_reaches_days(row, n_days=n_days, lake_frac=lake_frac):
-                _mark_clock_cover_short(
-                    report, row, key, n_days=n_days, lake_frac=lake_frac
-                )
+            if not _clock_reaches_days(row, n_days=n_days):
+                _mark_clock_cover_short(report, row, key, n_days=n_days)
                 report["by_clock"][key] = row
         report["l2_incremental"] = {
             "pending_days": 0,
@@ -923,11 +1074,9 @@ def _materialize_l2_with_minute(
         if not days_new and not days_short:
             _fail_unread(key)
             if report.get("error") != "cancelled" and not _clock_reaches_days(
-                row, n_days=n_days, lake_frac=lake_frac
+                row, n_days=n_days
             ):
-                _mark_clock_cover_short(
-                    report, row, key, n_days=n_days, lake_frac=lake_frac
-                )
+                _mark_clock_cover_short(report, row, key, n_days=n_days)
             _step_emit(step, 1, 1, label)
             continue
         clock_days: List[str] = []
@@ -1046,11 +1195,9 @@ def _materialize_l2_with_minute(
             if replaced is not None:
                 _take(replaced, replace=True)
         if report.get("error") != "cancelled" and not _clock_reaches_days(
-            row, n_days=n_days, lake_frac=lake_frac
+            row, n_days=n_days
         ):
-            _mark_clock_cover_short(
-                report, row, key, n_days=n_days, lake_frac=lake_frac
-            )
+            _mark_clock_cover_short(report, row, key, n_days=n_days)
         tc_s = None
         if _cancelled(cancel_cb):
             _cancel_unwritten(clock_i)
@@ -1119,6 +1266,7 @@ def materialize_l2(
         return report
 
     t0 = time.perf_counter()
+    since_wall = time.time()
     from core.research.materialize.progress import emit_scaled
 
     try:
@@ -1166,7 +1314,7 @@ def materialize_l2(
             report["error"] = str(exc).strip() or "L2 失败"
     from core.research.materialize.cover_policy import finalize_l2_report
 
-    finalize_l2_report(report, clock_list, lake_frac=lake_frac)
+    finalize_l2_report(report, clock_list)
     if any(str(c) == "open" for c in clock_list):
         try:
             from core.research.open_promote_report import finish_open_promote
@@ -1177,6 +1325,22 @@ def materialize_l2(
                 report["open_promote_line"] = summary.get("line")
         except Exception:  # noqa: BLE001
             logger.debug("open promote summary after l2 failed", exc_info=True)
+        # 收尾补扫：本轮没碰过、日线已齐但仍非终态的日子补建一次，避免残留跨轮重建。
+        try:
+            backfill = _backfill_open_promotion(
+                code_list,
+                day_list,
+                lake_frac=lake_frac,
+                since=since_wall,
+                progress_cb=progress_cb,
+                cancel_cb=cancel_cb,
+            )
+            if backfill.get("candidates") or backfill.get("promoted"):
+                report["open_backfill"] = backfill
+            if backfill.get("promoted"):
+                report["open_promoted"] = True
+        except Exception:  # noqa: BLE001
+            logger.debug("open backfill failed", exc_info=True)
     # 开盘钟分段耗时上卷，便于 job 对比优化收益。
     open_row = report.get("by_clock", {}).get("open")
     if isinstance(open_row, dict):
