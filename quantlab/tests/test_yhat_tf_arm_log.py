@@ -140,7 +140,7 @@ class TestYhatTfArmLog(unittest.TestCase):
             'const label = mark.stage === "pre" || mark.stage === "ft" ? mark.stage : "best";',
             fit_src,
         )
-        self.assertIn("ctx.fillText(label, x, padT + 2);", fit_src)
+        self.assertIn("ctx.fillText(label, x, L.padT + 2);", fit_src)
 
     def test_epoch_holdout_lines_are_not_terminal(self):
         current = (

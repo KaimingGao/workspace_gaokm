@@ -47,7 +47,9 @@ class TestFitCurveFile(unittest.TestCase):
         self.assertEqual(curve["steps"][0]["step"], 1)
         self.assertNotIn("loss", curve["steps"][0])
         self.assertEqual(curve["steps"][-1]["step"], 1001)
-        self.assertEqual(curve["epochs"], [{"ep": 1, "rank_ic": 0.03, "mse": 1.25}])
+        # rank_ic 已从 board 曲线字段下线，只留 ep + mse
+        self.assertEqual(curve["epochs"], [{"ep": 1, "mse": 1.25}])
+        self.assertNotIn("rank_ic", curve["epochs"][0])
         self.assertNotIn("best_ep", curve)
         self.assertIsNone(load_fit_curve(os.path.join(td, "missing.curve.jsonl")))
 
@@ -214,8 +216,8 @@ class TestFitCurveArchive(unittest.TestCase):
                 )
         self.assertIn('"step":9', live)
         self.assertEqual(kept["fit_curve"]["steps"][0]["avg"], 0.4)
-        self.assertEqual(kept["fit_curve"]["epochs"][0]["rank_ic"], 0.11)
         self.assertEqual(kept["fit_curve"]["epochs"][0]["mse"], 0.5)
+        self.assertNotIn("rank_ic", kept["fit_curve"]["epochs"][0])
         self.assertNotIn("slope", kept["fit_curve"]["epochs"][0])
         self.assertEqual(shown["fit_curve"]["steps"][0]["step"], 4)
         self.assertEqual(shown["last"]["metrics"]["cs_rank_ic"], 0.11)

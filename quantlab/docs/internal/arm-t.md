@@ -183,7 +183,7 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | **val** | 训练日历末尾切验证日，默认 **`val_frac=0.10`**，钳在 **5%–10%**；先切 val 再只抽训练日。日历太短则无 val、退回 `save=last` |
 | **保存** | 有 val 时存 `best`：回归看 **val MSE**（越小越好，须再好过 1e-5）。排序看 **val NDCG@30**（越大越好）；回撤小于 **0.01** 改存较新一轮，日志 `tie(ndcg30)`，`bestNDCG30` 仍是历史最高。无 val 时存最后一版 |
 | **eval** | 每个 epoch 在 val 与 Holdout 上各做一次 `no_grad` 测试。选权 / 早停只看上表 val 主指标；Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / 命中 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
-| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，各自有坐标轴。训练损失左轴是步均 `avg`，底轴是 step。Holdout 左轴是 Rank IC；排序头右轴是 NDCG@30，回归头右轴是 MSE；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val。Holdout 图用竖线标出 val 选出的 epoch，旁注 `best` |
+| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，样式对齐仪表盘「净值路径」（细网格、右轴为主、2px 实线、悬停十字线）。训练损失右轴是步均 `avg`，底轴是 step。Holdout 右轴是主指标（回归 MSE / 排序 NDCG@30 / Horizon·T AUC），左轴是命中 `sign_hit`（Horizon·T 为 Brier）；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val。Holdout 图用竖线标出 val 选出的 epoch，旁注 `best` |
 | **optimizer** | AdamW，`weight_decay=1e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
 | **grad clip** | 1.0 |
@@ -404,3 +404,4 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 | 2026-11-26 | 大池→沪深300 链式：运行台在预训练出指标后显示「预训练完成」，微调开始后回到「训练中」，不再误标「完成」 |
 | 2026-11-27 | Holdout 曲线标出 val 选出的 epoch：回归取更小 MSE，排序取更大 NDCG@30，旁注 `best` |
 | 2026-11-27 | RankNet ``pair_mult`` 默认 **4→100**（日对 ``min(100n, n(n−1))``，有放回不去重）；常量 `_DEFAULT_RANKNET_PAIR_MULT`，meta 记 `ranknet_pair_mult` |
+| 2026-12-01 | 运行台拟合曲线样式对齐仪表盘「净值路径」：细网格、主指标走右轴、副指标走左轴、2px 实线（不再虚线）、200px 高、悬停十字线；图例改为色标胶囊（主/副指标色标 + best 虚线标记），点图例只看该线、再点恢复 |

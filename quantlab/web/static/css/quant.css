@@ -14982,15 +14982,16 @@ body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .yhat-tf-ve
   border-right-color: #d7ebe7;
 }
 
+/* 曲线卡对齐仪表盘「净值路径」：同色边框 / 圆角 / 卡面 */
 .yhat-tf-fit-curves {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
   margin-top: 10px;
-  padding: 10px 12px 8px;
-  background: #fff;
-  border: 1px solid #d7ebe7;
-  border-radius: var(--ytf-radius, 6px);
+  padding: 10px 12px 6px;
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--sys-r-tier1, 8px);
 }
 
 .yhat-tf-fit-curves[hidden],
@@ -15005,29 +15006,85 @@ body[data-page="quant"] .quant-page[data-quant-recipe="transformer"] .yhat-tf-ve
 
 .yhat-tf-fit-curve + .yhat-tf-fit-curve {
   padding-left: 12px;
-  border-left: 1px solid #e3eeeb;
+  border-left: 1px solid var(--line, #e2e8f0);
 }
 
 .yhat-tf-fit-curve figcaption {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 6px 10px;
   margin-bottom: 2px;
-  color: #143832;
+  color: var(--ink, #0f172a);
   font-size: var(--sys-fs-micro);
+  font-weight: 600;
   line-height: 1.3;
 }
 
+/* 图例胶囊对齐 lightweight-charts 图例（lw-legend-item） */
 .yhat-tf-fit-curve figcaption em {
-  color: #2a524c;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   font-style: normal;
+}
+
+.yhat-tf-fit-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 5px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--surface, #fff) 94%, transparent);
+  color: var(--ink-2, #475569);
+  font: 500 10px "IBM Plex Mono", Manrope, "PingFang SC", monospace;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.yhat-tf-fit-legend-swatch {
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+  flex: 0 0 auto;
+}
+
+.yhat-tf-fit-legend-swatch.is-dash {
+  height: 0;
+  border-top: 1px dashed #b45309;
+  border-radius: 0;
+}
+
+/* 可点击图例：只看选中线（对齐 lw-legend-item 的 is-solo / is-off） */
+button.yhat-tf-fit-legend-item {
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+button.yhat-tf-fit-legend-item:hover {
+  border-color: color-mix(in srgb, var(--accent, #1890ff) 45%, var(--line, #e2e8f0));
+  color: var(--ink, #0f172a);
+}
+
+.yhat-tf-fit-legend-item.is-off {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+.yhat-tf-fit-legend-item.is-solo {
+  border-color: color-mix(in srgb, var(--accent, #1890ff) 55%, var(--line, #e2e8f0));
+  background: var(--accent-soft, rgba(24, 144, 255, 0.1));
+  color: var(--ink, #0f172a);
 }
 
 .yhat-tf-fit-curve canvas {
   display: block;
   width: 100%;
-  height: 128px;
+  height: 200px;
 }
 
 @media (max-width: 720px) {
