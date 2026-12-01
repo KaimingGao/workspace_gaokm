@@ -346,6 +346,39 @@ def _clip_minute_days_to_l1(
     return kept, dropped
 
 
+def _clip_minute_days_to_l1_all_clocks(
+    codes: Sequence[str],
+    days: Sequence[str],
+    *,
+    families: Sequence[str],
+    min_codes: int,
+) -> tuple:
+    """对全部分钟钟 family 取 L1 够格日交集。
+
+    任一钟湖内有命中则参与裁剪；全空的钟不收紧（与单钟空湖保底一致）。
+    返回 ``(kept, dropped)``，顺序与 ``days`` 一致。
+    """
+    day_list = [str(d)[:10] for d in (days or []) if len(str(d or "")[:10]) >= 10]
+    fams = [str(f or "").strip() for f in (families or []) if str(f or "").strip()]
+    if not day_list or not fams:
+        return day_list, []
+    kept_sets: List[set] = []
+    for fam in fams:
+        kept, _dropped = _clip_minute_days_to_l1(
+            codes, day_list, family=fam, min_codes=min_codes
+        )
+        # 空湖保底：kept==day_list 且未真正裁 → 仍加入（不收紧）
+        kept_sets.append(set(kept))
+    if not kept_sets:
+        return day_list, []
+    inter = set(day_list)
+    for part in kept_sets:
+        inter &= part
+    kept = [d for d in day_list if d in inter]
+    dropped = [d for d in day_list if d not in inter]
+    return kept, dropped
+
+
 def _fail_minute_clocks(report: Dict[str, Any], clocks: Sequence[str], note: str) -> None:
     for clock in clocks:
         report["by_clock"][str(clock)] = {
@@ -412,27 +445,30 @@ def _materialize_l2_with_minute(
             code_list, day_list, min_codes=need
         )
     fams = {str(clock): family_for_tc(tau_hm=str(clock)) for clock in minute_clocks}
-    # 自动 5m 窗：再按首个分钟钟的 τ L1 截面裁掉建不成的日（显式 dates 不裁）
+    # 自动 5m 窗：按全部分钟钟 τ L1 够格日取交集（显式 dates 不裁）
     if clip_minute_store and minute_days and minute_clocks:
-        gate_fam = fams.get(str(minute_clocks[0])) or family_for_tc(
-            tau_hm=str(minute_clocks[0])
-        )
-        kept, dropped = _clip_minute_days_to_l1(
+        gate_fams = [
+            str(fams.get(str(clock)) or family_for_tc(tau_hm=str(clock)))
+            for clock in minute_clocks
+        ]
+        kept, dropped = _clip_minute_days_to_l1_all_clocks(
             code_list,
             minute_days,
-            family=str(gate_fam),
+            families=gate_fams,
             min_codes=need,
         )
         if dropped:
             report["minute_l1_clipped"] = list(dropped)
             logger.info(
-                "l2 minute window L1-clip drop=%s keep=%s fam=%s need≥%s",
+                "l2 minute window L1-clip drop=%s keep=%s fams=%s need≥%s",
                 len(dropped),
                 len(kept),
-                gate_fam,
+                ",".join(gate_fams[:4]) + ("…" if len(gate_fams) > 4 else ""),
                 need,
             )
         minute_days = list(kept)
+    # 升序名单供多宇宙末端核对；近端烘烤另 reverse
+    report["minute_day_list"] = list(minute_days)
     if clip_minute_store:
         report["minute_days"] = len(minute_days)
         report["minute_span"] = (

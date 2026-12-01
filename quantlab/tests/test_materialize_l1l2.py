@@ -1020,6 +1020,144 @@ class MaterializeOrchestrateTests(unittest.TestCase):
         self.assertIn("10:30", clks)
         self.assertIn("11:00", clks)
 
+    def test_tau_l1_failure_skips_minute_l2(self):
+        from core.research.materialize import run_materialize
+
+        with mock.patch(
+            "core.research.materialize.orchestrate.resolve_materialize_codes",
+            return_value=["000001", "000002"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.suggested_tau_clocks",
+            return_value=["10:30"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l1_tau_grid",
+            return_value={
+                "ok": False,
+                "error": "本地 5m 不足",
+                "by_clock": {},
+                "elapsed_s": 0.1,
+            },
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l2",
+        ) as l2_fn:
+            out = run_materialize(
+                codes=["000001", "000002"],
+                do_l1=False,
+                do_l1_tau_grid=True,
+                do_l2=True,
+                clocks=["10:30"],
+            )
+        self.assertFalse(out.get("ok"))
+        l2_fn.assert_not_called()
+        l2 = out.get("l2") or {}
+        self.assertTrue(l2.get("skipped"))
+        self.assertIn("L1 τ", str(l2.get("error") or ""))
+
+    def test_dual_cards_tau_fail_still_writes_open(self):
+        from core.research.materialize import run_materialize
+
+        calls = []
+
+        def _l2(codes, **kwargs):
+            clks = list(kwargs.get("clocks") or [])
+            calls.append(clks)
+            return {
+                "ok": True,
+                "by_clock": {str(clks[0]): {"ok": True, "cubes_hit": 1, "cubes_built": 0}},
+                "minute_day_list": [],
+            }
+
+        with mock.patch(
+            "core.research.materialize.orchestrate.resolve_materialize_codes",
+            return_value=["000001", "000002"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.suggested_tau_clocks",
+            return_value=["10:30"],
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l1",
+            return_value={"ok": True, "touched_dates": [], "elapsed_s": 0.1},
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l1_tau_grid",
+            return_value={"ok": False, "error": "τ sparse", "by_clock": {}, "elapsed_s": 0.1},
+        ), mock.patch(
+            "core.research.materialize.orchestrate.materialize_l2",
+            side_effect=_l2,
+        ), mock.patch(
+            "core.research.materialize.orchestrate.close_open_tails",
+            side_effect=lambda report, *_a, **_k: report,
+        ):
+            out = run_materialize(
+                codes=["000001", "000002"],
+                do_l1=True,
+                do_l1_tau_grid=True,
+                do_l2=True,
+                families=["oo"],
+                clocks=["open", "10:30"],
+                dates=["2026-01-02"],
+            )
+        self.assertFalse(out.get("ok"))
+        self.assertTrue(any(c == ["open"] for c in calls), calls)
+        self.assertFalse(any("10:30" in c for c in calls), calls)
+        self.assertIn("L1 τ", str((out.get("l2") or {}).get("error") or ""))
+
+    def test_close_minute_tails_rewrites_short_universe(self):
+        from core.research.materialize.orchestrate import close_minute_tails
+
+        disk = {
+            (("000001", "000002"), "10:30"): ["2026-11-23"],
+            (("000003", "000004"), "10:30"): ["2026-11-23", "2026-11-24"],
+        }
+        calls = []
+
+        def _list(codes, clock="open"):
+            return tuple(disk.get((tuple(codes), str(clock)), []))
+
+        def _rewrite(codes, **kwargs):
+            calls.append((list(codes), list(kwargs.get("dates") or []), list(kwargs.get("clocks") or [])))
+            key_codes = tuple(codes)
+            for clk in kwargs.get("clocks") or []:
+                slot = disk.setdefault((key_codes, str(clk)), [])
+                for day in kwargs.get("dates") or []:
+                    if day not in slot:
+                        slot.append(day)
+                slot.sort()
+            return {"ok": True}
+
+        report = {
+            "ok": True,
+            "by_clock": {"10:30": {"ok": True, "cubes_hit": 1, "cubes_built": 1}},
+            "feature_sets": [
+                {"name": "hs300", "ok": True, "n_codes": 2, "by_clock": {}, "error": ""},
+                {"name": "pool", "ok": True, "n_codes": 2, "by_clock": {}, "error": ""},
+            ],
+        }
+        with mock.patch(
+            "core.research.materialize.orchestrate.list_cube_npz_days",
+            side_effect=_list,
+        ):
+            out = close_minute_tails(
+                report,
+                [
+                    ("hs300", ["000001", "000002"]),
+                    ("pool", ["000003", "000004"]),
+                ],
+                [
+                    ["2026-11-23", "2026-11-24"],
+                    ["2026-11-23", "2026-11-24"],
+                ],
+                ["10:30"],
+                rewrite=_rewrite,
+            )
+        self.assertTrue(out.get("ok"), out)
+        self.assertEqual(
+            calls,
+            [(["000001", "000002"], ["2026-11-24"], ["10:30"])],
+        )
+        self.assertEqual(out["minute_tails"][0]["missing_n"], 0)
+        self.assertEqual(out["feature_sets"][0]["minute_missing"], 0)
+        self.assertTrue(out["feature_sets"][1]["ok"])
+
+
 class MaterializeRequireCubeWarmupTests(unittest.TestCase):
     def test_warmup_skips_ensure_when_require_cube(self):
         from core.t0 import score_policy as sp

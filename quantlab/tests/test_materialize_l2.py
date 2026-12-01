@@ -419,6 +419,32 @@ class MaterializeL2UniverseHashTests(unittest.TestCase):
         self.assertEqual(kept, ["2026-09-03", "2026-09-04"])
         self.assertEqual(dropped, ["2026-09-02"])
 
+    def test_clip_minute_days_intersects_all_clock_families(self) -> None:
+        from core.research.materialize.l2_jobs import _clip_minute_days_to_l1_all_clocks
+
+        days = ["2026-09-02", "2026-09-03", "2026-09-04"]
+        codes = ["000001", "000002"]
+
+        def _peek(family: str, code: str):
+            # 09:35 三日齐；10:30 缺窗头日 → 交集丢掉 09-02
+            if family == "tc_0935":
+                return True, set(days)
+            if family == "tc_1030":
+                return True, {"2026-09-03", "2026-09-04"}
+            return True, set()
+
+        with mock.patch(
+            "core.research.feature_lake.peek_stock_dates", side_effect=_peek
+        ):
+            kept, dropped = _clip_minute_days_to_l1_all_clocks(
+                codes,
+                days,
+                families=["tc_0935", "tc_1030"],
+                min_codes=2,
+            )
+        self.assertEqual(kept, ["2026-09-03", "2026-09-04"])
+        self.assertEqual(dropped, ["2026-09-02"])
+
     def test_auto_minute_window_clips_days_without_l1(self) -> None:
         from core.research.materialize.l2_jobs import materialize_l2
 

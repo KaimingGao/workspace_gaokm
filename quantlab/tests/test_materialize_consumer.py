@@ -654,6 +654,29 @@ class ConsumerCoverageTest(unittest.TestCase):
         self.assertIsNotNone(got)
         self.assertIn("000001", str((got or {}).get("error") or ""))
 
+    def test_session_overlay_after_lake_end_is_ignored(self) -> None:
+        """回测叠上未入库会话日，不得要求重跑日线物化。"""
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import materialized_consumer
+        from core.research.materialize.coverage import lake_bars_mismatch
+
+        canon, short, meta = _replay_price_window()
+        overlay = [dict(bar) for bar in short]
+        last = dict(overlay[-1])
+        last["date"] = "2099-01-02"
+        last["close"] = float(last.get("close") or 1) + 1.0
+        overlay.append(last)
+        items = [("000001", overlay), ("000002", overlay)]
+        with materialized_consumer(), patch(
+            "core.research.feature_lake.read_stock_meta",
+            return_value=meta,
+        ), patch(
+            "core.research.materialize.coverage._stored_window_bars",
+            return_value=canon,
+        ):
+            self.assertIsNone(lake_bars_mismatch(items, ("oo", "tc")))
+
     def test_empty_scorable_window_does_not_skip_ok(self) -> None:
         """消费闸：无可评分日不得 skipped=ok 放行。"""
         from core.research.materialize.consumer import MaterializeRequired, materialized_consumer

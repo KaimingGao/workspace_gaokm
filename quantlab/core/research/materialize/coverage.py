@@ -307,21 +307,24 @@ def _loaded_matches_stored_window(
     """回测窗短于物化窗时，重叠日的价量仍须等于写下 ``bars_fp`` 的那一段。
 
     物化指纹盖住 lookback 加特征垫窗。调仓回测只加载自己的 lookback，
-    整段哈希对不上不代表日线改过。``window_cache`` 让同一只票的 oo / tc 共用一次读取。
+    整段哈希对不上不代表日线改过。会话日叠在湖末日之后也不算过期。
+    ``window_cache`` 让同一只票的 oo / tc 共用一次读取。
     """
     from core.research.panel_fingerprint import _daily_bar_crumb, bars_fingerprint
 
     seq = [b for b in (bars or []) if isinstance(b, dict)]
     if not seq or not stored_fp:
         return False
-    if bars_fingerprint(seq) == stored_fp:
-        return True
     if not isinstance(meta, dict):
         return False
-    end = _bar_day(seq[-1])
+    # 调仓会叠未入库的会话日。指纹只核湖末日及以前；更晚的根不代表 L1 过期。
     meta_end = str(meta.get("end_date") or "")[:10]
-    if len(meta_end) >= 10 and len(end) >= 10 and end > meta_end:
+    if len(meta_end) >= 10:
+        seq = [b for b in seq if _bar_day(b) and _bar_day(b) <= meta_end]
+    if not seq:
         return False
+    if bars_fingerprint(seq) == stored_fp:
+        return True
     try:
         n_meta = int(meta.get("n_bars") or 0)
     except (TypeError, ValueError):
