@@ -334,6 +334,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 | 日期 | 说明 |
 |--|--|
+| 2026-12-02 | 立方起点跳过截面票数不足的旧薄立方前缀（meta `n_codes` 低于物化覆盖门槛），避免训练窗首日缺立方被误判为内部缺口 |
 | 2026-11-28 | LambdaRank 截断从 12 改回 30。截断 12 的 Arm·L 重拟合回测差于截断 30 |
 | 2026-11-28 | 排序头与 Arm·L 排序树的 LambdaRank 截断都改为 12（同一常量）。评测 NDCG 仍是 @30。已落盘权重仍按训练时的截断推理 |
 | 2026-11-28 | 回归头 ListNet 默认权重降为 0，损失只留 MSE。``TRANSFORMER_LISTNET_WEIGHT`` >0 才加回 |

@@ -1484,7 +1484,7 @@ def _drop_aligned_rows_without_cube(seq, fac):
     if len(first) < 10:
         if skipped:
             print(
-                f"ArmT 本地立方文件读不出 μ/σ（{skipped} 个），保留全部 N={n}",
+                f"ArmT 本地立方文件读不出 μ/σ 或截面票数不足（{skipped} 个），保留全部 N={n}",
                 flush=True,
             )
         else:
@@ -1492,7 +1492,7 @@ def _drop_aligned_rows_without_cube(seq, fac):
         return seq, fac
     if skipped:
         print(
-            f"ArmT 跳过读不出 μ/σ 的立方前缀 {skipped} 个，起点 {first}",
+            f"ArmT 跳过读不出 μ/σ 或截面票数不足的立方前缀 {skipped} 个，起点 {first}",
             flush=True,
         )
     early_example: List[str] = []

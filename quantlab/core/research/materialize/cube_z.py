@@ -128,8 +128,9 @@ def _cube_mu_width(cube: Any) -> int:
 def first_readable_cube_day(clock: str = "open") -> Tuple[str, int]:
     """磁盘跨度上第一份能给截面 z 用的立方。
 
-    与 ``cs_z_matrix_prefer_cube`` 一样只读 μ/σ，不读整表。跨度开头读失败的文件
-    跳过，不算起点。后面的缺口留在原处。没有可读立方时日期为空串。
+    与 ``cs_z_matrix_prefer_cube`` 一样只读 μ/σ，不读整表。跨度开头读失败、或截面
+    票数没到物化覆盖门槛的旧薄立方跳过，不算起点。后面的缺口留在原处。没有可用
+    立方时日期为空串。
 
     Returns:
         ``(YYYY-MM-DD, skipped_leading)``。
@@ -138,9 +139,19 @@ def first_readable_cube_day(clock: str = "open") -> Tuple[str, int]:
     days = _cube_disk_span(clk)
     if not days:
         return "", 0
-    from core.research.day_cube import load_day_cube
+    from core.research.day_cube import load_day_cube, read_day_cube_meta
 
     univ = universe_codes()
+    need = 2
+    try:
+        from core.research.materialize.cover_policy import (
+            LAKE_COVER_FRAC,
+            cover_need,
+        )
+
+        need = cover_need(len(univ), frac=LAKE_COVER_FRAC, minimum=2)
+    except Exception:  # noqa: BLE001
+        logger.debug("cube cover need failed", exc_info=True)
     skipped = 0
     for day in days:
         cube = None
@@ -152,14 +163,24 @@ def first_readable_cube_day(clock: str = "open") -> Tuple[str, int]:
             logger.debug("cube start probe failed %s", day, exc_info=True)
             cube = None
         if _cube_mu_width(cube) >= 1:
-            if skipped:
-                logger.warning(
-                    "cube span skipped %s unreadable leading files clock=%s start=%s",
-                    skipped,
-                    clk,
-                    day,
-                )
-            return str(day)[:10], skipped
+            n_codes = 0
+            try:
+                meta = read_day_cube_meta(day, univ, clock=clk)
+                n_codes = int((meta or {}).get("n_codes") or 0)
+            except Exception:  # noqa: BLE001
+                n_codes = 0
+            if not n_codes or n_codes >= need:
+                if skipped:
+                    logger.warning(
+                        "cube span skipped %s unusable leading files clock=%s start=%s",
+                        skipped,
+                        clk,
+                        day,
+                    )
+                return str(day)[:10], skipped
+            logger.debug(
+                "cube start skip thin %s n_codes=%s need=%s", day, n_codes, need
+            )
         skipped += 1
     return "", skipped
 

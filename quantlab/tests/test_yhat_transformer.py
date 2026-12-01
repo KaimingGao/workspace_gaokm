@@ -1346,6 +1346,65 @@ class TestArmLLiveAligned(unittest.TestCase):
         ):
             self.assertEqual(first_readable_cube_day("open"), ("", 0))
 
+    def test_first_readable_cube_day_skips_thin_prefix(self):
+        """旧薄立方（票数没到覆盖门槛）不能当起点，否则首日缺日被当内部缺口。"""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from core.research.materialize.cube_z import first_readable_cube_day
+
+        good = SimpleNamespace(
+            names=["a"],
+            z_mean=np.ones(1),
+            z_std=np.ones(1),
+        )
+        metas = {
+            "2022-06-10": {"n_codes": 1},
+            "2022-07-15": {"n_codes": 36},
+            "2022-07-19": {"n_codes": 285},
+        }
+
+        def _load(_day, _univ, **_kw):
+            return good
+
+        def _meta(day, _univ, **_kw):
+            return metas.get(day)
+
+        with mock.patch(
+            "core.research.materialize.cube_z._cube_disk_span",
+            return_value=("2022-06-10", "2022-07-15", "2022-07-19"),
+        ), mock.patch(
+            "core.research.materialize.cube_z.universe_codes",
+            return_value=[f"{i:06d}" for i in range(300)],
+        ), mock.patch(
+            "core.research.day_cube.load_day_cube",
+            side_effect=_load,
+        ), mock.patch(
+            "core.research.day_cube.read_day_cube_meta",
+            side_effect=_meta,
+        ):
+            day, skipped = first_readable_cube_day("open")
+        self.assertEqual(day, "2022-07-19")
+        self.assertEqual(skipped, 2)
+
+        # meta 缺失（老文件）时不按薄立方误杀
+        with mock.patch(
+            "core.research.materialize.cube_z._cube_disk_span",
+            return_value=("2022-06-10",),
+        ), mock.patch(
+            "core.research.materialize.cube_z.universe_codes",
+            return_value=[f"{i:06d}" for i in range(300)],
+        ), mock.patch(
+            "core.research.day_cube.load_day_cube",
+            side_effect=_load,
+        ), mock.patch(
+            "core.research.day_cube.read_day_cube_meta",
+            return_value=None,
+        ):
+            day, skipped = first_readable_cube_day("open")
+        self.assertEqual(day, "2022-06-10")
+        self.assertEqual(skipped, 0)
+
     def test_arm_t_uses_l2_cube_cs_z(self):
         """序列模型不把因子矩阵送进网络。稠密价量序列不做截面 z。"""
         from types import SimpleNamespace
