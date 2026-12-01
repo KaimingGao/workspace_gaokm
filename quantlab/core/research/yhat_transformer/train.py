@@ -676,11 +676,10 @@ def train_arm_t(
 ) -> Tuple[Any, Dict[str, Any]]:
     """Arm·T 训练（固定调用方 seed，默认 42）。
 
-    默认从训练日历末尾切 val（``val_frac`` 钳 5%–10%）。选权：回归头看 val
-    ``mse``（越小越好），排序头看 val ``NDCG@30``（越大越好）。排序回撤小于
-    ``RANK_VAL_NDCG_TIE`` 仍留下较新一轮，历史最高不往下调；差过该值才计入
-    ``patience``。``patience>0`` 时早停。``holdout_idx`` 每个 epoch
-    ``no_grad`` 打指标，不反传、不选权重。无 val 时退回 ``save=last``。
+    不再切 val（``val_frac`` / ``val_idx`` 保留签名兼容，但实际忽略），
+    100% 训练样本参与拟合。选权 & 早停统一看 **train loss**（越小越好）。
+    ``patience>0`` 时连续 ``patience`` 个 epoch train loss 无改善则早停。
+    ``holdout_idx`` 每个 epoch ``no_grad`` 打指标，不反传、不选权重。
     回归：纯 MSE。``listnet_weight`` / ``TRANSFORMER_LISTNET_WEIGHT`` >0
     时才加 ListNet。排序：纯 LambdaRank（截断前 30，
     ``|ΔNDCG|`` 加权，不采样）。``rank_listnet_weight`` /
@@ -714,17 +713,9 @@ def train_arm_t(
     day_batched = rank_task or listnet_w > 0.0
     # Holdout 卡片：排序头打 NDCG；回归（含融合）仍打 MSE。
     grouped = rank_task
-    # 先切 val（不动 Holdout），再只 subsample 拟合日。
-    if val_idx is None:
-        tr_full, va = split_train_val_indices(
-            seq_panel.dates, list(train_idx), val_frac=float(val_frac)
-        )
-    else:
-        va = list(val_idx)
-        va_set = {int(i) for i in va}
-        tr_full = [int(i) for i in train_idx if int(i) not in va_set]
-        if len(tr_full) < 8:
-            tr_full, va = list(train_idx), []
+    # 不再切 val —— 100% train_idx 参与拟合；va 始终为空（保留变量兼容后续日志）。
+    tr_full = list(train_idx)
+    va: List[int] = []
     if day_batched:
         tr = _subsample_whole_groups(
             seq_panel.dates,
@@ -834,9 +825,10 @@ def train_arm_t(
         holdout_arr = holdout_arr[
             (holdout_arr >= 0) & (holdout_arr < int(y.shape[0]))
         ]
-    select_on_val = bool(va_arr.size)
+    # 始终按 train loss 选权 & 早停（不再切 val）。
+    select_on_loss = True
     patience_n = max(0, int(patience))
-    save_mode = "best_val" if select_on_val else "last"
+    save_mode = "best_loss"
     tr_groups = (
         _group_row_lists(day_s, tr_arr.tolist(), min_group=2) if day_batched else []
     )
@@ -888,9 +880,9 @@ def train_arm_t(
         f"total_steps={total_steps} "
         f"threads={n_threads} batch={bs} steps/ep={steps_per_ep} log_every={log_every} "
         f"epochs={epochs} patience={patience_n} save={save_mode} "
-        f"monitor={'mse' if not rank_task else 'ndcg30'} "
+        f"monitor=train_loss "
         f"n_tr={tr_arr.size} train_days={n_tr_days} "
-        f"n_va={va_arr.size} val_days={n_va_days} n_ho={holdout_arr.size}"
+        f"n_ho={holdout_arr.size}"
         + (
             f" n_groups={len(tr_groups)} "
             f"group_med={sorted(len(g) for g in tr_groups)[len(tr_groups) // 2]}"
@@ -1163,122 +1155,44 @@ def train_arm_t(
     val_by_epoch: List[Dict[str, Any]] = []
     best_state: Optional[Dict[str, Any]] = None
     best_epoch = 0
-    best_score = float("-inf")
-    best_rank_ic: Optional[float] = None
-    best_mse: Optional[float] = None
-    best_ndcg30: Optional[float] = None
-    monitor_name = "mse" if not rank_task else "ndcg30"
+    best_loss = float("inf")  # loss 越小越好
+    monitor_name = "train_loss"
     bad = 0
     stopped_epoch = 0
     t_fit0 = _time.time()
     for ep in range(1, max(1, int(epochs)) + 1):
         t_ep = _time.time()
         tr_loss, grad_n = _epoch(tr_arr, ep=ep)
-        va_loss = _eval_loss(va_arr) if va_arr.size else float("nan")
-        val_pack = None
-        if va_arr.size:
-            try:
-                val_pack = _score_rows(va_arr)
-            except Exception as exc:  # noqa: BLE001
-                val_pack = None
-                print(
-                    f"    transformer ep={ep}/{epochs} val 失败："
-                    f"{type(exc).__name__}: {exc}",
-                    flush=True,
-                )
-        rank_ic_score = float("nan")
-        mse_score = float("nan")
-        ndcg_score = float("nan")
-        if val_pack is not None:
-            try:
-                rank_ic_score = float(val_pack.get("cs_rank_ic"))
-            except (TypeError, ValueError):
-                rank_ic_score = float("nan")
-            if not rank_task:
-                try:
-                    mse_score = float(val_pack.get("mse"))
-                except (TypeError, ValueError):
-                    mse_score = float("nan")
-            else:
-                try:
-                    ndcg_score = float(val_pack.get("cs_ndcg_30"))
-                except (TypeError, ValueError):
-                    ndcg_score = float("nan")
-            row_v = _pack_epoch_row(ep, val_pack)
-            row_v["val_loss"] = (
-                float(va_loss) if math.isfinite(va_loss) else None
-            )
-            val_by_epoch.append(row_v)
-        # 回归：−mse；排序：NDCG@30。算不出时回退 −val_loss（越大越好）。
-        if not rank_task and math.isfinite(mse_score):
-            score = float(-mse_score)
-            score_src = "mse"
-        elif rank_task and math.isfinite(ndcg_score):
-            score = float(ndcg_score)
-            score_src = "ndcg30"
-        elif math.isfinite(va_loss):
-            score = float(-va_loss)
-            score_src = "neg_val_loss"
+        # 不再切 val，跳过所有 val 计算（va_arr 始终为空）。
+        # 直接按 train_loss 选权 & 早停。
+        improved = (
+            math.isfinite(tr_loss) and (tr_loss < best_loss - 1e-8)
+        )
+        if improved:
+            best_loss = float(tr_loss)
+            best_epoch = int(ep)
+            bad = 0
+            best_state = {
+                k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+            }
+            tag = "*best(train_loss)"
         else:
-            score = float("nan")
-            score_src = "none"
-        tag = "save=last"
-        if select_on_val:
-            tie = float(RANK_VAL_NDCG_TIE) if score_src == "ndcg30" else 0.0
-            mark = val_score_mark(score, best_score, tie=tie)
-            if mark in ("best", "tie"):
-                if mark == "best":
-                    best_score = float(score)
-                    best_mse = float(mse_score) if math.isfinite(mse_score) else None
-                    best_ndcg30 = (
-                        float(ndcg_score) if math.isfinite(ndcg_score) else None
-                    )
-                best_epoch = int(ep)
-                best_rank_ic = (
-                    float(rank_ic_score) if math.isfinite(rank_ic_score) else None
-                )
-                bad = 0
-                best_state = {
-                    k: v.detach().cpu().clone() for k, v in model.state_dict().items()
-                }
-                tag = f"*best({score_src})" if mark == "best" else f"tie({score_src})"
-            else:
-                bad += 1
-                tag = (
-                    f"patience={bad}/{patience_n}"
-                    if patience_n > 0
-                    else "no-improve"
-                )
+            bad += 1
+            tag = (
+                f"patience={bad}/{patience_n}"
+                if patience_n > 0
+                else "no-improve"
+            )
         ep_sec = _time.time() - t_ep
-        # 日志打真实主指标，勿把内部 maximize 分数（如 −MSE）打成 best=
-        if not rank_task:
-            mon_bit = f"valMSE={_fmt4(mse_score)} bestMSE={_fmt4(best_mse)} "
-        else:
-            mon_bit = (
-                f"valNDCG30={_fmt4(ndcg_score)} "
-                f"bestNDCG30={_fmt4(best_ndcg30)} "
-            )
         print(
             f"    transformer ep={ep}/{epochs} done "
-            f"train_loss={tr_loss:.4f} "
-            f"val_loss={_fmt4(va_loss)} "
-            f"{mon_bit}"
+            f"train_loss={tr_loss:.4f} best_loss={best_loss:.4f} "
             f"lr={_lr_now():.2e} grad={grad_n:.3f} step={global_step} "
-            f"n_tr={tr_arr.size} n_va={va_arr.size} "
+            f"n_tr={tr_arr.size} "
             f"{ep_sec:.1f}s {tag}",
             flush=True,
         )
-        if val_pack is not None:
-            _curve(
-                {
-                    "k": "v",
-                    "ep": int(ep),
-                    "val_rank_ic": val_pack.get("cs_rank_ic"),
-                    "rank_ic": val_pack.get("cs_rank_ic"),
-                    "mse": None if grouped else val_pack.get("mse"),
-                    "ndcg30": val_pack.get("cs_ndcg_30") if grouped else None,
-                }
-            )
+        # step 曲线已经在 _epoch 内部打点；这里不打 val 点。
         holdout_pack = None
         if holdout_arr.size:
             try:
@@ -1314,7 +1228,7 @@ def train_arm_t(
             epoch_row: Dict[str, Any] = {
                 "k": "e",
                 "ep": int(ep),
-                "rank_ic": holdout_pack.get("cs_rank_ic"),
+                "sign_hit": holdout_pack.get("sign_hit"),
             }
             if grouped:
                 epoch_row["ndcg30"] = holdout_pack.get("cs_ndcg_30")
@@ -1322,16 +1236,10 @@ def train_arm_t(
                 epoch_row["mse"] = holdout_pack.get("mse")
             _curve(epoch_row)
         stopped_epoch = int(ep)
-        if select_on_val and patience_n > 0 and bad >= patience_n:
-            best_bit = (
-                f"best_valMSE={_fmt4(best_mse)}"
-                if not rank_task
-                else f"best_valNDCG30={_fmt4(best_ndcg30)}"
-            )
+        if select_on_loss and patience_n > 0 and bad >= patience_n:
             print(
                 f"    transformer early stop at ep={ep} step={global_step} "
-                f"best_epoch={best_epoch} "
-                f"{best_bit} "
+                f"best_epoch={best_epoch} best_train_loss={best_loss:.4f} "
                 f"elapsed={_time.time()-t_fit0:.0f}s",
                 flush=True,
             )
@@ -1350,8 +1258,8 @@ def train_arm_t(
     return best_state, {
         "success": True,
         "n_train": len(tr),
-        "n_val": int(va_arr.size),
-        "n_val_days": int(n_va_days),
+        "n_val": 0,
+        "n_val_days": 0,
         "n_params": count_parameters(model),
         "seed": int(seed),
         "device": str(dev),
@@ -1368,35 +1276,17 @@ def train_arm_t(
         "ndcg_k": int(_NDCG_AT_K) if rank_task else None,
         "global_step": int(global_step),
         "save": save_mode,
-        "monitor": monitor_name if select_on_val else None,
+        "monitor": monitor_name,
         "patience": int(patience_n),
-        "val_frac": float(
-            min(
-                float(ARM_T_VAL_FRAC_MAX),
-                max(
-                    float(ARM_T_VAL_FRAC_MIN),
-                    float(val_frac if val_frac else ARM_T_VAL_FRAC),
-                ),
-            )
-        )
-        if select_on_val
-        else None,
+        "val_frac": None,  # 不再切 val
         "best_epoch": int(best_epoch) if best_epoch else None,
         "stopped_epoch": int(stopped_epoch),
-        "best_val_rank_ic": best_rank_ic,
-        "best_val_mse": best_mse,
-        "best_val_ndcg30": best_ndcg30,
-        # 与日志一致：回归=MSE、排序=NDCG@30（不是内部 −mse 分数）
+        "best_train_loss": float(best_loss) if math.isfinite(best_loss) else None,
+        "best_val_rank_ic": None,
+        "best_val_mse": None,
+        "best_val_ndcg30": None,
         "best_monitor_score": (
-            float(best_mse)
-            if (not rank_task and best_mse is not None)
-            else (
-                float(best_ndcg30)
-                if (rank_task and best_ndcg30 is not None)
-                else (
-                    float(best_score) if math.isfinite(best_score) else None
-                )
-            )
+            float(best_loss) if math.isfinite(best_loss) else None
         ),
         "holdout_by_epoch": holdout_by_epoch,
         "val_by_epoch": val_by_epoch,

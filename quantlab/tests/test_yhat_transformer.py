@@ -529,14 +529,14 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertTrue(set(tr).isdisjoint(va))
         self.assertEqual(len(tr) + len(va), len(train_idx))
 
-    def test_arm_t_val_selects_weights_holdout_display_only(self):
+    def test_arm_t_train_loss_selects_weights_no_val(self):
+        """不再切 val —— 100% 训练样本拟合；选权 & 早停看 train loss。"""
         from core.research.yhat_transformer.seq_dataset import SeqPanel
         from core.research.yhat_transformer.train import train_arm_t
 
         rng = np.random.RandomState(0)
         dates: list = []
         codes: list = []
-        # 足够日历：切 5%–10% val 后仍有 holdout
         for d in range(20):
             for c in range(6):
                 dates.append(f"2024-01-{d + 1:02d}")
@@ -563,7 +563,6 @@ class TestYhatModelSmoke(unittest.TestCase):
             batch_size=16,
             seed=0,
             holdout_idx=holdout_idx,
-            val_frac=0.10,
             patience=3,
         )
         rows = report.get("holdout_by_epoch") or []
@@ -571,13 +570,20 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertTrue(all(int(r["n"]) == len(holdout_idx) for r in rows))
         self.assertTrue(all(r.get("cs_top_mean_y") is not None for r in rows))
         self.assertNotIn("probe_by_epoch", report)
-        self.assertGreater(int(report.get("n_val") or 0), 0)
-        self.assertLess(int(report.get("n_train") or 0), len(train_idx))
-        self.assertEqual(report.get("save"), "best_val")
-        # 回归烟雾用例：monitor=mse
-        self.assertEqual(report.get("monitor"), "mse")
+        # 不再切 val —— n_val/n_val_days 为 0，n_train 等于完整 train_idx
+        self.assertEqual(int(report.get("n_val") or 0), 0)
+        self.assertEqual(int(report.get("n_val_days") or 0), 0)
+        self.assertEqual(int(report.get("n_train") or 0), len(train_idx))
+        self.assertEqual(report.get("save"), "best_loss")
+        self.assertEqual(report.get("monitor"), "train_loss")
         self.assertIsNotNone(report.get("best_epoch"))
-        self.assertTrue(report.get("val_by_epoch"))
+        # 旧 val 相关字段应为 None 或空
+        self.assertFalse(report.get("val_by_epoch"))
+        self.assertIsNone(report.get("best_val_mse"))
+        self.assertIsNone(report.get("best_val_ndcg30"))
+        self.assertIsNone(report.get("val_frac"))
+        # 新增 best_train_loss 字段
+        self.assertIsNotNone(report.get("best_train_loss"))
         self.assertNotIn("arch", report)
         self.assertNotIn("false_open_weight", report)
         self.assertNotIn("missed_up_weight", report)

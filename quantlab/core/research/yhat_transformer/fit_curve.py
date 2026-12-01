@@ -24,8 +24,8 @@ _BEST_EPS = 1e-5
 RANK_VAL_NDCG_TIE = 0.01
 # 只留图上的轴。步损失、学习率和梯度在 fit.log 里。
 _STEP_FIELDS = ("step", "avg")
-# Arm·T：rank_ic / ndcg30 / mse；Horizon·T：auc / brier / acc
-_EPOCH_FIELDS = ("ep", "rank_ic", "ndcg30", "mse", "auc", "brier", "acc")
+# Arm·T：ndcg30 / mse / sign_hit；Horizon·T：auc / brier / acc
+_EPOCH_FIELDS = ("ep", "ndcg30", "mse", "sign_hit", "auc", "brier", "acc")
 
 
 def finite_num(value: Any, *, ndigits: int = 6) -> Optional[float]:
