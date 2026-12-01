@@ -33,7 +33,7 @@ DEFAULT_PATH_MATRIX: Dict[str, Any] = {
     "residual_w_oc": 0.5,
     # y_*>0：只看 ŷ_oo / ŷ_τc；旧 y_τc_gt0 读盘并入后丢弃
     "y_oo_gt0": False,
-    # 名次门槛：max(oo_rank, τc_rank) < N。缺键=6 / 12；显式 null=关
+    # 名次门槛：max(oo_rank, τc_rank) ≤ N。缺键=6 / 12；显式 null=关
     "oo_rank_max": 6,
     "oo_rank_strong_max": 12,
     # 历史回测成交钟（/replay）；不驱动 live 自动调仓。

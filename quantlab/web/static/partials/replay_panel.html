@@ -162,7 +162,7 @@
                         </label>
                         <label
                           class="follow-path-matrix-box-slot"
-                          title="当天名次：max(oo_rank, τc_rank) 须 &lt; 本值（不是 y_oo / y_τc，也不是 rank 原始分）。默认 6；空=关。两头都缺不拦。fuse 过强档改看强档名次。未过则已持仓清仓。须已启用对应研究/执行套。"
+                          title="当天名次：max(oo_rank, τc_rank) 须 ≤ 本值（不是 y_oo / y_τc，也不是 rank 原始分）。默认 6；空=关。两头都缺不拦。fuse 过强档改看强档名次。未过则已持仓清仓。须已启用对应研究/执行套。"
                         >
                           <span class="follow-path-matrix-box-slot-label">rank 名次</span>
                           <input type="number" name="pm_oo_rank_max" min="2" max="5000" step="1" value="6" aria-label="入场 rank 名次" />
@@ -175,7 +175,7 @@
                     </div>
                     <div
                       class="follow-path-matrix-box follow-path-matrix-box--pair"
-                      title="过强档 fuse 阈值买右侧强档金额，并改看强档名次（默认 12；max(oo_rank, τc_rank) 须小于该值，不是 y_oo / y_τc）。否则买入场金额、看入场名次。金额按成交价换算整手；不够一手则跳过；单票市值不超过强档×120%。fuse 阈值默认 0.1%；金额不少于入场，默认 2 万。买序仍看合成 rank_score。保存规则同步到交易执行自动调仓。"
+                      title="过强档 fuse 阈值买右侧强档金额，并改看强档名次（默认 12；max(oo_rank, τc_rank) 须小于等于该值，不是 y_oo / y_τc）。否则买入场金额、看入场名次。金额按成交价换算整手；不够一手则跳过；单票市值不超过强档×120%。fuse 阈值默认 0.1%；金额不少于入场，默认 2 万。买序仍看合成 rank_score。保存规则同步到交易执行自动调仓。"
                     >
                       <span class="follow-path-matrix-box-text">
                         <span class="follow-path-matrix-box-title">强档</span>
@@ -187,7 +187,7 @@
                         </label>
                         <label
                           class="follow-path-matrix-box-slot"
-                          title="fuse 过强档后：max(oo_rank, τc_rank) 须 &lt; 本值（不是 y_oo / y_τc）。默认 12；空=关。两头都缺不拦。未过则已持仓清仓。"
+                          title="fuse 过强档后：max(oo_rank, τc_rank) 须 ≤ 本值（不是 y_oo / y_τc）。默认 12；空=关。两头都缺不拦。未过则已持仓清仓。"
                         >
                           <span class="follow-path-matrix-box-slot-label">rank 名次</span>
                           <input type="number" name="pm_oo_rank_strong_max" min="2" max="5000" step="1" value="12" aria-label="强档 rank 名次" />

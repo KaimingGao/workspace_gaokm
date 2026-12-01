@@ -118,7 +118,20 @@ class TestHubArms(unittest.TestCase):
             return_value="/tmp/quantlab-missing-hub-arms.json",
         ):
             arms = read_hub_arms()
-        self.assertEqual(arms, {"oo": "T", "tc": "T", "oo_rank": "T", "tc_rank": "T"})
+        self.assertEqual(
+            arms,
+            {
+                "oo": "T",
+                "tc": "T",
+                "oo_rank": "T",
+                "tc_rank": "T",
+                "t30": "L",
+                "t45": "L",
+                "t60": "L",
+                "t75": "L",
+                "t90": "L",
+            },
+        )
 
     def test_write_keeps_unspecified_heads(self) -> None:
         import os

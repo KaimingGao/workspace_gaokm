@@ -8,7 +8,7 @@
 
 ### 1.1 一句话定义
 
-每个交易日 **fill_clock（默认 09:30）**，对当日名单打 **y_oo_fuse**（UI fuse；某一 τ：`fusion_w_oo·((ŷ_oo+1)/(1+rot)−1)+fusion_w_oc·ŷ_τc`，开盘 rot=0 即 `fusion_w_oo·ŷ_oo+fusion_w_oc·ŷ_τc`），fuse 过入场（可选 **y_*>0** 只看 ŷ_oo / ŷ_τc；名次门槛默认 <6，fuse>强档改看 <12）后按 **rank_score** 买序（排序头后端不同时先用当日分位，明细仍写原始分），并按已保存 **lot_base_amount / lot_strong_amount** 建仓/加仓（缺省 1 万 / 2 万；股数=金额/价向下取整到一手，不够一手则跳过；单票市值上限 = 强档 × 120%；live 开/加不按 `max_positions` 截断，另受观察池容量与组合持仓市值上限约束，默认 15 万；**历史回测** 按所选股票池（默认沪深300），本金默认 20 万，不套 15 万帽）；已持仓且 **未过入场、缺 y_oo_fuse 或 hard_reject** 则清仓（仅 T+1 可卖部分）。无「持」动作。现金用完即止，不够整手则缩到整百（最少一手），不另留地板。旧高阈旁路（`fuse_high` / `lot_high_amount` / `oo_tc_score_high_min`）与单头 `y_τc_gt0` 已退役。
+每个交易日 **fill_clock（默认 09:30）**，对当日名单打 **y_oo_fuse**（UI fuse；某一 τ：`fusion_w_oo·((ŷ_oo+1)/(1+rot)−1)+fusion_w_oc·ŷ_τc`，开盘 rot=0 即 `fusion_w_oo·ŷ_oo+fusion_w_oc·ŷ_τc`），fuse 过入场（可选 **y_*>0** 只看 ŷ_oo / ŷ_τc；名次门槛默认 ≤6，fuse>强档改看 ≤12）后按 **rank_score** 买序（排序头后端不同时先用当日分位，明细仍写原始分），并按已保存 **lot_base_amount / lot_strong_amount** 建仓/加仓（缺省 1 万 / 2 万；股数=金额/价向下取整到一手，不够一手则跳过；单票市值上限 = 强档 × 120%；live 开/加不按 `max_positions` 截断，另受观察池容量与组合持仓市值上限约束，默认 15 万；**历史回测** 按所选股票池（默认沪深300），本金默认 20 万，不套 15 万帽）；已持仓且 **未过入场、缺 y_oo_fuse 或 hard_reject** 则清仓（仅 T+1 可卖部分）。无「持」动作。现金用完即止，不够整手则缩到整百（最少一手），不另留地板。旧高阈旁路（`fuse_high` / `lot_high_amount` / `oo_tc_score_high_min`）与单头 `y_τc_gt0` 已退役。
 
 ### 1.2 与底仓做 T 的边界
 
@@ -61,7 +61,7 @@
 | `fuse_enter` | 0.001 | fuse 入场下限（0.1%；旧 1.01 / 101% 自动换成净收益） |
 | `fuse_strong` | 0.001 | 超过则买 lot_strong_amount，否则 lot_base_amount；缺省 2 万 / 1 万。与历史回测表单同一键 |
 | `y_oo_gt0` | 关 | 开则入场须 y_*>0（只看 ŷ_oo / ŷ_τc）；关=不看。缺分不拦。rank 原始分不进这道闸。旧 `y_τc_gt0` 读盘并入后丢弃 |
-| `oo_rank_max` | 6 | 未过强档时入场另须 max(oo_rank, τc_rank) < N（UI「rank 名次」；**不是** y_oo / y_τc，也不是原始分）；显式 null=关；两头都缺不拦 |
+| `oo_rank_max` | 6 | 未过强档时入场另须 max(oo_rank, τc_rank) ≤ N（UI「rank 名次」；**不是** y_oo / y_τc，也不是原始分）；显式 null=关；两头都缺不拦 |
 | `oo_rank_strong_max` | 12 | fuse&gt;fuse_strong 后改看强档名次（仍看 max(oo_rank, τc_rank)）；显式 null=关；缺键=12 |
 | `fusion_w_oo` | 0.6 | ŷ_oo 融合权重；历史回测表单配置，live 自动调仓共用 |
 | `fusion_w_oc` | 0.4 | ŷ_τc 头权重（键名历史遗留 `oc`）；历史回测表单配置，live 自动调仓共用 |
@@ -104,7 +104,7 @@ live 调仓宇宙是整份观察池；历史回测调仓宇宙是工具条所选
 | `fusion_w_oo` | 0.6（回测表单） | ŷ_oo 权重；live 自动调仓共用 |
 | `fusion_w_oc` | 0.4（回测表单） | ŷ_τc 头权重（键名历史遗留 `oc`）；live 自动调仓共用 |
 | `y_oo_gt0` | 关 | 开则入场须 y_*>0（只看 ŷ_oo / ŷ_τc）；旧 `y_τc_gt0` 并入后丢弃 |
-| `oo_rank_max` | 6 | 未过强档时另须 max(oo_rank, τc_rank) < N（UI「rank 名次」；**不是** y_oo / y_τc；两头都缺不拦）；显式 null=关 |
+| `oo_rank_max` | 6 | 未过强档时另须 max(oo_rank, τc_rank) ≤ N（UI「rank 名次」；**不是** y_oo / y_τc；两头都缺不拦）；显式 null=关 |
 | `oo_rank_strong_max` | 12 | fuse&gt;fuse_strong 后改看强档名次（仍看名次；与强档手数同一比较）；显式 null=关；缺键=12 |
 | `cash_floor` | 0 | 不留现金地板；现金不够该手则缩到整百（最少一手） |
 | `holdings_mv_cap` | 150_000 | live 持仓市值上限；历史回测为 0 |

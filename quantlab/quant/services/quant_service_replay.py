@@ -452,12 +452,12 @@ class QuantReplayMixin:
                 f"宇宙={pool_name} {universe_n} 只"
                 + ("；日分价闸开" if gate_on else "；日分价闸关")
                 + (
-                    f"；名次<{int(oo_rank_max)}（未过强档）"
+                    f"；名次≤{int(oo_rank_max)}（未过强档）"
                     if oo_rank_max is not None
                     else "；名次闸关"
                 )
                 + (
-                    f"；强档名次<{int(oo_rank_strong_max)}"
+                    f"；强档名次≤{int(oo_rank_strong_max)}"
                     if oo_rank_strong_max is not None
                     else "；强档名次闸关"
                 )

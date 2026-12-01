@@ -457,7 +457,7 @@ export function installBacktest(q) {
       if (!Number.isFinite(n)) return fb;
       return Math.max(2, Math.min(5000, Math.round(n)));
     };
-    // 名次门槛：max(oo_rank, τc_rank) < N；空=关
+    // 名次门槛：max(oo_rank, τc_rank) ≤ N；空=关
     if (Object.prototype.hasOwnProperty.call(req, "oo_rank_max")) {
       const sc = req.oo_rank_max;
       if (sc == null || sc === "") setName("pm_oo_rank_max", "", { allowEmpty: true });

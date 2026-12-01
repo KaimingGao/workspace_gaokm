@@ -22,7 +22,7 @@
   - 已持仓且未过入场、缺 y_oo_fuse、或 hard_reject → 清仓（T+1 可卖部分；形态闸不清仓）
     缺分不能假装过门槛续持；无「持」动作
   - y_oo_fuse > fuse_strong → lot_strong_amount，否则 lot_base_amount（缺省 2 万 / 1 万）
-    同一比较：名次门槛看 max(oo_rank, τc_rank) < N。入场默认 <6，过强档改看 <12（None=关）
+    同一比较：名次门槛看 max(oo_rank, τc_rank) ≤ N。入场默认 ≤6，过强档改看 ≤12（None=关）
     股数 = 金额/价 向下取整到一手；不够一手则跳过
   - 单票持仓市值上限 = 强档 × 120%；买后将超过则跳过（防单票过重）
   - 不留现金地板：现金不够该手则缩到整百（最少一手）；仍买不起才跳过。
@@ -52,7 +52,7 @@ LOT_MIN = 100
 STOCK_MV_CAP_MULT = 1.2
 DEFAULT_FUSION_W_OO_RANK = 0.6
 DEFAULT_FUSION_W_TC_RANK = 0.4
-# 名次门槛：两头都有名次时取较差的一头，须严格小于 N。缺键=6 / 12；显式 null=关。
+# 名次门槛：两头都有名次时取较差的一头，须小于等于 N。缺键=6 / 12；显式 null=关。
 DEFAULT_OO_RANK_MAX = 6
 DEFAULT_OO_RANK_STRONG_MAX = 12
 
@@ -431,7 +431,7 @@ def oo_rank_strong_max_from_cfg(cfg: Optional[dict]) -> Optional[int]:
 
 
 def _rank_pos_skip(item: Optional[dict], limit: Optional[int]) -> Optional[str]:
-    """两头名次都在时取较差的一头，须严格小于 limit。都缺不拦；只来一头则看这一头。"""
+    """两头名次都在时取较差的一头，须小于等于 limit。都缺不拦；只来一头则看这一头。"""
     if limit is None:
         return None
     try:
@@ -445,14 +445,14 @@ def _rank_pos_skip(item: Optional[dict], limit: Optional[int]) -> Optional[str]:
     present = [n for n in (oo, tc) if n is not None]
     if not present:
         return None
-    if max(present) < lim:
+    if max(present) <= lim:
         return None
     parts: List[str] = []
     if oo is not None:
         parts.append(f"oo_rank {oo}")
     if tc is not None:
         parts.append(f"τc_rank {tc}")
-    return f"{' / '.join(parts)} 须<{lim}"
+    return f"{' / '.join(parts)} 须≤{lim}"
 
 
 def _oo_rank_enter_skip(item: Optional[dict], cfg: Optional[dict]) -> Optional[str]:
@@ -518,7 +518,7 @@ def rank_lot_enter_skip_reason(
     """入场：y_oo_fuse ≥ fuse_enter；可选 y_*>0（只看 ŷ_oo / ŷ_τc）。
 
     ``y_oo_gt0`` 开则 ŷ_oo / ŷ_τc 均须 >0。缺分不拦。rank 原始分不进这道闸。
-    未过强档时可选 ``oo_rank_max``（max(oo_rank, τc_rank) < N，默认 6）。
+    未过强档时可选 ``oo_rank_max``（max(oo_rank, τc_rank) ≤ N，默认 6）。
     y_oo_fuse > fuse_strong 时改看 ``oo_rank_strong_max``（缺键默认 12；None=关）。
     ``apply_morph_gate=False``：已持仓清仓判定用——形态闸只拦新开/加，不清仓。
     """
@@ -554,7 +554,7 @@ def _display_enter_skip_reason(
             return f"fuse={raw_pct:.3f}%<{th_pct:g}% 未过入场"
         # 原始过线、先验后不过：表里仍写原始 fuse，不写假不等式。
         return f"fuse={raw_pct:.3f}% 未过入场"
-    if "须<" in text:
+    if "须≤" in text:
         # 判定用了舆情缩放后的名次；原因写缩放前的原始名次。
         _rank, _n, label = _entry_rank_from_item(item)
         if label:

@@ -69,7 +69,7 @@
                 <div class="yhat-tf-param-label">入场</div>
                 <div class="yhat-tf-param-fields">
                   <label class="quant-inline-num" title="过这条 fuse 才开仓或加仓。未过的已持仓清仓。"><span>fuse %</span><input data-bt-field="fuse_enter_pct" type="number" min="0" max="10" step="0.01" value="0.10" inputmode="decimal" /></label>
-                  <label class="quant-inline-num" title="当天名次：max(oo_rank, τc_rank) 须小于本值。默认 6。清空后这道闸关掉。过强档后改看强档名次。"><span>名次</span><input data-bt-field="oo_rank_max" type="number" min="2" max="5000" step="1" value="6" inputmode="numeric" /></label>
+                  <label class="quant-inline-num" title="当天名次：max(oo_rank, τc_rank) 须小于等于本值。默认 6。清空后这道闸关掉。过强档后改看强档名次。"><span>名次</span><input data-bt-field="oo_rank_max" type="number" min="2" max="5000" step="1" value="6" inputmode="numeric" /></label>
                   <label class="quant-inline-num" title="未过强档时的买入金额，按 09:30 开盘价换算整手。"><span>金额</span><input data-bt-field="lot_base_amount" type="number" min="1000" max="1000000" step="1000" value="10000" inputmode="numeric" /></label>
                 </div>
               </div>
@@ -77,7 +77,7 @@
                 <div class="yhat-tf-param-label">强档</div>
                 <div class="yhat-tf-param-fields">
                   <label class="quant-inline-num" title="过这条 fuse 改买强档金额，并改看强档 rank。低于入场时会抬到入场。"><span>fuse %</span><input data-bt-field="fuse_strong_pct" type="number" min="0" max="10" step="0.01" value="0.10" inputmode="decimal" /></label>
-                  <label class="quant-inline-num" title="过强档后，max(oo_rank, τc_rank) 须小于本值。默认 12。清空后这道闸关掉。"><span>名次</span><input data-bt-field="oo_rank_strong_max" type="number" min="2" max="5000" step="1" value="12" inputmode="numeric" /></label>
+                  <label class="quant-inline-num" title="过强档后，max(oo_rank, τc_rank) 须小于等于本值。默认 12。清空后这道闸关掉。"><span>名次</span><input data-bt-field="oo_rank_strong_max" type="number" min="2" max="5000" step="1" value="12" inputmode="numeric" /></label>
                   <label class="quant-inline-num" title="过强档后的买入金额。少于入场金额时会抬到入场。"><span>金额</span><input data-bt-field="lot_strong_amount" type="number" min="1000" max="1000000" step="1000" value="20000" inputmode="numeric" /></label>
                 </div>
               </div>

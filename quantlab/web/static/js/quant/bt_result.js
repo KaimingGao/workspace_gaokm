@@ -425,14 +425,14 @@ function _replayGateBits(data) {
   if (enterPct) bits.push(`fuse≥${enterPct}%`);
   const scMin = p.oo_rank_max != null ? p.oo_rank_max : req.oo_rank_max;
   if (scMin != null && Number.isFinite(Number(scMin))) {
-    bits.push(`名次<${Math.round(Number(scMin))}`);
+    bits.push(`名次≤${Math.round(Number(scMin))}`);
   }
   const scStrong =
     p.oo_rank_strong_max != null
       ? p.oo_rank_strong_max
       : req.oo_rank_strong_max;
   if (scStrong != null && Number.isFinite(Number(scStrong))) {
-    bits.push(`强名次<${Math.round(Number(scStrong))}`);
+    bits.push(`强名次≤${Math.round(Number(scStrong))}`);
   }
   if (
     p.y_oo_gt0 === true ||

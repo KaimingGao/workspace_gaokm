@@ -204,7 +204,7 @@ def backtest_paper_replay(
     live 与回测中心传同一个参数。
     ``tradable_codes`` 给定时：主头与排序头截面 z 仍用整池；ŷ 与名次只写这份名单。
     产品排序头拟合固定全池；旧落盘 ``train_universe`` / ``zscore_universe=tier_a`` 仅审计，打分不缩 z。
-    ``oo_rank_max`` 开则未过强档时另须 max(oo_rank, τc_rank) < N（缺省 6；None=关）。
+    ``oo_rank_max`` 开则未过强档时另须 max(oo_rank, τc_rank) ≤ N（缺省 6；None=关）。
     y_oo_fuse > fuse_strong 时改看 ``oo_rank_strong_max``（缺省 12；None=关）。
     """
     from core.research.holdout import (

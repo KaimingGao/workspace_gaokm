@@ -486,7 +486,7 @@ score_stock(code) 续——
 
 单头 **LightGBM LambdaMART**（库参数仍是 ``objective=lambdarank``；按日 group 优化 NDCG）。特征与 ŷ_oo 同口径：原始 `sub_scores`；**日截面 Z 恒开**。因子表 KPI **主看** Gate lift / Gate y%（Holdout 日对本头相对分编 1..n，取 `rank < N` 默认 10 的等权标签均值及其相对全日 lift；另报强档 `rank < 100`）——研究 OOS 近似，**不是**调仓 UI「rank 名次」（`oo_rank_max` / `oo_rank_strong_max`，默认 6 / 12）。截面人数 `< N` 的日跳过；日度 lift **winsor** 后再平均（默认两端各 10%，至少 3 日才出）。IC / ICIR / Rank IC 同口径保留为对照（全截面相关不预示调仓）。启用写入研究/执行槽。
 相对分 `s` 经**当日观察池截面**编成整数名次 `y_oo_rank ∈ 1..n`（**1=相对分最高**），写入成交明细 **oo_rank** 列；原始分保留在 `y_oo_rank_score`。
-**不**代入 `y_oo_fuse`。过 fuse 入场门槛后，买序按 `y_oo_rank_score` 降序（缺相对分回退 fuse 降序）。可选 **rank 名次** `oo_rank_max`（UI「rank 名次」，默认 `6`；显式 null=关）：`max(oo_rank, τc_rank) < N`——**不是** y_oo / y_τc，也不是 rank 原始分（两头都缺不拦；未过则已持仓清仓）。`y_oo_fuse > fuse_strong` 时改看 `oo_rank_strong_max`（默认 12；与强档手数同一比较）。
+**不**代入 `y_oo_fuse`。过 fuse 入场门槛后，买序按 `y_oo_rank_score` 降序（缺相对分回退 fuse 降序）。可选 **rank 名次** `oo_rank_max`（UI「rank 名次」，默认 `6`；显式 null=关）：`max(oo_rank, τc_rank) ≤ N`——**不是** y_oo / y_τc，也不是 rank 原始分（两头都缺不拦；未过则已持仓清仓）。`y_oo_fuse > fuse_strong` 时改看 `oo_rank_strong_max`（默认 12；与强档手数同一比较）。
 
 | | |
 |--|--|
@@ -494,7 +494,7 @@ score_stock(code) 续——
 | 训练窗 | 允许 **100～1060** 交易日；默认 **700** |
 | Holdout | 卡头 **1～60** 交易日，默认 **20**；拟合按该值切分 |
 | 训练 | `POST /api/quant/oo-rank` 拟合写 last report（单头 LambdaMART）；标签为日截面 **稠密名次** ``0..n-1``；鲁棒默认：truncation=30、截面 z 裁 ±3、min_leaf=50、num_leaves=16、L2=5（API/UI 同默认）；人审「启用研究 / 启用执行」写入槽（须有 booster；旧 Ridge 顶层戳若同窗已有 LambdaMART 包，重新启用即可改写，不重训；无包则拒晋级），不重训 |
-| 回测 / live | 加载已启用模型（无 backend 开关），打相对分再编名次写入 `y_oo_rank`；成交明细 **oo_rank** 列。过门槛后买序按 `oo_rank_score`。两条排序头后端不同时，live、历史回测和回测中心都先把两路相对分换成当日分位再加权，计划后明细仍写原始分。`oo_rank_max` 开则未过强档另须 `max(oo_rank, τc_rank) < N`（不是 y_oo / y_τc）；fuse 过强档改看 `oo_rank_strong_max`。排序头截面 z **只吃全池 L2**（不进批现算；缺 Cube 跳过写分）。名次写全池。旧落盘 `train_universe` / `zscore_universe=tier_a` 只审计，新戳强制 `pool` |
+| 回测 / live | 加载已启用模型（无 backend 开关），打相对分再编名次写入 `y_oo_rank`；成交明细 **oo_rank** 列。过门槛后买序按 `oo_rank_score`。两条排序头后端不同时，live、历史回测和回测中心都先把两路相对分换成当日分位再加权，计划后明细仍写原始分。`oo_rank_max` 开则未过强档另须 `max(oo_rank, τc_rank) ≤ N`（不是 y_oo / y_τc）；fuse 过强档改看 `oo_rank_strong_max`。排序头截面 z **只吃全池 L2**（不进批现算；缺 Cube 跳过写分）。名次写全池。旧落盘 `train_universe` / `zscore_universe=tier_a` 只审计，新戳强制 `pool` |
 | OOS | **Gate lift / Gate y%**（主；研究用 `rank < N`，默认 10/100，不是调仓名次 6/12）/ **NDCG@K** / TopK；**IC** / **ICIR** / **Rank IC** 仅对照 |
 
 实现：`core/research/oo_rank_panel.py` · `core/research/oo_rank_lambdarank.py`。
@@ -503,7 +503,7 @@ score_stock(code) 续——
 
 与 ŷ_oo_rank **同协议**：单头 **LambdaMART**（训练标签同为 **稠密截面名次**；truncation / z 裁剪 / 叶子与 L2 同 oo_rank 鲁棒默认；须有 booster，旧 Ridge 草稿拒晋级）；**日截面 Z 恒开**。标签为 `price[τ]→close[T]`（与 **ŷ_τc 同前缀族**；默认 09:30=open 即 close/open−1；百分点），embargo=0。特征为 **alpha_τc**（`z_τc_*` ∪ `raw_atc_*`；面板按股缓存在 `tc_rank/`，fingerprint 一致时可从 `tc/` 复制）。非开盘前缀按 **`date|clock`** 成 LambdaMART 组（同钟截面内排）。
 相对分编成当日截面名次 `y_tc_rank ∈ 1..n`（1=最高），写入成交明细 **τc_rank** 列。
-**不**进 `y_oo_fuse`。买序与 oo_rank 合成 `rank_score`。名次门槛与 oo_rank 共用：`max(oo_rank, τc_rank) < N`（不是 y_oo / y_τc，也不是原始分）。
+**不**进 `y_oo_fuse`。买序与 oo_rank 合成 `rank_score`。名次门槛与 oo_rank 共用：`max(oo_rank, τc_rank) ≤ N`（不是 y_oo / y_τc，也不是原始分）。
 
 | | |
 |--|--|

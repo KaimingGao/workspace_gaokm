@@ -1743,12 +1743,12 @@ class TestEnterGates(unittest.TestCase):
 
         cfg = self._cfg(oo_rank_max=6, fuse_strong=0.05)
         skip = rank_lot_enter_skip_reason(
-            self._item(y_oo_rank=6, y_tc_rank=3),
+            self._item(y_oo_rank=7, y_tc_rank=3),
             cfg,
             rs=0.02,
         )
         self.assertIsNotNone(skip)
-        self.assertIn("须<6", skip or "")
+        self.assertIn("须≤6", skip or "")
         self.assertIsNone(
             rank_lot_enter_skip_reason(
                 self._item(y_oo_rank=5, y_tc_rank=3),
@@ -1785,7 +1785,7 @@ class TestEnterGates(unittest.TestCase):
         )
         self.assertIsNotNone(
             rank_lot_enter_skip_reason(
-                self._item(y_tc_rank=6),
+                self._item(y_tc_rank=7),
                 cfg,
                 rs=0.02,
             )
@@ -1924,7 +1924,7 @@ class TestEnterGates(unittest.TestCase):
             oo_rank_strong_max=12,
             fuse_strong=0.01,
         )
-        # 过强档：改看 <12 → 放行
+        # 过强档：改看 ≤12 → 放行
         self.assertIsNone(rank_lot_enter_skip_reason(item, cfg, rs=0.02))
         # 显式关掉强档名次
         open_cfg = dict(cfg, oo_rank_strong_max=None)
@@ -1938,7 +1938,7 @@ class TestEnterGates(unittest.TestCase):
         # 等于强档仍看入场名次（须 > fuse_strong）
         skip_eq = rank_lot_enter_skip_reason(item, cfg, rs=0.01)
         self.assertIsNotNone(skip_eq)
-        self.assertIn("须<6", skip_eq or "")
+        self.assertIn("须≤6", skip_eq or "")
         # 未过强档仍拦；y_oo>0 不因强档放行
         skip_base = rank_lot_enter_skip_reason(
             self._item(predicted_score=-0.05, y_oo_rank=1, y_tc_rank=1),
