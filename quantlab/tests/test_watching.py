@@ -92,6 +92,39 @@ class TestWatching(unittest.TestCase):
                 self.assertEqual(uni["watchlist"], codes + extra)
                 self.assertFalse(expanded["over_cap"])
 
+    def test_remove_with_blacklist_refills_next_candidate(self):
+        from core.watching.repository import remove_watchlist_items
+
+        base = ["600519", "920185", "689009"]
+        fill = ["688160", "601005"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "watching.json")
+            with patch(
+                "core.watching.repository._research_codes_allowed",
+                return_value=None,
+            ):
+                write_watching(
+                    {"sources": [], "watchlist": list(base), "max_size": 3},
+                    path,
+                )
+            with patch(
+                "core.watching.repository._research_codes_allowed",
+                return_value=None,
+            ), patch(
+                "core.watching.repository._fill_codes_for_expand",
+                return_value=list(base + fill),
+            ):
+                out = remove_watchlist_items(
+                    ["920185", "689009"], path=path, refill=True, blacklist=True
+                )
+            self.assertEqual(
+                [r["code"] for r in (out.get("removed") or [])], ["920185", "689009"]
+            )
+            uni = read_watching(path)
+            # 淘汰票不会被原样补回，补的是下一批候选
+            self.assertEqual(uni["watchlist"], ["600519", "688160", "601005"])
+            self.assertEqual(uni.get("watchlist_blacklist"), ["920185", "689009"])
+
     def test_init_and_refresh_mocked(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "watching.json")

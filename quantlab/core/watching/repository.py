@@ -64,6 +64,12 @@ def validate_watching(data: Any) -> Dict[str, Any]:
         out["watchlist_reserve"] = [
             c for c in _clean_code_list(reserve) if c not in head
         ][:WATCHING_MAX_SIZE]
+    blacklist = data.get("watchlist_blacklist")
+    if isinstance(blacklist, list):
+        head = set(cleaned_wl)
+        out["watchlist_blacklist"] = [
+            c for c in _clean_code_list(blacklist) if c not in head
+        ][:WATCHING_MAX_SIZE]
     return out
 
 
@@ -186,10 +192,14 @@ def _resize_watchlist(data: Dict[str, Any], cap: int, *, expand: bool) -> Dict[s
         wl = wl[:n_cap]
     elif expand and len(wl) < n_cap:
         seen = set(wl)
+        # 淘汰名单：补齐时跳过，避免把刚剔出的坏票原样补回
+        blacklist = set(_clean_code_list(data.get("watchlist_blacklist")))
         need = n_cap - len(wl)
         restored: List[str] = []
         new_reserve: List[str] = []
         for code in reserve:
+            if code in blacklist:
+                continue
             if len(restored) >= need:
                 if code not in seen:
                     new_reserve.append(code)
@@ -202,7 +212,7 @@ def _resize_watchlist(data: Dict[str, Any], cap: int, *, expand: bool) -> Dict[s
             for code in _fill_codes_for_expand(data):
                 if len(restored) >= need:
                     break
-                if code in seen:
+                if code in seen or code in blacklist:
                     continue
                 seen.add(code)
                 restored.append(code)
@@ -594,6 +604,11 @@ def add_watchlist_item(
         added = (added + [""] * (len(wl) - 1))[: len(wl) - 1]
     added.append(_now_iso())
 
+    # 手动加回时解除淘汰标记
+    if isinstance(data.get("watchlist_blacklist"), list):
+        data["watchlist_blacklist"] = [
+            c for c in _clean_code_list(data.get("watchlist_blacklist")) if c != code
+        ]
     data["sources"] = []  # 观察名单改为纯手动，不再维护 static/screen
     data["watchlist"] = wl
     data["watchlist_origins"] = origins
@@ -624,8 +639,12 @@ def remove_watchlist_items(
     path: Optional[str] = None,
     refill: bool = True,
     origin: str = "日K缺失剔除",
+    blacklist: bool = False,
 ) -> Dict[str, Any]:
-    """批量从观察池移除；``refill`` 时按 ``max_size`` 从暂存/研究宇宙补齐。"""
+    """批量从观察池移除；``refill`` 时按 ``max_size`` 从暂存/研究宇宙补齐。
+
+    ``blacklist=True``：把移除的票记入淘汰名单，补齐时跳过，避免同一批坏票被原样补回。
+    """
     targets = []
     seen = set()
     for raw in codes or []:
@@ -686,6 +705,11 @@ def remove_watchlist_items(
     data["watchlist_origins"] = keep_origins
     data["watchlist_names"] = keep_names
     data["watchlist_added_at"] = keep_added
+    if blacklist and removed:
+        prev_bl = _clean_code_list(data.get("watchlist_blacklist") or [])
+        data["watchlist_blacklist"] = _clean_code_list(
+            prev_bl + [str(it.get("code") or "") for it in removed]
+        )[:WATCHING_MAX_SIZE]
     added_n = 0
     if refill:
         cap = clamp_watching_max_size(data.get("max_size"), WATCHING_DEFAULT_SIZE)

@@ -358,7 +358,7 @@ def _prune_watching_still_missing_daily(
     try:
         from core.watching.store import remove_watchlist_items
 
-        out = remove_watchlist_items(still_missing, refill=True)
+        out = remove_watchlist_items(still_missing, refill=True, blacklist=True)
     except Exception:  # noqa: BLE001
         logger.exception("auto-prune watching missing daily failed")
         return {
