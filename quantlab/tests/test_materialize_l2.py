@@ -500,6 +500,106 @@ class MaterializeL2UniverseHashTests(unittest.TestCase):
         self.assertNotIn("minute_days", out)
         self.assertEqual(out["by_clock"]["09:35"]["cubes_hit"], 1)
 
+    def test_explicit_empty_dates_hard_fail(self) -> None:
+        """dates=[] 与 dates is None 不同：显式空直接失败，禁止再 resolve。"""
+        from core.research.materialize.l2_jobs import materialize_l2
+
+        with mock.patch(
+            "core.research.materialize.l2_jobs._resolve_dates",
+        ) as resolve:
+            out = materialize_l2(
+                ["000001", "000002"],
+                dates=[],
+                clocks=["open"],
+            )
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("error"), "explicit empty dates")
+        resolve.assert_not_called()
+
+    def test_open_slim_merged_into_keep_cube(self) -> None:
+        """建方路径应把 slim 传进 _keep_cube，避免全窗二次 attach。"""
+        import numpy as np
+
+        from core.research.day_cube import DayCube
+        from core.research.materialize.cube_batch import _keep_cube
+
+        cube = DayCube(
+            date="2024-01-02",
+            codes=["000001", "000002"],
+            names=["a"],
+            X_raw=np.zeros((2, 1)),
+            z_mean=np.zeros(1),
+            z_std=np.ones(1),
+            universe_hash="x",
+            clock="open",
+            slim={},
+        )
+        with mock.patch(
+            "core.research.day_cube.save_day_cube", return_value=True
+        ) as save, mock.patch(
+            "core.research.pit_session.stamp_cube_provenance",
+            side_effect=lambda c, **_k: c,
+        ) as stamp:
+            ok = _keep_cube(
+                cube,
+                day="2024-01-02",
+                universe=["000001", "000002"],
+                clock="open",
+                horizon_ok=None,
+                slim={"pool_gaps": {"000001": 0.1}},
+            )
+        self.assertTrue(ok)
+        self.assertEqual(cube.slim.get("pool_gaps"), {"000001": 0.1})
+        stamp.assert_called_once()
+        save.assert_called_once()
+
+    def test_attach_open_slim_only_missing_days(self) -> None:
+        from core.research.materialize import l2_jobs as lj
+
+        with mock.patch.object(
+            lj,
+            "_days_missing_open_slim",
+            return_value=["2024-01-03"],
+        ), mock.patch.object(
+            lj,
+            "_open_slim_by_day",
+            return_value={
+                "2024-01-02": {"pool_gaps": {"a": 1}},
+                "2024-01-03": {"pool_gaps": {"b": 1}},
+            },
+        ), mock.patch.object(
+            lj,
+            "_attach_open_slim",
+            return_value={"ok_days": ["2024-01-03"], "failed_days": [], "n_ok": 1},
+        ) as attach, mock.patch(
+            "core.t0.score_policy.warmup_watching_day_cubes",
+            return_value={
+                "cubes_hit": 1,
+                "cubes_built": 1,
+                "slim_merged": 1,
+                "days_skipped": 0,
+                "slim_reject": 0,
+            },
+        ), mock.patch(
+            "core.research.day_cube.clear_memory",
+        ):
+            report = {"ok": True, "by_clock": {}}
+            lj._warmup_open_clock(
+                report,
+                ["000001", "000002"],
+                ["2024-01-02", "2024-01-03"],
+                "open",
+                lake_frac=0.5,
+                progress_cb=None,
+                cancel_cb=None,
+            )
+        attach.assert_called_once()
+        self.assertEqual(attach.call_args.args[1], ["2024-01-03"])
+        row = report["by_clock"]["open"]
+        self.assertTrue(row.get("slim_write_merged"))
+        self.assertEqual(row.get("slim_merged"), 1)
+        self.assertEqual(row.get("slim_attach_n"), 1)
+
     def test_empty_minute_store_does_not_scan_calendar(self) -> None:
         from core.research.materialize.l2_jobs import materialize_l2
 
@@ -1928,7 +2028,87 @@ class TauGridPanelTests(unittest.TestCase):
         self.assertFalse(out["cancelled"])
         self.assertGreaterEqual(out["by_clock"]["09:35"]["n_stocks"], 4)
         self.assertGreaterEqual(out["by_clock"]["10:00"]["n_stocks"], 4)
-        self.assertTrue(all("minute_bars" not in it for it in items))
+        # 入口浅拷贝：不得掏空调用方 minute_bars
+        self.assertTrue(all("minute_bars" in it for it in items))
+
+class CubeBuildParallelTaskTests(unittest.TestCase):
+    def test_chunk_task_builds_from_payload(self) -> None:
+        """并行 worker 入口按 payload 建方；不经过进程池，便于单测。"""
+        from core.research.materialize.cube_batch import _build_chunk_task
+
+        seen = []
+
+        def _slice(family, codes, dates, progress_cb=None, cancel_cb=None):
+            if family == "oo":
+                seen.append(tuple(dates))
+            return {
+                code: (
+                    ["x"],
+                    {str(d)[:10]: np.asarray([1.0], dtype=np.float64) for d in dates},
+                )
+                for code in codes
+            }
+
+        payload = {
+            "codes": ["000001", "000002"],
+            "chunk": ["2024-01-02", "2024-01-03"],
+            "family_oo": "oo",
+            "family_tc": "tc",
+            "clock": "open",
+            "universe_codes": ["000001", "000002"],
+            "min_items": 2,
+            "require_tc_day": False,
+            "require_oo_item": True,
+            "chunk_days": 2,
+            "progress_total": 2,
+            "progress_index": {"2024-01-02": 1, "2024-01-03": 2},
+            "label": "DayCube",
+            "swallow_ensure_errors": False,
+            "replace_existing": False,
+            "slim_by_day": None,
+        }
+        with mock.patch(
+            "core.research.feature_lake.slice_stock_panels", side_effect=_slice
+        ), mock.patch(
+            "core.research.batch_score.ensure_day_cube_for_items",
+            return_value=mock.Mock(names=["x"]),
+        ):
+            out = _build_chunk_task(payload)
+        self.assertEqual(seen, [("2024-01-02", "2024-01-03")])
+        self.assertEqual(int(out.get("cubes_built") or 0), 2)
+
+    def test_merge_cube_stats_is_additive(self) -> None:
+        from core.research.materialize.cube_batch import _merge_cube_stats
+
+        dst = {
+            "cubes_built": 1,
+            "days_skipped": 0,
+            "slim_reject": 0,
+            "slim_merged": 0,
+            "skip_reasons": [],
+            "slice_ms": 1.5,
+            "write_ms": 2.0,
+        }
+        _merge_cube_stats(
+            dst,
+            {
+                "cubes_built": 2,
+                "days_skipped": 1,
+                "slim_reject": 3,
+                "slim_merged": 4,
+                "skip_reasons": ["no_oo"],
+                "slice_ms": 0.5,
+                "write_ms": 1.0,
+            },
+        )
+        self.assertEqual(dst["cubes_built"], 3)
+        self.assertEqual(dst["days_skipped"], 1)
+        self.assertEqual(dst["slim_reject"], 3)
+        self.assertEqual(dst["slim_merged"], 4)
+        self.assertEqual(dst["skip_reasons"], ["no_oo"])
+        self.assertAlmostEqual(dst["slice_ms"], 2.0)
+        self.assertAlmostEqual(dst["write_ms"], 3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

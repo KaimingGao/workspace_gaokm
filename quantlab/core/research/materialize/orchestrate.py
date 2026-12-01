@@ -216,8 +216,11 @@ def _merge_l2(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         if not isinstance(part, dict):
             continue
         tails = part.get("open_tails")
-        if isinstance(tails, list) and tails:
+        if isinstance(tails, list) and tails and "open_tails" not in out:
             out["open_tails"] = tails
+        minute_tails = part.get("minute_tails")
+        if isinstance(minute_tails, list) and minute_tails and "minute_tails" not in out:
+            out["minute_tails"] = minute_tails
         sets = part.get("feature_sets")
         if isinstance(sets, list) and sets and "feature_sets" not in out:
             out["feature_sets"] = sets
@@ -252,23 +255,44 @@ def open_dates_for_universe(
 
     调用方指定了日期就只用这些日期。否则用该套够格成交日，再并上这次
     L1 改写的决策日和本批删掉的 open 日期。``touched_dates`` 不能替换整窗。
+
+    起点取 ``max(日线够格窗起点, oo∩tc 首个可建截面日)``；读不到覆盖或 L1
+    截面不可用时返回空列表（由编排 fail-closed），禁止垫窗/日历硬撑。
     """
+    from core.research.materialize.coverage import first_buildable_day
     from core.research.materialize.l2_jobs import _resolve_dates
 
     explicit_days = _ymd_list(explicit)
     if explicit_days:
         return _resolve_dates(
-            explicit_days, lookback_days=lookback_days, codes=codes
+            explicit_days,
+            lookback_days=lookback_days,
+            codes=codes,
+            allow_calendar_fallback=False,
         )
     base = list(
-        _resolve_dates(None, lookback_days=lookback_days, codes=codes) or []
+        _resolve_dates(
+            None,
+            lookback_days=lookback_days,
+            codes=codes,
+            allow_calendar_fallback=False,
+        )
+        or []
     )
+    if not base:
+        return []
+    buildable = first_buildable_day(codes, base, families=("oo", "tc"))
+    # L1 截面不可用时禁止退回日线起点（与 docstring fail-closed 一致）。
+    if buildable is None:
+        return []
+    start = str(buildable)[:10]
     if dropped_all:
-        return base
+        return [day for day in base if day >= start]
     extra = _ymd_list(list(touched or []) + list(dropped or []))
     if not extra:
-        return base
-    return sorted(set(base).union(extra))
+        return [day for day in base if day >= start]
+    combined = sorted(set(base).union(extra))
+    return [day for day in combined if day >= start]
 
 
 def list_cube_npz_days(codes: Sequence[str], clock: str = "open") -> tuple:
@@ -377,6 +401,25 @@ def close_open_tails(
                 "missing": missing_open_days(codes, expected) if expected else [],
             }
         )
+    empty_expected = [row for row in planned if row["codes"] and not row["expected"]]
+    if empty_expected:
+        report["ok"] = False
+        report["error"] = "行情/期望窗不可用（open expected 为空）"
+        report["open_tails"] = [
+            {
+                "name": row["name"],
+                "open_end": "",
+                "missing_n": 0,
+                "missing": [],
+                "n_codes": len(row["codes"]),
+                "error": report["error"] if row in empty_expected else "",
+            }
+            for row in planned
+        ]
+        by = dict(report.get("by_clock") or {})
+        by["open"] = {"ok": False, "error": report["error"]}
+        report["by_clock"] = by
+        return report
     # 先按补写前的缺口各写一轮。补写过程若再删到别的哈希，不在这里接着写，
     # 留给下面的统一列目录把整单判失败。
     if any(row["missing"] for row in planned) and not _cancelled():

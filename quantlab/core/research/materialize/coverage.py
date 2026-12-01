@@ -72,6 +72,57 @@ def recent_pool_bar_dates(
     return days
 
 
+def first_buildable_day(
+    codes: Sequence[str],
+    days: Sequence[str],
+    *,
+    families: Sequence[str] = ("oo", "tc"),
+    min_frac: float = LAKE_COVER_FRAC,
+) -> Optional[str]:
+    """``days`` 升序里第一个满足全部 family 覆盖 ≥ need 的交易日。
+
+    用 ``peek_stock_dates`` 只读 meta/日期，不解码面板。湖空则返回 None。
+    """
+    code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
+    day_list = [
+        str(d)[:10]
+        for d in (days or [])
+        if len(str(d or "")[:10]) >= 10 and str(d)[4:5] == "-" and str(d)[7:8] == "-"
+    ]
+    fams = [str(f).strip() for f in (families or ()) if str(f or "").strip()]
+    if len(code_list) < 2 or len(day_list) < 1 or not fams:
+        return None
+    need = cover_need(len(code_list), frac=min_frac, minimum=2)
+    want = set(day_list)
+    counts = {fam: {d: 0 for d in day_list} for fam in fams}
+    lake_any = False
+    try:
+        from core.research.feature_lake import peek_stock_dates
+    except Exception:  # noqa: BLE001
+        return None
+    for fam in fams:
+        for code in code_list:
+            try:
+                ok, found = peek_stock_dates(fam, code)
+            except Exception:  # noqa: BLE001
+                continue
+            if not ok:
+                continue
+            lake_any = True
+            if not found:
+                continue
+            for day in found:
+                key = str(day)[:10]
+                if key in want:
+                    counts[fam][key] = int(counts[fam].get(key) or 0) + 1
+    if not lake_any:
+        return None
+    for day in day_list:
+        if all(int(counts[fam].get(day) or 0) >= need for fam in fams):
+            return day
+    return None
+
+
 def complete_daily_as_of(
     codes: Sequence[str] | None = None,
     *,
@@ -320,10 +371,10 @@ def _loaded_matches_stored_window(
     # 调仓会叠未入库的会话日。指纹只核湖末日及以前；更晚的根不代表 L1 过期。
     meta_end = str(meta.get("end_date") or "")[:10]
     if len(meta_end) >= 10:
-        seq = [b for b in seq if _bar_day(b) and _bar_day(b) <= meta_end]
-    if not seq:
-        return False
-    if bars_fingerprint(seq) == stored_fp:
+        overlap = [b for b in seq if _bar_day(b) and _bar_day(b) <= meta_end]
+    else:
+        overlap = list(seq)
+    if overlap and bars_fingerprint(overlap) == stored_fp:
         return True
     try:
         n_meta = int(meta.get("n_bars") or 0)
@@ -347,9 +398,20 @@ def _loaded_matches_stored_window(
     if bars_fingerprint(canon) != stored_fp:
         return False
     by_day = {_bar_day(bar): _daily_bar_crumb(bar) for bar in canon if _bar_day(bar)}
-    for bar in seq:
+    if not by_day:
+        return False
+    # end_date 缺失时，用物化窗末日挡会话叠日，避免误报过期。
+    limit = meta_end if len(meta_end) >= 10 else max(by_day)
+    if not overlap:
+        # 加载序列全在湖末日之后：湖本身仍对得上就放行。
+        return True
+    for bar in overlap:
         day = _bar_day(bar)
-        if not day or by_day.get(day) != _daily_bar_crumb(bar):
+        if not day:
+            return False
+        if day > limit:
+            continue
+        if by_day.get(day) != _daily_bar_crumb(bar):
             return False
     return True
 

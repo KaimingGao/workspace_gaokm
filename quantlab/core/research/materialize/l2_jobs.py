@@ -38,8 +38,13 @@ def _resolve_dates(
     *,
     lookback_days: int,
     codes: Sequence[str] | None = None,
+    allow_calendar_fallback: bool = True,
 ) -> List[str]:
-    """未指定日期时跟本地够格成交日；仓读不到再退交易日日历。"""
+    """未指定日期时跟本地够格成交日；可选再退交易日日历。
+
+    物化链路传 ``allow_calendar_fallback=False``：codes 非空但覆盖空 → ``[]``，
+    禁止用自然日生成没有行情的期望窗。
+    """
     explicit = sorted(
         {str(d)[:10] for d in (dates or []) if len(str(d or "")[:10]) >= 10}
     )
@@ -55,55 +60,162 @@ def _resolve_dates(
         recent_trading_days,
     )
 
-    pooled = recent_pool_bar_dates(n, list(codes or []))
+    code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
+    pooled = recent_pool_bar_dates(n, code_list)
     if len(pooled) >= 2:
         return pooled
+    # codes 非空却读不到覆盖时，物化链路禁止用自然日硬撑期望窗。
+    if (not allow_calendar_fallback) and code_list:
+        return []
     return recent_trading_days(n)
 
 
-def _attach_open_slim(codes: Sequence[str], days: Sequence[str]) -> int:
-    """用日线开盘缺口把 slim 并进已有 open 立方。失败只记日志。
+def _open_slim_by_day(
+    codes: Sequence[str], days: Sequence[str]
+) -> Dict[str, Dict[str, Any]]:
+    """一次性算出 open 立方要用的 τ 池 slim（按日）。"""
+    day_list = [str(d)[:10] for d in (days or []) if len(str(d or "")[:10]) >= 10]
+    if not day_list:
+        return {}
+    try:
+        from core.t0.score_policy import (
+            build_tau_pool_by_date,
+            load_bars_by_code_for_tau_pool,
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("open slim imports failed", exc_info=True)
+        return {}
+    limit = max(20, min(1500, len(day_list) + 8))
+    try:
+        bars = load_bars_by_code_for_tau_pool(codes, limit=limit)
+        pool = build_tau_pool_by_date(bars) or {}
+    except Exception:  # noqa: BLE001
+        logger.warning("open slim tau pool failed", exc_info=True)
+        return {}
+    out: Dict[str, Dict[str, Any]] = {}
+    for day in day_list:
+        slim = pool.get(day) if isinstance(pool, dict) else None
+        if isinstance(slim, dict) and slim:
+            out[day] = slim
+    return out
 
-    按 ``CUBE_FILL_CHUNK_DAYS`` 分块写盘，避免一次把整窗 DayCube 载入进程。
+
+def _meta_missing_tau_slim(meta: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(meta, dict):
+        return True
+    slim = meta.get("slim") if isinstance(meta.get("slim"), dict) else {}
+    if slim.get("pool_gaps"):
+        return False
+    if slim.get("sector_gap_breadth") is not None:
+        return False
+    return True
+
+
+def _days_missing_open_slim(
+    codes: Sequence[str], days: Sequence[str]
+) -> List[str]:
+    """命中旧立方但 meta 无 τ 池 slim 的日期（需残差 attach）。"""
+    try:
+        from core.research.day_cube import read_day_cube_meta
+    except Exception:  # noqa: BLE001
+        return [str(d)[:10] for d in (days or []) if len(str(d or "")[:10]) >= 10]
+    need: List[str] = []
+    for raw in days or []:
+        day = str(raw or "")[:10]
+        if len(day) < 10:
+            continue
+        try:
+            meta = read_day_cube_meta(day, codes, clock="open")
+        except Exception:  # noqa: BLE001
+            need.append(day)
+            continue
+        if _meta_missing_tau_slim(meta):
+            need.append(day)
+    return need
+
+
+def _days_pending_open(codes: Sequence[str], days: Sequence[str]) -> List[str]:
+    """尚未建成、或命中但需强制重建的 open 日（决定是否需要预计算 slim）。"""
+    from core.research.day_cube import day_cube_status
+    from core.research.pit_session import force_open_rebuild_after_status_ok
+
+    out: List[str] = []
+    for raw in days or []:
+        day = str(raw or "")[:10]
+        if len(day) < 10:
+            continue
+        try:
+            status = day_cube_status(day, codes, clock="open")
+        except Exception:  # noqa: BLE001
+            out.append(day)
+            continue
+        if status != "ok":
+            out.append(day)
+            continue
+        try:
+            if force_open_rebuild_after_status_ok(day, codes, clock="open"):
+                out.append(day)
+        except Exception:  # noqa: BLE001
+            out.append(day)
+    return out
+
+
+def _attach_open_slim(
+    codes: Sequence[str],
+    days: Sequence[str],
+    *,
+    slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """用日线开盘缺口把 slim 并进已有 open 立方。
+
+    只处理调用方给出的日期（通常是「命中且缺 slim」）。新建天应在建方时合并。
+    返回 ``{ok_days, failed_days, n_ok}``。按 ``CUBE_FILL_CHUNK_DAYS`` 分块写盘。
     """
+    out: Dict[str, Any] = {"ok_days": [], "failed_days": [], "n_ok": 0}
     try:
         from core.research.day_cube import attach_slim, clear_memory, forget_dates
         from core.research.materialize.cube_batch import (
             CUBE_FILL_CHUNK_DAYS,
             day_chunks,
         )
-        from core.t0.score_policy import build_tau_pool_by_date, load_bars_by_code_for_tau_pool
     except Exception:  # noqa: BLE001
-        logger.debug("open slim imports failed", exc_info=True)
-        return 0
+        logger.warning("open slim imports failed", exc_info=True)
+        return out
     day_list = [str(d)[:10] for d in (days or []) if len(str(d or "")[:10]) >= 10]
     if not day_list:
-        return 0
-    limit = max(20, min(1500, len(day_list) + 8))
-    try:
-        bars = load_bars_by_code_for_tau_pool(codes, limit=limit)
-        pool = build_tau_pool_by_date(bars) or {}
-    except Exception:  # noqa: BLE001
-        logger.debug("open slim tau pool failed", exc_info=True)
-        return 0
+        return out
+    pool = slim_by_day if isinstance(slim_by_day, dict) else None
+    if pool is None:
+        pool = _open_slim_by_day(codes, day_list)
     n = 0
+    failed: List[str] = []
     try:
         for chunk in day_chunks(day_list, CUBE_FILL_CHUNK_DAYS):
             for day in chunk:
-                slim = pool.get(str(day)[:10])
+                slim = pool.get(str(day)[:10]) if isinstance(pool, dict) else None
                 if not isinstance(slim, dict) or not slim:
                     continue
                 try:
                     if attach_slim(str(day)[:10], codes, clock="open", slim=slim):
                         n += 1
+                        out["ok_days"].append(str(day)[:10])
                 except Exception:  # noqa: BLE001
-                    logger.debug("attach open slim failed day=%s", day, exc_info=True)
+                    failed.append(str(day)[:10])
+                    logger.warning("attach open slim failed day=%s", day, exc_info=True)
             forget_dates(chunk)
     finally:
         clear_memory()
-        bars = None
         pool = None
-    return n
+    out["n_ok"] = n
+    out["failed_days"] = failed[:32]
+    if len(failed) > max(3, len(day_list) // 20):
+        logger.warning(
+            "open slim attach failures=%s/%s sample=%s",
+            len(failed),
+            len(day_list),
+            ",".join(failed[:8]),
+        )
+    return out
 
 
 def _clock_reaches_days(row: dict, *, n_days: int, lake_frac: float) -> bool:
@@ -159,9 +271,19 @@ def _warmup_open_clock(
     cancel_cb: CancelCb,
 ) -> None:
     """一个开盘钟的 warmup。失败只记这一钟，调用方继续后面的钟。"""
+    import time as _time
+
     from core.t0.score_policy import warmup_watching_day_cubes
 
     days = [str(d)[:10] for d in (day_list or []) if len(str(d or "")[:10]) >= 10]
+    # 全部命中且已有 slim 时无需重算 τ 池；有新建/重建或旧立方缺 slim 才算。
+    need_slim_pre = _days_missing_open_slim(code_list, days)
+    pending = _days_pending_open(code_list, days)
+    t_slim = _time.perf_counter()
+    slim_by_day = (
+        _open_slim_by_day(code_list, days) if (pending or need_slim_pre) else {}
+    )
+    slim_prep_s = round(_time.perf_counter() - t_slim, 3)
     try:
         warm = warmup_watching_day_cubes(
             code_list,
@@ -172,6 +294,7 @@ def _warmup_open_clock(
             prefetch_l1=False,
             seed_pool=False,
             recent_first=True,
+            slim_by_day=slim_by_day,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("l2 open warmup failed: %s", exc)
@@ -185,12 +308,35 @@ def _warmup_open_clock(
         clear_memory()
     except Exception:  # noqa: BLE001
         logger.debug("clear day_cube memory after warmup failed", exc_info=True)
-    slim_n = _attach_open_slim(code_list, days)
+    # 新建天已在 _keep_cube 合并 slim；这里按 warmup 后的 meta 只补旧立方。
+    t_attach = _time.perf_counter()
+    need_slim = _days_missing_open_slim(code_list, days)
+    slim = (
+        _attach_open_slim(code_list, need_slim, slim_by_day=slim_by_day)
+        if need_slim
+        else {"ok_days": [], "failed_days": [], "n_ok": 0}
+    )
+    slim_attach_s = round(_time.perf_counter() - t_attach, 3)
+    slim_n = int((slim or {}).get("n_ok") or 0)
+    slim_merged = int((warm or {}).get("slim_merged") or 0)
     row = {
         "ok": True,
-        "slim_days": slim_n,
+        "slim_days": slim_n + slim_merged,
+        "slim_merged": slim_merged,
+        "slim_attach_n": slim_n,
+        "slim_failed_n": len((slim or {}).get("failed_days") or []),
+        "slim_write_merged": True,
+        "slim_sec": round(slim_prep_s + slim_attach_s, 3),
+        "slim_prep_sec": slim_prep_s,
+        "slim_attach_sec": slim_attach_s,
         **dict(warm or {}),
     }
+    # warm 可能覆盖 slim_*；再盖回去
+    row["slim_days"] = slim_n + slim_merged
+    row["slim_merged"] = slim_merged
+    row["slim_attach_n"] = slim_n
+    row["slim_write_merged"] = True
+    row["slim_sec"] = round(slim_prep_s + slim_attach_s, 3)
     spill_err = str((warm or {}).get("error") or "").strip()
     if spill_err:
         row["ok"] = False
@@ -198,6 +344,19 @@ def _warmup_open_clock(
         report["ok"] = False
         if not report.get("error"):
             report["error"] = spill_err
+        report["by_clock"][clock] = row
+        return
+    failed_slim = list((slim or {}).get("failed_days") or [])
+    if failed_slim:
+        msg = (
+            f"open slim 附加失败 {len(failed_slim)} 天: "
+            + ",".join(str(d)[:10] for d in failed_slim[:8])
+        )
+        row["ok"] = False
+        row["error"] = msg
+        report["ok"] = False
+        if not report.get("error"):
+            report["error"] = msg
         report["by_clock"][clock] = row
         return
     if days and not _clock_reaches_days(row, n_days=len(days), lake_frac=lake_frac):
@@ -857,7 +1016,7 @@ def _materialize_l2_with_minute(
                 return None
             return filled or {}
 
-        def _take(stats: Dict[str, int], *, replace: bool) -> None:
+        def _take(stats: Dict[str, Any], *, replace: bool) -> None:
             row["cubes_built"] = int(row.get("cubes_built") or 0) + int(
                 stats.get("cubes_built") or 0
             )
@@ -868,6 +1027,13 @@ def _materialize_l2_with_minute(
             row["days_skipped"] = int(row.get("days_skipped") or 0) + int(
                 stats.get("days_skipped") or 0
             )
+            reasons = stats.get("skip_reasons")
+            if isinstance(reasons, list) and reasons:
+                bucket = row.setdefault("skip_reasons", [])
+                if isinstance(bucket, list):
+                    room = max(0, 32 - len(bucket))
+                    if room:
+                        bucket.extend(list(reasons)[:room])
             if replace:
                 row["days_short_rebuild"] = int(row.get("days_short_rebuild") or 0) + int(
                     stats.get("cubes_built") or 0
@@ -908,15 +1074,10 @@ def materialize_l2(
     ``require_horizon_names``：开盘钟是否按窗头列验收（编排 open=False）。
     分钟钟一律按 ``HORIZON_COVER_FRAC`` 验收窗头列。开盘钟仍走 warmup。
     分钟钟整窗 oo 读一次，每个钟的 tc 只读一次。
-    未指定 ``dates`` 时，只覆盖本地 5m 里达到截面人数的交易日，不按日线回看窗空跑。
+    ``dates is None``：按够格成交日解析；``dates == []``（或全非法）视为显式空，
+    直接 ``ok=False``，禁止再退回日历把整窗跑一遍。
     """
-    explicit_dates = any(len(str(d or "")[:10]) >= 10 for d in (dates or []))
     code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
-    day_list = _resolve_dates(
-        dates,
-        lookback_days=lookback_days,
-        codes=code_list,
-    )
     clock_list = normalize_clocks(clocks)
     has_minute = any(
         str(c).strip().lower() not in ("", "open", "09:30", "0930") for c in clock_list
@@ -924,12 +1085,34 @@ def materialize_l2(
     report: Dict[str, Any] = {
         "ok": True,
         "n_codes": len(code_list),
-        "dates": day_list,
+        "dates": [],
         "clocks": clock_list,
         "by_clock": {},
         "require_horizon_names": True if has_minute else bool(require_horizon_names),
         "elapsed_s": 0.0,
     }
+    # 区分 None（未指定）与 []（显式空）：后者 fail-closed，不走 _resolve_dates。
+    if dates is not None:
+        day_list = sorted(
+            {
+                str(d)[:10]
+                for d in dates
+                if len(str(d or "")[:10]) >= 10
+            }
+        )
+        explicit_dates = True
+        if not day_list:
+            report["ok"] = False
+            report["error"] = "explicit empty dates"
+            return report
+    else:
+        explicit_dates = False
+        day_list = _resolve_dates(
+            None,
+            lookback_days=lookback_days,
+            codes=code_list,
+        )
+    report["dates"] = day_list
     if len(code_list) < 2 or not day_list:
         report["ok"] = False
         report["error"] = "codes < 2 or empty dates"
@@ -994,6 +1177,27 @@ def materialize_l2(
                 report["open_promote_line"] = summary.get("line")
         except Exception:  # noqa: BLE001
             logger.debug("open promote summary after l2 failed", exc_info=True)
+    # 开盘钟分段耗时上卷，便于 job 对比优化收益。
+    open_row = report.get("by_clock", {}).get("open")
+    if isinstance(open_row, dict):
+        try:
+            report["build_sec"] = round(
+                float(open_row.get("build_ms") or 0) / 1000.0, 3
+            )
+        except (TypeError, ValueError):
+            pass
+        try:
+            report["write_sec"] = round(
+                float(open_row.get("write_ms") or 0) / 1000.0, 3
+            )
+        except (TypeError, ValueError):
+            pass
+        try:
+            report["slim_sec"] = float(open_row.get("slim_sec") or 0)
+        except (TypeError, ValueError):
+            pass
+        if open_row.get("slim_write_merged"):
+            report["slim_write_merged"] = True
     report["elapsed_s"] = round(time.perf_counter() - t0, 2)
     if report.get("error") == "cancelled":
         tail = "L2 已取消"

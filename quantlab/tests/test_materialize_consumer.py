@@ -677,6 +677,59 @@ class ConsumerCoverageTest(unittest.TestCase):
         ):
             self.assertIsNone(lake_bars_mismatch(items, ("oo", "tc")))
 
+    def test_session_overlay_without_end_date_is_ignored(self) -> None:
+        """meta 缺 end_date 时，会话叠日仍不得误报 L1 过期。"""
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import materialized_consumer
+        from core.research.materialize.coverage import lake_bars_mismatch
+
+        canon, short, meta = _replay_price_window()
+        meta = dict(meta)
+        meta.pop("end_date", None)
+        overlay = [dict(bar) for bar in short]
+        last = dict(overlay[-1])
+        last["date"] = "2099-01-02"
+        last["close"] = float(last.get("close") or 1) + 1.0
+        overlay.append(last)
+        items = [("000001", overlay), ("000002", overlay)]
+        with materialized_consumer(), patch(
+            "core.research.feature_lake.read_stock_meta",
+            return_value=meta,
+        ), patch(
+            "core.research.materialize.coverage._stored_window_bars",
+            return_value=canon,
+        ):
+            self.assertIsNone(lake_bars_mismatch(items, ("oo",)))
+
+    def test_pure_session_bars_after_lake_end_do_not_mismatch(self) -> None:
+        """加载序列全在湖末日之后时，只要湖窗指纹仍对就放行。"""
+        from unittest.mock import patch
+
+        from core.research.materialize.consumer import materialized_consumer
+        from core.research.materialize.coverage import lake_bars_mismatch
+
+        canon, _short, meta = _replay_price_window()
+        session = [
+            {
+                "date": "2099-01-02",
+                "open": 1.0,
+                "high": 2.0,
+                "low": 0.5,
+                "close": 1.5,
+                "volume": 10,
+            }
+        ]
+        items = [("000001", session), ("000002", session)]
+        with materialized_consumer(), patch(
+            "core.research.feature_lake.read_stock_meta",
+            return_value=meta,
+        ), patch(
+            "core.research.materialize.coverage._stored_window_bars",
+            return_value=canon,
+        ):
+            self.assertIsNone(lake_bars_mismatch(items, ("oo",)))
+
     def test_empty_scorable_window_does_not_skip_ok(self) -> None:
         """消费闸：无可评分日不得 skipped=ok 放行。"""
         from core.research.materialize.consumer import MaterializeRequired, materialized_consumer

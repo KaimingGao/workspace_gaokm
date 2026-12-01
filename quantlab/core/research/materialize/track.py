@@ -104,6 +104,16 @@ def _l1_stage(report: Optional[Dict[str, Any]], *, planned: bool) -> Dict[str, A
         stage["metrics"]["touched_dates"] = len(touched)
     if doc.get("oo_rank_optional_failed"):
         stage["metrics"]["oo_rank_optional_failed"] = True
+    if doc.get("tc_rank_optional_failed"):
+        stage["metrics"]["tc_rank_optional_failed"] = True
+    if doc.get("oo_rank_skipped"):
+        stage["metrics"]["oo_rank_skipped"] = True
+    if doc.get("tc_rank_skipped"):
+        stage["metrics"]["tc_rank_skipped"] = True
+    for key in ("n_requested", "n_loaded", "n_load_failed"):
+        n = _as_int(doc.get(key))
+        if n is not None:
+            stage["metrics"][key] = n
     note = str(doc.get("note") or "").strip()
     if note:
         stage["metrics"]["note"] = note[:200]
@@ -331,8 +341,11 @@ def build_materialize_track(out: Dict[str, Any] | None) -> Dict[str, Any]:
     degraded: List[str] = []
     if l1_doc.get("oo_rank_optional_failed") or doc.get("oo_rank_optional_failed"):
         degraded.append("oo_rank")
+    if l1_doc.get("tc_rank_optional_failed") or doc.get("tc_rank_optional_failed"):
+        degraded.append("tc_rank")
     if degraded and doc.get("ok"):
-        headline = f"{headline} · oo_rank 未更新"
+        label = "/".join(degraded)
+        headline = f"{headline} · {label} 未更新"
     if doc.get("open_promoted") and not do_tau:
         headline = f"{headline} · 今日 open 已升终态"
     track: Dict[str, Any] = {

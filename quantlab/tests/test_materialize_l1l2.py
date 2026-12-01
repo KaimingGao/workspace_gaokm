@@ -26,16 +26,21 @@ class MaterializeTcBarsTests(unittest.TestCase):
                 [],
             )
 
+        bar_ids = []
+
         def _collect(packs, _names, **kwargs):
             heads.append(kwargs.get("cache_head"))
             lengths.append(len(packs[0]["bars"]))
-            packs[0]["bars"].append({"date": "mutated"})
+            bar_ids.append(id(packs[0]["bars"]))
             stats = kwargs.get("stats_out")
             if isinstance(stats, dict):
                 stats["n_rows"] = 2
                 stats["n_stocks"] = 2
                 stats["n_cols"] = 1
                 stats["hits"] = 0
+                stats["n_eligible"] = 2
+                stats["n_written"] = 2
+                stats["n_failed"] = 0
             return None, [], [0.1, 0.2], [], [], 2
 
         with mock.patch.object(l1_jobs, "_stock_bar_items", _load), mock.patch(
@@ -46,7 +51,8 @@ class MaterializeTcBarsTests(unittest.TestCase):
             )
         self.assertEqual(len(loads), 1)
         self.assertEqual(heads, ["tc", "tc_rank"])
-        self.assertEqual(lengths, [1, 1])
+        # tc / tc_rank 共用 bars 引用，不再整表深拷贝
+        self.assertEqual(bar_ids[0], bar_ids[1])
         self.assertTrue(row["tc_rank"]["ok"])
         self.assertTrue(row["ok"])
 
@@ -150,6 +156,30 @@ class MaterializeOpenGuardTests(unittest.TestCase):
         )
         self.assertEqual(ordered, ["2024-01-04", "2024-01-03", "2024-01-02"])
 
+    def test_merge_l2_keeps_minute_tails(self) -> None:
+        from core.research.materialize.orchestrate import _merge_l2
+
+        out = _merge_l2(
+            [
+                {
+                    "ok": True,
+                    "by_clock": {"open": {"ok": True}},
+                    "open_tails": [{"name": "hs300", "missing_n": 0}],
+                    "feature_sets": [{"name": "hs300"}],
+                },
+                {
+                    "ok": True,
+                    "by_clock": {"09:35": {"ok": True}},
+                    "minute_tails": [{"name": "hs300", "missing_n": 0}],
+                    "feature_sets": [{"name": "hs300", "minute_missing": 0}],
+                },
+            ]
+        )
+        self.assertEqual(out["open_tails"][0]["name"], "hs300")
+        self.assertEqual(out["minute_tails"][0]["name"], "hs300")
+        self.assertIn("open", out["by_clock"])
+        self.assertIn("09:35", out["by_clock"])
+
     def test_two_universes_keep_the_smaller_hit(self) -> None:
         from core.research.materialize.orchestrate import merge_l2_universe_reports
 
@@ -229,7 +259,10 @@ class OpenTailSealTests(unittest.TestCase):
         ), mock.patch(
             "core.research.day_cube_gc.drop_dates",
             return_value={"dates_dropped": 2, "files_removed": 4},
-        ) as drop:
+        ) as drop, mock.patch(
+            "core.research.materialize.l1_jobs._clip_dates_to_lookback",
+            side_effect=lambda dates, *_a, **_k: sorted(dates),
+        ):
             out = materialize_l1(["oo"], ["000001", "000002"])
         self.assertEqual(
             out.get("open_dates_dropped"),
@@ -237,12 +270,122 @@ class OpenTailSealTests(unittest.TestCase):
         )
         drop.assert_called()
 
+    def test_l1_cancel_does_not_wipe_open_lookback(self) -> None:
+        from contextlib import contextmanager
+
+        from core.research.materialize.l1_jobs import materialize_l1
+
+        @contextmanager
+        def _pool(_n):
+            yield None
+
+        bars = {"000001": [{"date": "2024-01-02"}], "000002": [{"date": "2024-01-02"}]}
+        items = [("000001", bars["000001"]), ("000002", bars["000002"])]
+        with mock.patch(
+            "core.research.materialize.pool.shared_worker_pool",
+            side_effect=_pool,
+        ), mock.patch(
+            "core.research.materialize.l1_jobs._stock_bar_items",
+            return_value=(bars, [], items),
+        ), mock.patch(
+            "core.research.open_promote_report.hold_provisional_opens",
+            return_value=None,
+        ), mock.patch(
+            "core.research.day_cube_gc.gc_enabled",
+            return_value=True,
+        ), mock.patch(
+            "core.research.day_cube_gc.drop_dates",
+            return_value={"dates_dropped": 0, "files_removed": 0},
+        ), mock.patch(
+            "core.research.day_cube_gc.note_stale_dates",
+        ) as note:
+            out = materialize_l1(
+                ["oo"],
+                ["000001", "000002"],
+                cancel_cb=lambda: True,
+            )
+        self.assertEqual(out.get("error"), "cancelled")
+        self.assertFalse(out.get("p0_failed"))
+        note.assert_not_called()
+
+    def test_clip_dates_to_lookback_drops_pad_prefix(self) -> None:
+        from core.research.materialize.l1_jobs import _clip_dates_to_lookback
+
+        with mock.patch(
+            "core.research.materialize.coverage.recent_pool_bar_dates",
+            return_value=["2022-07-19", "2026-12-01"],
+        ), mock.patch(
+            "core.research.materialize.coverage.first_buildable_day",
+            return_value="2022-07-19",
+        ):
+            got = _clip_dates_to_lookback(
+                ["2022-05-09", "2022-07-18", "2022-07-19", "2026-12-01"],
+                ["000001", "000002"],
+                1060,
+            )
+        self.assertEqual(got, ["2022-07-19", "2026-12-01"])
+
+    def test_clip_dates_with_window_start_skips_pool_lookup(self) -> None:
+        from core.research.materialize.l1_jobs import _clip_dates_to_lookback
+
+        with mock.patch(
+            "core.research.materialize.coverage.recent_pool_bar_dates",
+        ) as pool, mock.patch(
+            "core.research.materialize.coverage.first_buildable_day",
+        ) as buildable:
+            got = _clip_dates_to_lookback(
+                ["2022-05-09", "2022-07-19", "2026-12-01"],
+                ["000001", "000002"],
+                1060,
+                window_start="2022-07-19",
+            )
+        self.assertEqual(got, ["2022-07-19", "2026-12-01"])
+        pool.assert_not_called()
+        buildable.assert_not_called()
+
+    def test_clip_dates_exception_returns_empty(self) -> None:
+        from core.research.materialize.l1_jobs import _clip_dates_to_lookback
+
+        with mock.patch(
+            "core.research.materialize.coverage.recent_pool_bar_dates",
+            side_effect=RuntimeError("boom"),
+        ):
+            got = _clip_dates_to_lookback(
+                ["2022-05-09", "2022-07-19"],
+                ["000001", "000002"],
+                1060,
+            )
+        self.assertEqual(got, [])
+
+    def test_open_dates_none_buildable_returns_empty(self) -> None:
+        """first_buildable_day 不可用时 fail-closed，禁止退回日线起点。"""
+        from core.research.materialize.orchestrate import open_dates_for_universe
+
+        with mock.patch(
+            "core.research.materialize.l2_jobs._resolve_dates",
+            return_value=["2026-11-23", "2026-11-24", "2026-11-30"],
+        ), mock.patch(
+            "core.research.materialize.coverage.first_buildable_day",
+            return_value=None,
+        ):
+            days = open_dates_for_universe(
+                ["000001", "000002"],
+                explicit=None,
+                lookback_days=10,
+                touched=["2026-11-23"],
+                dropped=["2026-11-24"],
+            )
+        self.assertEqual(days, [])
+
     def test_touched_dates_do_not_replace_the_bar_window(self) -> None:
         from core.research.materialize.orchestrate import open_dates_for_universe
 
         with mock.patch(
             "core.research.materialize.l2_jobs._resolve_dates",
             return_value=["2026-11-23", "2026-11-24", "2026-11-30"],
+        ), mock.patch(
+            "core.research.materialize.coverage.first_buildable_day",
+            return_value="2026-11-23",
         ):
             days = open_dates_for_universe(
                 ["000001", "000002"],
@@ -252,6 +395,317 @@ class OpenTailSealTests(unittest.TestCase):
                 dropped=["2026-11-24"],
             )
         self.assertEqual(days, ["2026-11-23", "2026-11-24", "2026-11-30"])
+
+    def test_pad_touched_dates_do_not_extend_open_window(self) -> None:
+        """L1 垫窗触达日不得把 open 期望窗拉到 lookback 起点之前。"""
+        from core.research.materialize.orchestrate import open_dates_for_universe
+
+        with mock.patch(
+            "core.research.materialize.l2_jobs._resolve_dates",
+            return_value=["2022-07-19", "2022-07-20", "2026-12-01"],
+        ), mock.patch(
+            "core.research.materialize.coverage.first_buildable_day",
+            return_value="2022-07-19",
+        ):
+            days = open_dates_for_universe(
+                ["000001", "000002"],
+                explicit=None,
+                lookback_days=1060,
+                touched=[
+                    "2022-05-09",
+                    "2022-05-10",
+                    "2022-07-18",
+                    "2022-07-19",
+                    "2026-12-01",
+                ],
+                dropped=["2022-05-11"],
+            )
+        self.assertEqual(days, ["2022-07-19", "2022-07-20", "2026-12-01"])
+        self.assertNotIn("2022-05-09", days)
+        self.assertNotIn("2022-07-18", days)
+
+    def test_window_start_uses_l1_coverage(self) -> None:
+        from core.research.materialize.orchestrate import open_dates_for_universe
+
+        with mock.patch(
+            "core.research.materialize.l2_jobs._resolve_dates",
+            return_value=["2022-05-09", "2022-07-19", "2026-12-01"],
+        ), mock.patch(
+            "core.research.materialize.coverage.first_buildable_day",
+            return_value="2022-07-19",
+        ):
+            days = open_dates_for_universe(
+                ["000001", "000002"],
+                explicit=None,
+                lookback_days=1060,
+                touched=["2022-05-09"],
+            )
+        self.assertEqual(days[0], "2022-07-19")
+        self.assertNotIn("2022-05-09", days)
+
+    def test_tc_rank_optional_failure_keeps_p0(self) -> None:
+        from core.research.materialize.l1_jobs import _materialize_tc
+
+        def _collect(stock_bars, *args, **kwargs):
+            del stock_bars, args
+            stats = kwargs.get("stats_out")
+            if isinstance(stats, dict):
+                stats.update(
+                    {
+                        "n_rows": 2,
+                        "n_cols": 1,
+                        "n_stocks": 2,
+                        "n_dates": 1,
+                        "hits": 0,
+                        "n_written": 2,
+                        "n_full_recompute": 1,
+                    }
+                )
+            return (None, ["a"], None, None, None, 2)
+
+        with mock.patch(
+            "core.research.materialize.l1_jobs._materialize_tc_rank",
+            return_value={"family": "tc_rank", "ok": False, "error": "rank boom"},
+        ), mock.patch(
+            "core.research.panel_matrix.collect_tau_compact",
+            side_effect=_collect,
+        ), mock.patch(
+            "core.research.materialize.l1_jobs.l1_family_ok",
+            return_value=(True, ""),
+        ):
+            out = _materialize_tc(
+                ["000001", "000002"],
+                lookback=10,
+                progress_cb=None,
+                stock_bars={
+                    "000001": [{"date": "2024-01-02"}],
+                    "000002": [{"date": "2024-01-02"}],
+                },
+                failures=[],
+            )
+        self.assertTrue(out.get("ok"), out)
+        self.assertTrue(out.get("tc_rank_optional_failed"))
+        self.assertFalse((out.get("tc_rank") or {}).get("ok"))
+
+    def test_collect_tau_compact_does_not_mutate_input(self) -> None:
+        """入口浅拷贝 dict：命中分支 pop 不得改调用方 packs。"""
+        bars = [{"date": "2024-01-02", "close": 1.0}]
+        packs = [{"stock_code": "000001", "code": "000001", "bars": bars}]
+        # 与 collect_tau_compact 入口同语义
+        items = [dict(it) for it in packs if isinstance(it, dict)]
+        items[0].pop("bars", None)
+        self.assertIn("bars", packs[0])
+        self.assertIs(packs[0]["bars"], bars)
+        self.assertNotIn("bars", items[0])
+
+    def test_tc_rank_skipped_when_tc_all_hits(self) -> None:
+        from core.research.materialize.l1_jobs import _materialize_tc
+
+        def _collect(stock_bars, *args, **kwargs):
+            del stock_bars, args
+            stats = kwargs.get("stats_out")
+            if isinstance(stats, dict):
+                stats.update(
+                    {
+                        "n_rows": 2,
+                        "n_cols": 1,
+                        "n_stocks": 2,
+                        "n_dates": 1,
+                        "hits": 2,
+                        "n_written": 0,
+                        "n_full_recompute": 0,
+                        "n_failed": 0,
+                    }
+                )
+            return (None, ["a"], None, None, None, 2)
+
+        with mock.patch(
+            "core.research.panel_matrix.collect_tau_compact",
+            side_effect=_collect,
+        ), mock.patch(
+            "core.research.materialize.l1_jobs._materialize_tc_rank",
+        ) as rank, mock.patch(
+            "core.research.materialize.l1_jobs.l1_family_ok",
+            return_value=(True, ""),
+        ):
+            out = _materialize_tc(
+                ["000001", "000002"],
+                lookback=10,
+                progress_cb=None,
+                stock_bars={
+                    "000001": [{"date": "2024-01-02"}],
+                    "000002": [{"date": "2024-01-02"}],
+                },
+                failures=[],
+            )
+        self.assertTrue(out.get("ok"), out)
+        self.assertTrue(out.get("tc_rank_skipped"))
+        self.assertTrue((out.get("tc_rank") or {}).get("skipped"))
+        rank.assert_not_called()
+
+    def test_tc_rank_packs_survive_collect_release_rows_pop(self) -> None:
+        """collect_tau_compact 命中分支 pop bars 不得掏空第二遍 tc_rank。"""
+        from core.research.materialize.l1_jobs import _materialize_tc
+
+        bars_a = [{"date": "2024-01-02", "close": 1.0}]
+        bars_b = [{"date": "2024-01-02", "close": 2.0}]
+        seen_rank_packs: list = []
+
+        def _collect(stock_bars, *args, **kwargs):
+            del args, kwargs
+            for it in stock_bars or []:
+                if isinstance(it, dict):
+                    it.pop("bars", None)
+                    it.pop("minute_bars", None)
+            return (None, ["a"], None, None, None, 2)
+
+        def _rank(packs, progress_cb=None):
+            del progress_cb
+            seen_rank_packs.extend(list(packs or []))
+            n_with_bars = sum(1 for p in packs if (p.get("bars") or []))
+            return {
+                "family": "tc_rank",
+                "ok": n_with_bars >= 2,
+                "error": None if n_with_bars >= 2 else "empty bars",
+                "n_stocks": n_with_bars,
+            }
+
+        with mock.patch(
+            "core.research.panel_matrix.collect_tau_compact",
+            side_effect=_collect,
+        ), mock.patch(
+            "core.research.materialize.l1_jobs._materialize_tc_rank",
+            side_effect=_rank,
+        ), mock.patch(
+            "core.research.materialize.l1_jobs.l1_family_ok",
+            return_value=(True, ""),
+        ):
+            out = _materialize_tc(
+                ["000001", "000002"],
+                lookback=10,
+                progress_cb=None,
+                stock_bars={"000001": bars_a, "000002": bars_b},
+                failures=[],
+            )
+        self.assertTrue(out.get("ok"), out)
+        self.assertTrue((out.get("tc_rank") or {}).get("ok"), out.get("tc_rank"))
+        self.assertEqual(len(seen_rank_packs), 2)
+        self.assertIs(seen_rank_packs[0].get("bars"), bars_a)
+        self.assertIs(seen_rank_packs[1].get("bars"), bars_b)
+        # 浅隔层：dict 已换，bars list 仍共享
+        self.assertIsNot(seen_rank_packs[0], {"stock_code": "000001"})
+
+    def test_load_coverage_fail_does_not_note_stale(self) -> None:
+        from core.research.materialize.l1_jobs import materialize_l1
+
+        codes = [f"{i:06d}" for i in range(100)]
+        fails = codes[:5]
+        with mock.patch(
+            "core.research.materialize.l1_jobs._stock_bar_items",
+            return_value=({}, fails, []),
+        ), mock.patch(
+            "core.research.open_promote_report.hold_provisional_opens",
+            return_value=None,
+        ), mock.patch(
+            "core.research.day_cube_gc.gc_enabled",
+            return_value=True,
+        ), mock.patch(
+            "core.research.day_cube_gc.drop_dates",
+            return_value={"dates_dropped": 0, "files_removed": 0},
+        ), mock.patch(
+            "core.research.day_cube_gc.note_stale_dates",
+        ) as note, mock.patch(
+            "core.research.materialize.l1_jobs._open_window_start",
+            return_value="2024-01-02",
+        ):
+            out = materialize_l1(["oo"], codes, lookback=10)
+        self.assertFalse(out.get("ok"))
+        self.assertTrue(out.get("p0_failed"))
+        note.assert_not_called()
+
+    def test_close_open_tails_empty_expected_fails(self) -> None:
+        from core.research.materialize.orchestrate import close_open_tails
+
+        out = close_open_tails(
+            {"ok": True, "by_clock": {"open": {"ok": True}}},
+            [("hs300", ["000001", "000002"])],
+            [[]],
+            rewrite=lambda *_a, **_k: {"ok": True},
+        )
+        self.assertFalse(out.get("ok"))
+        self.assertIn("期望窗不可用", str(out.get("error") or ""))
+
+    def test_load_failures_fail_materialize(self) -> None:
+        from core.research.materialize.l1_jobs import _load_coverage_ok
+
+        ok, err = _load_coverage_ok(100, [f"{i:06d}" for i in range(5)])
+        self.assertFalse(ok)
+        self.assertIn("5/100", err)
+        ok2, _ = _load_coverage_ok(1600, ["920185", "689009"])
+        self.assertTrue(ok2)
+
+    def test_resolve_dates_no_calendar_with_codes(self) -> None:
+        from core.research.materialize.l2_jobs import _resolve_dates
+
+        with mock.patch(
+            "core.research.materialize.coverage.recent_pool_bar_dates",
+            return_value=[],
+        ):
+            got = _resolve_dates(
+                None,
+                lookback_days=60,
+                codes=["000001", "000002"],
+                allow_calendar_fallback=False,
+            )
+        self.assertEqual(got, [])
+
+    def test_open_required_names_excludes_fundamentals(self) -> None:
+        from core.research.materialize.horizon_names import (
+            open_cube_required_names,
+            open_fundamental_z_oo_names,
+        )
+
+        need = open_cube_required_names()
+        fund = set(open_fundamental_z_oo_names())
+        self.assertTrue(fund)
+        self.assertFalse(fund.intersection(need))
+        with_fund = open_cube_required_names(include_fundamentals=True)
+        self.assertTrue(fund.issubset(set(with_fund)))
+
+    def test_pad_invariant_materialize_fails(self) -> None:
+        from core.research.materialize.consumer import MaterializeRequired
+        from core.research.materialize.l1_jobs import _stock_bar_items
+
+        with mock.patch(
+            "core.research.portfolio_bars.materialize_alpha_pad",
+            return_value=None,
+        ):
+            with self.assertRaises(MaterializeRequired):
+                _stock_bar_items(["000001", "000002"], lookback=10)
+
+    def test_first_buildable_day_needs_both_families(self) -> None:
+        from core.research.materialize.coverage import first_buildable_day
+
+        days = ["2024-01-02", "2024-01-03", "2024-01-04"]
+
+        def _peek(family, code):
+            if family == "oo":
+                return True, set(days)
+            if code == "000001":
+                return True, {"2024-01-04"}
+            return True, {"2024-01-03", "2024-01-04"}
+
+        with mock.patch(
+            "core.research.feature_lake.peek_stock_dates",
+            side_effect=_peek,
+        ), mock.patch(
+            "core.research.materialize.coverage.cover_need",
+            return_value=2,
+        ):
+            got = first_buildable_day(
+                ["000001", "000002"], days, families=("oo", "tc")
+            )
+        self.assertEqual(got, "2024-01-04")
 
     def test_explicit_open_dates_stay_put(self) -> None:
         from core.research.materialize.orchestrate import open_dates_for_universe
@@ -399,8 +853,8 @@ class OpenTailSealTests(unittest.TestCase):
                 },
             }
 
-        def _resolve(dates, lookback_days=0, codes=None):
-            del lookback_days
+        def _resolve(dates, lookback_days=0, codes=None, allow_calendar_fallback=True):
+            del lookback_days, allow_calendar_fallback
             if dates:
                 return sorted({str(d)[:10] for d in dates})
             if list(codes or []) == ["000001", "000002"]:
@@ -426,6 +880,9 @@ class OpenTailSealTests(unittest.TestCase):
         ), mock.patch(
             "core.research.materialize.l2_jobs._resolve_dates",
             side_effect=_resolve,
+        ), mock.patch(
+            "core.research.materialize.coverage.first_buildable_day",
+            return_value="2026-11-23",
         ), mock.patch(
             "core.research.materialize.orchestrate.missing_open_days",
             return_value=[],

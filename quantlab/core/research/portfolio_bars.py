@@ -14,6 +14,21 @@ _REMOTE_ITEM_TIMEOUT = 25.0
 logger = logging.getLogger(__name__)
 
 
+def materialize_alpha_pad() -> Optional[int]:
+    """物化用的 alpha 垫窗。导入失败或不达标返回 ``None``（禁止静默用 35）。"""
+    try:
+        from core.signal.factors.alpha_oo import ALPHA_OO_MIN_BARS, ALPHA_OO_PANEL_WINDOW
+
+        pad = int(ALPHA_OO_PANEL_WINDOW)
+        need = int(ALPHA_OO_MIN_BARS) + 1
+        if pad < need:
+            return None
+        return pad
+    except Exception:  # noqa: BLE001
+        logger.debug("materialize alpha pad unavailable", exc_info=True)
+        return None
+
+
 def should_fetch_backtest_fundamentals(config: Optional[dict] = None) -> bool:
     cfg = config or load_signal_config()
     fund_cfg = cfg.get("fundamentals") or {}

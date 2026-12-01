@@ -1217,7 +1217,7 @@ def collect_tau_grid_panels(
     from core.research.materialize.coverage import enforce_consumer_coverage
 
     clock_list = [str(c).strip() for c in (clocks or []) if str(c or "").strip()]
-    items = [it for it in (stock_bars or []) if isinstance(it, dict)]
+    items = [dict(it) for it in (stock_bars or []) if isinstance(it, dict)]
     if clock_list and items:
         from core.signal.factors.alpha_oo import ALPHA_OO_PANEL_WINDOW
 
@@ -1603,7 +1603,8 @@ def collect_tau_compact(
         if use_minute
         else None
     )
-    items = [it for it in (stock_bars or []) if isinstance(it, dict)]
+    # 浅拷贝外层 dict：release_rows 命中分支会 pop bars，不得改调用方入参。
+    items = [dict(it) for it in (stock_bars or []) if isinstance(it, dict)]
     from core.research.lake_bridge import family_for_tc
     from core.research.materialize.consumer import MaterializeRequired
     from core.research.materialize.coverage import enforce_consumer_coverage

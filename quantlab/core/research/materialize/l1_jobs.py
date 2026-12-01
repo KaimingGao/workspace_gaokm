@@ -50,11 +50,83 @@ def _cancelled(cb: CancelCb) -> bool:
         return False
 
 
+def _load_coverage_ok(
+    n_requested: int,
+    failures: Sequence[str] | None,
+) -> Tuple[bool, str]:
+    """日线加载失败比例硬门槛。默认 >2% 失败。"""
+    import os
+
+    failed = [str(c).strip() for c in (failures or []) if str(c or "").strip()]
+    n_req = max(0, int(n_requested or 0))
+    n_fail = len(failed)
+    if n_req < 1:
+        return False, "codes < 1"
+    try:
+        limit = float(os.environ.get("QUANTLAB_MATERIALIZE_LOAD_FAIL_MAX", "0.02"))
+    except (TypeError, ValueError):
+        limit = 0.02
+    limit = max(0.0, min(1.0, limit))
+    ratio = float(n_fail) / float(n_req)
+    if ratio > limit:
+        sample = ",".join(failed[:8])
+        return (
+            False,
+            f"日线加载失败 {n_fail}/{n_req}（>{limit:.0%}）"
+            + (f"：{sample}" if sample else ""),
+        )
+    return True, ""
+
+
+def _rank_skip_on_no_write(parent_stats: Dict[str, Any] | None) -> bool:
+    """主族无写入时跳过派生 rank（on_change）。``QUANTLAB_RANK_ON_CHANGE=0`` 关闭。"""
+    import os
+
+    raw = str(os.environ.get("QUANTLAB_RANK_ON_CHANGE", "1") or "1").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    row = parent_stats if isinstance(parent_stats, dict) else {}
+    try:
+        n_written = int(row.get("n_written") or 0)
+        n_full = int(row.get("n_full_recompute") or 0)
+        n_failed = int(row.get("n_failed") or 0)
+        n_hits = int(row.get("hits") or 0)
+    except (TypeError, ValueError):
+        return False
+    # 有命中且无写入/全量/失败 → 纯增量命中，rank 可跳过。
+    return n_written == 0 and n_full == 0 and n_failed == 0 and n_hits > 0
+
+
+def _stamp_load_stats(
+    dest: Dict[str, Any],
+    *,
+    n_requested: int,
+    n_loaded: int,
+    failures: Sequence[str] | None,
+) -> None:
+    failed = [str(c).strip() for c in (failures or []) if str(c or "").strip()]
+    dest["n_requested"] = int(n_requested)
+    dest["n_loaded"] = int(n_loaded)
+    dest["n_load_failed"] = len(failed)
+    if failed:
+        dest["load_failed_codes"] = failed[:20]
+
+
 def _stock_bar_items(
     codes: Sequence[str],
     *,
     lookback: int,
-) -> Tuple[Dict[str, List[dict]], List[dict], List[Tuple[str, List[dict]]]]:
+) -> Tuple[Dict[str, List[dict]], List[str], List[Tuple[str, List[dict]]]]:
+    from core.research.portfolio_bars import materialize_alpha_pad
+
+    if materialize_alpha_pad() is None:
+        raise MaterializeRequired(
+            {
+                "error": "alpha 垫窗不可用/过短，拒绝物化",
+                "layer": "l1",
+                "hint": "alpha_oo pad",
+            }
+        )
     stock_bars, failures, _fund = load_portfolio_stock_bars(
         list(codes),
         lookback=int(lookback),
@@ -65,7 +137,7 @@ def _stock_bar_items(
         bars = stock_bars.get(code) or []
         if isinstance(bars, list) and bars:
             items.append((str(code), list(bars)))
-    return stock_bars, list(failures or []), items
+    return stock_bars, [str(c) for c in (failures or [])], items
 
 
 def l1_family_ok(summary: Dict[str, Any] | None, *, label: str) -> Tuple[bool, str]:
@@ -141,7 +213,7 @@ def _materialize_oo(
         failures = list(failures or [])
         items = _items_from_bars(codes, stock_bars)
     if len(items) < 2:
-        return {
+        out_fail = {
             "family": FAMILY_OO,
             "ok": False,
             "error": f"有效日线不足（失败 {len(failures)}）",
@@ -149,6 +221,13 @@ def _materialize_oo(
             "failures": failures[:8],
             "elapsed_s": round(time.perf_counter() - t0, 2),
         }
+        _stamp_load_stats(
+            out_fail,
+            n_requested=len([str(c).strip() for c in (codes or []) if str(c or "").strip()]),
+            n_loaded=len(items),
+            failures=failures,
+        )
+        return out_fail
     _emit(progress_cb, 0, 1, f"L1 oo：assemble {len(items)} 只…")
 
     def _pcb(done: int, total: int, message: str = "") -> None:
@@ -183,6 +262,12 @@ def _materialize_oo(
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
     _copy_write_stats(summary, out)
+    _stamp_load_stats(
+        out,
+        n_requested=len([str(c).strip() for c in (codes or []) if str(c or "").strip()]),
+        n_loaded=len(items),
+        failures=failures,
+    )
     if not ok:
         out["error"] = err or (
             f"L1 oo 空面板（stocks={n_stocks} rows={n_rows} dates={n_dates}）"
@@ -202,19 +287,20 @@ def _materialize_tc(
     from core.yhat.keys import TAU_Z_FEATURES
 
     t0 = time.perf_counter()
+    code_list = [str(c).strip() for c in (codes or []) if str(c or "").strip()]
     if stock_bars is None:
         _emit(progress_cb, 0, 1, "L1 tc：加载日线…")
-        stock_bars, failures, _ = _stock_bar_items(codes, lookback=lookback)
+        stock_bars, failures, _ = _stock_bar_items(code_list, lookback=lookback)
     else:
         failures = list(failures or [])
     packs = [
-        {"stock_code": c, "code": c, "bars": list(stock_bars.get(c) or [])}
-        for c in codes
+        {"stock_code": c, "code": c, "bars": stock_bars.get(c) or []}
+        for c in code_list
         if stock_bars.get(c)
     ]
     if len(packs) < 2:
         err = f"有效日线不足（失败 {len(failures)}）"
-        return {
+        out_fail = {
             "family": FAMILY_TC,
             "ok": False,
             "error": err,
@@ -227,13 +313,22 @@ def _materialize_tc(
                 "elapsed_s": 0.0,
             },
         }
+        _stamp_load_stats(
+            out_fail,
+            n_requested=len(code_list),
+            n_loaded=len(packs),
+            failures=failures,
+        )
+        return out_fail
+    # 浅隔层：新 dict、bars 列表共用。挡住 collect_tau_compact(release_rows)
+    # 对命中票的 it.pop("bars")，避免第二遍 tc_rank 拿到空面板；不深拷贝 bars。
     rank_packs = [
         {
-            "stock_code": row.get("stock_code"),
-            "code": row.get("code"),
-            "bars": list(row.get("bars") or []),
+            "stock_code": r.get("stock_code") or r.get("code"),
+            "code": r.get("code") or r.get("stock_code"),
+            "bars": r.get("bars") or [],
         }
-        for row in packs
+        for r in packs
     ]
     _emit(progress_cb, 0, 1, f"L1 tc：collect_tau_compact {len(packs)} 只…")
 
@@ -258,11 +353,25 @@ def _materialize_tc(
         stats_out=tc_stats,
     )
     tc_elapsed = round(time.perf_counter() - t0, 2)
-    rank_row = _materialize_tc_rank(rank_packs, progress_cb=progress_cb)
     tc_rows = int(tc_stats.get("n_rows") or 0)
     tc_ok, tc_err = l1_family_ok(tc_stats, label="tc")
+    # on_change：tc 无写入时跳过 tc_rank（纯命中重跑）。
+    if tc_ok and _rank_skip_on_no_write(tc_stats):
+        rank_row = {
+            "family": "tc_rank",
+            "ok": True,
+            "skipped": True,
+            "tc_rank_skipped": True,
+            "hits": int(tc_stats.get("hits") or 0),
+            "n_written": 0,
+            "elapsed_s": 0.0,
+            "error": None,
+        }
+    else:
+        rank_row = _materialize_tc_rank(rank_packs, progress_cb=progress_cb)
     rank_ok = bool(rank_row.get("ok"))
-    ok = tc_ok and rank_ok
+    # tc_rank 永远可选：失败不拖垮 P0 / 不触发整窗作废（与隐式 oo_rank 同）。
+    ok = bool(tc_ok)
     out: Dict[str, Any] = {
         "family": FAMILY_TC,
         "ok": ok,
@@ -279,15 +388,22 @@ def _materialize_tc(
         "tc_rank": rank_row,
     }
     _copy_write_stats(tc_stats, out)
+    _stamp_load_stats(
+        out,
+        n_requested=len(code_list),
+        n_loaded=len(packs),
+        failures=failures,
+    )
+    if rank_row.get("tc_rank_skipped") or rank_row.get("skipped"):
+        out["tc_rank_skipped"] = True
+    elif tc_ok and (not rank_ok):
+        out["tc_rank_optional_failed"] = True
+        logger.warning(
+            "optional tc_rank failed after tc ok: %s",
+            rank_row.get("error") or "unknown",
+        )
     if not ok:
-        if not tc_ok and not rank_ok:
-            out["error"] = f"{tc_err}；{rank_row.get('error') or 'L1 tc_rank 失败'}"
-        elif not tc_ok:
-            out["error"] = tc_err or f"L1 tc 空面板（rows={tc_rows}）"
-        else:
-            out["error"] = str(
-                rank_row.get("error") or "L1 tc_rank 失败"
-            )
+        out["error"] = tc_err or f"L1 tc 空面板（rows={tc_rows}）"
     return out
 
 
@@ -296,7 +412,7 @@ def _materialize_tc_rank(
     *,
     progress_cb: ProgressCb,
 ) -> Dict[str, Any]:
-    """开盘 tc_rank 与 tc 一起写。日线由调用方加载并复制，这里不再读一遍。"""
+    """开盘 tc_rank 与 tc 一起写。日线由调用方浅隔层传入，这里不再读一遍。"""
     from core.research.panel_matrix import collect_tau_compact
     from core.yhat.keys import TAU_Z_FEATURES
 
@@ -699,6 +815,63 @@ def _batch_dates(bucket: Dict[str, Any] | None) -> List[str]:
     return out
 
 
+def _open_window_start(codes: Sequence[str], lookback: int) -> str | None:
+    """与 ``open_dates_for_universe`` 同源：oo∩tc 首个可建截面日。
+
+    读不到覆盖或截面不可用时返回 ``None``（调用方 fail-closed）。
+    """
+    try:
+        from core.research.materialize.coverage import (
+            first_buildable_day,
+            recent_pool_bar_dates,
+        )
+
+        base = recent_pool_bar_dates(int(lookback or 0), list(codes or []))
+    except Exception:  # noqa: BLE001
+        logger.error("open window start resolve failed", exc_info=True)
+        return None
+    if len(base) < 2:
+        return None
+    return first_buildable_day(list(codes or []), base, families=("oo", "tc"))
+
+
+def _clip_dates_to_lookback(
+    dates: Sequence[str],
+    codes: Sequence[str],
+    lookback: int,
+    *,
+    window_start: str | None = None,
+) -> List[str]:
+    """丢掉早于 lookback / 可建截面起点的日期（特征垫窗触达日）。
+
+    优先用调用方传入的 ``window_start``（应与编排 ``first_buildable_day`` 同源）；
+    未传时自行解析。覆盖日读不到或异常时返回空列表（fail-closed），
+    禁止放行未裁剪垫窗日。
+    """
+    out: List[str] = []
+    seen = set()
+    for raw in dates or []:
+        day = str(raw or "")[:10]
+        if len(day) < 10 or day[4] != "-" or day[7] != "-" or day in seen:
+            continue
+        seen.add(day)
+        out.append(day)
+    if not out:
+        return []
+    start = str(window_start or "")[:10]
+    if len(start) >= 10 and start[4] == "-" and start[7] == "-":
+        return sorted(day for day in out if day >= start)
+    start = str(_open_window_start(codes, lookback) or "")[:10]
+    if len(start) < 10 or start[4] != "-" or start[7] != "-":
+        logger.error(
+            "clip touched to lookback: window start unavailable codes=%s lookback=%s",
+            len(list(codes or [])),
+            lookback,
+        )
+        return []
+    return sorted(day for day in out if day >= start)
+
+
 def _order_l1_families(families: Sequence[str]) -> List[str]:
     """含 oo 时把 oo_rank 放到队尾（P0 先齐，可选 rank 失败/取消不拖垮主族）。"""
     items = [str(f) for f in families]
@@ -740,9 +913,19 @@ def materialize_l1(
             cancel_cb=cancel_cb,
         )
         # flush 会清空 bucket。先把本批将要删的 open 日期留在报告上，
-        # 编排按这个名单把每一套宇宙的立方写回去。
+        # 编排按这个名单把每一套宇宙的立方写回去。垫窗触达日裁掉，避免
+        # 把 open 期望窗拉到 lookback 之前。
         if isinstance(report, dict):
-            report["open_dates_dropped"] = _batch_dates(bucket)
+            ws = report.get("open_window_start")
+            if not (isinstance(ws, str) and len(ws) >= 10):
+                ws = _open_window_start(codes, int(lookback or 0))
+            report["open_window_start"] = ws
+            report["open_dates_dropped"] = _clip_dates_to_lookback(
+                _batch_dates(bucket),
+                codes,
+                int(lookback or 0),
+                window_start=ws if isinstance(ws, str) else None,
+            )
             if bucket.get("all_dates"):
                 report["open_dates_dropped_all"] = True
         return report
@@ -777,14 +960,38 @@ def _materialize_l1_body(
     n = len(fams)
     shared_bars: Optional[Dict[str, List[dict]]] = None
     shared_failures: List[str] = []
+    shared_loaded_n = 0
     if any(
         fam in fams
         for fam in (FAMILY_OO, FAMILY_TC, FAMILY_OO_RANK)
     ):
         _emit(progress_cb, 0, max(1, n), "L1：加载日线…")
-        shared_bars, shared_failures, _ = _stock_bar_items(
+        shared_bars, shared_failures, shared_items = _stock_bar_items(
             code_list, lookback=lookback
         )
+        shared_loaded_n = len(shared_items)
+        _stamp_load_stats(
+            report,
+            n_requested=len(code_list),
+            n_loaded=shared_loaded_n,
+            failures=shared_failures,
+        )
+        load_ok, load_err = _load_coverage_ok(len(code_list), shared_failures)
+        if shared_failures and load_ok:
+            logger.warning(
+                "L1 daily load partial failed=%s/%s sample=%s",
+                len(shared_failures),
+                len(code_list),
+                ",".join(shared_failures[:8]),
+            )
+        if not load_ok:
+            # 尚未写湖：旧立方仍对旧湖。整窗作废只会逼千日冷建，这里只失败返回。
+            report["ok"] = False
+            report["p0_failed"] = True
+            report["error"] = load_err
+            report["elapsed_s"] = round(time.perf_counter() - t0, 2)
+            _emit(progress_cb, max(1, n), max(1, n), load_err)
+            return report
 
     def _p0_ok() -> bool:
         if not p0_requested:
@@ -836,14 +1043,27 @@ def _materialize_l1_body(
                         failures=shared_failures,
                     )
                 elif fam == FAMILY_OO_RANK:
-                    row = _materialize_oo_rank(
-                        code_list,
-                        lookback=lookback,
-                        horizon_days=horizon_days,
-                        progress_cb=fam_cb,
-                        stock_bars=shared_bars,
-                        failures=shared_failures,
-                    )
+                    oo_row = report["by_family"].get(FAMILY_OO) or {}
+                    if oo_row.get("ok") and _rank_skip_on_no_write(oo_row):
+                        row = {
+                            "family": FAMILY_OO_RANK,
+                            "ok": True,
+                            "skipped": True,
+                            "oo_rank_skipped": True,
+                            "hits": int(oo_row.get("hits") or 0),
+                            "n_written": 0,
+                            "elapsed_s": 0.0,
+                            "error": None,
+                        }
+                    else:
+                        row = _materialize_oo_rank(
+                            code_list,
+                            lookback=lookback,
+                            horizon_days=horizon_days,
+                            progress_cb=fam_cb,
+                            stock_bars=shared_bars,
+                            failures=shared_failures,
+                        )
                 else:
                     row = {"family": fam, "ok": False, "error": "unknown family"}
             except MaterializeRequired:
@@ -856,6 +1076,14 @@ def _materialize_l1_body(
                     "error": str(exc) or type(exc).__name__,
                 }
             report["by_family"][fam] = row
+            if row.get("tc_rank_optional_failed"):
+                report["tc_rank_optional_failed"] = True
+            if row.get("tc_rank_skipped"):
+                report["tc_rank_skipped"] = True
+            if row.get("oo_rank_skipped") or (
+                row.get("skipped") and fam == FAMILY_OO_RANK
+            ):
+                report["oo_rank_skipped"] = True
             if not row.get("ok"):
                 if fam == FAMILY_OO_RANK and implicit_rank and _p0_ok():
                     report["oo_rank_optional_failed"] = True
@@ -908,23 +1136,38 @@ def _materialize_l1_body(
             except (TypeError, ValueError):
                 seconds["tc_rank"] = 0.0
     report["seconds"] = seconds
-    report["touched_dates"] = sorted(touched)
+    # 全量重算会把特征垫窗日也写进 touched；open 立方只跟可建截面起点对齐编排。
+    ws = _open_window_start(code_list, int(lookback or 0))
+    report["open_window_start"] = ws
+    report["touched_dates"] = _clip_dates_to_lookback(
+        sorted(touched),
+        code_list,
+        int(lookback or 0),
+        window_start=ws,
+    )
     report["n_full_recompute"] = full_n
     report["tail_days"] = tail_days
     report["elapsed_s"] = round(time.perf_counter() - t0, 2)
-    if not report.get("ok"):
+    # P0 = oo/tc 主族；rank 降级不记 p0_failed，避免整窗作废。
+    p0_failed = False
+    for fam in (FAMILY_OO, FAMILY_TC):
+        if fam not in fams:
+            continue
+        row = report.get("by_family", {}).get(fam)
+        if isinstance(row, dict) and not row.get("ok"):
+            p0_failed = True
+            break
+    if str(report.get("error") or "") == "cancelled":
+        p0_failed = False
+    report["p0_failed"] = bool(p0_failed)
+    if p0_failed:
         # 够格票没写上时，本窗 open 立方里的 μ/σ 已经不能用。先整段作废，
-        # 编排不再把这批日期建成终态。
+        # 编排不再把这批日期建成终态。取消 / 仅 rank 降级不砸窗。
         try:
             from core.research.day_cube_gc import note_stale_dates
-            from core.research.materialize.coverage import (
-                recent_pool_bar_dates,
-                recent_trading_days,
-            )
+            from core.research.materialize.coverage import recent_pool_bar_dates
 
             days = recent_pool_bar_dates(int(lookback or 0), code_list)
-            if len(days) < 2:
-                days = recent_trading_days(max(2, int(lookback or 2)))
             if days:
                 note_stale_dates(days)
         except Exception:  # noqa: BLE001

@@ -412,7 +412,10 @@ def save_day_cube(cube: DayCube) -> bool:
             "names": np.asarray(cube.names, dtype="U64"),
         }
         buf = io.BytesIO()
-        np.savez_compressed(buf, **payload)
+        # 默认不压缩：deflate 吃 CPU，单方 ~0.6→0.8MB，磁盘可接受。
+        # QUANTLAB_DAY_CUBE_COMPRESS=1 可回退 compressed。
+        compress = str(os.environ.get("QUANTLAB_DAY_CUBE_COMPRESS", "0") or "0").strip() != "0"
+        (np.savez_compressed if compress else np.savez)(buf, **payload)
         _atomic_write_bytes(paths["npz"], buf.getvalue())
     except Exception:
         logger.debug("day cube save npz failed %s", paths["npz"], exc_info=True)

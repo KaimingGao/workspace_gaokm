@@ -28,6 +28,28 @@ def _cancelled(cb: CancelCb) -> bool:
         return False
 
 
+def _note_skip(
+    stats: Dict[str, Any],
+    *,
+    day: str,
+    reason: str,
+    n_items: int = 0,
+    need: int = 0,
+) -> None:
+    stats["days_skipped"] = int(stats.get("days_skipped") or 0) + 1
+    bucket = stats.setdefault("skip_reasons", [])
+    if not isinstance(bucket, list) or len(bucket) >= 32:
+        return
+    bucket.append(
+        {
+            "day": str(day)[:10],
+            "reason": str(reason or ""),
+            "n_items": int(n_items),
+            "need": int(need),
+        }
+    )
+
+
 def _emit(cb: ProgressCb, cur: int, tot: int, msg: str) -> None:
     if not cb:
         return
@@ -92,8 +114,12 @@ def _keep_cube(
     universe: Sequence[str],
     clock: str,
     horizon_ok: Optional[Callable[[Any], bool]],
+    slim: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """窗头通过才落盘。失败时删掉磁盘和内存里的真立方。"""
+    """窗头通过才落盘。失败时删掉磁盘和内存里的真立方。
+
+    ``slim``：τ 池等业务字段，在 provenance 之前并入，避免二次打开重写。
+    """
     from core.research.day_cube import DayCube, discard_day_cube, save_day_cube
 
     if cube is None:
@@ -110,6 +136,14 @@ def _keep_cube(
             return False
     if not isinstance(cube, DayCube):
         return True
+    # 先并 τ 池 slim，再打终态 provenance（后者覆盖 phase/builder 等键）。
+    if isinstance(slim, dict) and slim:
+        try:
+            merged = dict(cube.slim or {})
+            merged.update(slim)
+            cube.slim = merged
+        except Exception:  # noqa: BLE001
+            logger.debug("merge slim before save failed day=%s", day, exc_info=True)
     # lake 建成的 open 立方打终态 provenance（行情临时立方走 session_open）
     try:
         clk = str(clock or "").strip().lower().replace(":", "")
@@ -428,6 +462,7 @@ def _write_vectorized_days(
     swallow_ensure_errors: bool,
     stats: Dict[str, int],
     plan: tuple,
+    slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> bool:
     """用矩阵写这一块日期。取消时返回 True，调用方应停掉整个填充。"""
     from core.research.batch_score import ensure_day_cube_for_items
@@ -502,12 +537,17 @@ def _write_vectorized_days(
                 stats["days_skipped"] += 1
                 continue
             raise
+        day_slim = None
+        if isinstance(slim_by_day, dict):
+            raw_slim = slim_by_day.get(str(day)[:10])
+            day_slim = raw_slim if isinstance(raw_slim, dict) else None
         if not _keep_cube(
             cube,
             day=day,
             universe=univ,
             clock=clock,
             horizon_ok=horizon_ok,
+            slim=day_slim,
         ):
             if cube is None:
                 stats["days_skipped"] += 1
@@ -515,7 +555,72 @@ def _write_vectorized_days(
                 stats["slim_reject"] += 1
             continue
         stats["cubes_built"] += 1
+        if day_slim:
+            stats["slim_merged"] = int(stats.get("slim_merged") or 0) + 1
     return False
+
+
+def _cube_build_workers() -> int:
+    import os
+
+    try:
+        n = int(os.environ.get("QUANTLAB_CUBE_BUILD_WORKERS", "2") or 2)
+    except (TypeError, ValueError):
+        n = 2
+    return max(1, min(8, n))
+
+
+def _build_chunk_task(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """进程池：单个 chunk 自读 L1 建方。模块级以便 pickle。"""
+    from core.research.day_cube import clear_memory
+
+    try:
+        return build_day_cubes_from_lake(
+            payload["codes"],
+            payload["chunk"],
+            family_oo=payload["family_oo"],
+            family_tc=payload["family_tc"],
+            clock=payload["clock"],
+            universe_codes=payload["universe_codes"],
+            min_items=payload["min_items"],
+            require_tc_day=bool(payload.get("require_tc_day")),
+            require_oo_item=bool(payload.get("require_oo_item")),
+            horizon_ok=None,
+            on_items=None,
+            progress_cb=None,
+            cancel_cb=None,
+            chunk_days=payload.get("chunk_days") or CUBE_FILL_CHUNK_DAYS,
+            progress_total=payload.get("progress_total"),
+            progress_index=payload.get("progress_index"),
+            label=str(payload.get("label") or "DayCube"),
+            swallow_ensure_errors=bool(payload.get("swallow_ensure_errors")),
+            replace_existing=bool(payload.get("replace_existing")),
+            shared_oo=None,
+            shared_tc=None,
+            slim_by_day=payload.get("slim_by_day"),
+            allow_parallel=False,
+        )
+    finally:
+        try:
+            clear_memory()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _merge_cube_stats(dst: Dict[str, Any], src: Dict[str, Any]) -> None:
+    """把一次建方统计累加进 ``dst``；跳过原因截断保留。"""
+    try:
+        for key in ("cubes_built", "days_skipped", "slim_reject", "slim_merged"):
+            dst[key] = int(dst.get(key) or 0) + int((src or {}).get(key) or 0)
+        for key in ("slice_ms", "write_ms"):
+            dst[key] = float(dst.get(key) or 0) + float((src or {}).get(key) or 0)
+    except (TypeError, ValueError):
+        pass
+    reasons = (src or {}).get("skip_reasons") or []
+    if isinstance(reasons, list) and reasons:
+        cur = list(dst.get("skip_reasons") or [])
+        cur.extend(reasons)
+        dst["skip_reasons"] = cur[:32]
 
 
 def build_day_cubes_from_lake(
@@ -541,6 +646,8 @@ def build_day_cubes_from_lake(
     replace_existing: bool = False,
     shared_oo: Optional[Dict[str, tuple]] = None,
     shared_tc: Optional[Dict[str, tuple]] = None,
+    slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
+    allow_parallel: bool = True,
 ) -> Dict[str, int]:
     """为 ``days`` 写立方。返回 ``cubes_built`` / ``days_skipped`` / ``slim_reject``。
 
@@ -549,7 +656,12 @@ def build_day_cubes_from_lake(
     ``shared_oo`` / ``shared_tc`` 已由调用方切开时不再读该族。
     没有 ``on_items`` 时按矩阵落盘，别名与 items 路径一致。
     ``progress_index`` 是日期到全列表 1-based 位置，进度条按全列表走。
+    ``slim_by_day``：建方时一并写入，避免事后 ``attach_slim`` 二次重写。
+    ``allow_parallel``：多 chunk 且无共享 panel / 无 horizon_ok / 无 on_items 时，
+    按 ``QUANTLAB_CUBE_BUILD_WORKERS``（默认 2）进程并行；``=1`` 串行。
     """
+    import time
+
     from core.research.batch_score import ensure_day_cube_for_items
     from core.research.day_cube import forget_dates
     from core.research.feature_lake import slice_stock_panels
@@ -571,7 +683,16 @@ def build_day_cubes_from_lake(
             continue
         seen_days.add(day)
         day_list.append(day)
-    stats = {"cubes_built": 0, "days_skipped": 0, "slim_reject": 0}
+    stats: Dict[str, Any] = {
+        "cubes_built": 0,
+        "days_skipped": 0,
+        "slim_reject": 0,
+        "slim_merged": 0,
+        "skip_reasons": [],
+        "slice_ms": 0.0,
+        "build_ms": 0.0,
+        "write_ms": 0.0,
+    }
     if len(code_list) < 2 or not day_list:
         return stats
 
@@ -598,7 +719,105 @@ def build_day_cubes_from_lake(
         except (TypeError, ValueError):
             return int(fallback)
 
-    for chunk in day_chunks(day_list, chunk_days):
+    chunks = day_chunks(day_list, chunk_days)
+    workers = _cube_build_workers() if allow_parallel else 1
+    can_parallel = (
+        workers >= 2
+        and len(chunks) >= 2
+        and shared_oo is None
+        and shared_tc is None
+        and on_items is None
+        and horizon_ok is None
+        and not _cancelled(cancel_cb)
+    )
+    if can_parallel:
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+
+        t_par = time.perf_counter()
+        payloads = []
+        for chunk in chunks:
+            slim_slice = None
+            if isinstance(slim_by_day, dict) and slim_by_day:
+                slim_slice = {
+                    d: slim_by_day[d]
+                    for d in chunk
+                    if isinstance(slim_by_day.get(d), dict)
+                }
+            payloads.append(
+                {
+                    "codes": code_list,
+                    "chunk": list(chunk),
+                    "family_oo": family_oo,
+                    "family_tc": family_tc,
+                    "clock": clock,
+                    "universe_codes": univ,
+                    "min_items": need,
+                    "require_tc_day": require_tc_day,
+                    "require_oo_item": require_oo_item,
+                    "chunk_days": chunk_days,
+                    "progress_total": total,
+                    "progress_index": index,
+                    "label": label,
+                    "swallow_ensure_errors": swallow_ensure_errors,
+                    "replace_existing": replace_existing,
+                    "slim_by_day": slim_slice,
+                }
+            )
+        par_stats: Dict[str, Any] = {
+            "cubes_built": 0,
+            "days_skipped": 0,
+            "slim_reject": 0,
+            "slim_merged": 0,
+            "skip_reasons": [],
+            "slice_ms": 0.0,
+            "write_ms": 0.0,
+        }
+        cancelled = False
+        try:
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                fut_map = {pool.submit(_build_chunk_task, p): p for p in payloads}
+                for fut in as_completed(fut_map):
+                    if _cancelled(cancel_cb):
+                        cancelled = True
+                        for item in fut_map:
+                            item.cancel()
+                        break
+                    payload = fut_map.get(fut) or {}
+                    try:
+                        filled = fut.result() or {}
+                    except Exception:  # noqa: BLE001
+                        logger.warning("parallel cube chunk failed", exc_info=True)
+                        if not swallow_ensure_errors:
+                            raise
+                        par_stats["days_skipped"] += len(payload.get("chunk") or [])
+                        continue
+                    _merge_cube_stats(par_stats, filled)
+                    chunk = list(payload.get("chunk") or [])
+                    if chunk and progress_cb is not None:
+                        _emit(
+                            progress_cb,
+                            _pos(chunk[-1], 1),
+                            total,
+                            f"{label} {_pos(chunk[-1], 1)}/{total} · 建方",
+                        )
+        except Exception:  # noqa: BLE001
+            if not swallow_ensure_errors:
+                raise
+            logger.warning(
+                "parallel cube build failed; falling back to serial",
+                exc_info=True,
+            )
+        else:
+            stats["build_workers"] = workers
+            # 并行用墙钟，避免把各 worker CPU 时间加总夸大
+            stats["build_ms"] = round((time.perf_counter() - t_par) * 1000.0, 3)
+            if cancelled:
+                stats["cancelled"] = True
+            _merge_cube_stats(stats, par_stats)
+            return stats
+        # 回退串行：并行部分结果已丢弃，避免 cubes_built 重复计数。
+
+    for chunk in chunks:
         if _cancelled(cancel_cb):
             break
         anchor = _pos(chunk[0], 1)
@@ -624,6 +843,7 @@ def build_day_cubes_from_lake(
             # MagicMock / 自定义 mapping：保持引用
             return raw  # type: ignore[return-value]
 
+        t_slice = time.perf_counter()
         try:
             if shared_oo is not None:
                 oo_s = _as_panel(shared_oo) or {}
@@ -663,6 +883,9 @@ def build_day_cubes_from_lake(
             logger.debug("cube batch slice failed", exc_info=True)
             stats["days_skipped"] += len(chunk)
             continue
+        stats["slice_ms"] = float(stats.get("slice_ms") or 0) + (
+            time.perf_counter() - t_slice
+        ) * 1000.0
         # 空 dict 表示该族无行（允许 tc-only）；None 仅表示取消（上面已 return）
         if oo_s is None:
             oo_s = {}
@@ -674,6 +897,7 @@ def build_day_cubes_from_lake(
         if require_tc_day and not tc_s:
             stats["days_skipped"] += len(chunk)
             continue
+        t_build = time.perf_counter()
         try:
             if on_items is None and plan is not None:
                 if _write_vectorized_days(
@@ -697,6 +921,7 @@ def build_day_cubes_from_lake(
                     swallow_ensure_errors=swallow_ensure_errors,
                     stats=stats,
                     plan=plan,
+                    slim_by_day=slim_by_day,
                 ):
                     return stats
                 continue
@@ -730,10 +955,18 @@ def build_day_cubes_from_lake(
                     if it is not None:
                         items.append(it)
                 if require_tc_day and not any_tc:
-                    stats["days_skipped"] += 1
+                    _note_skip(
+                        stats, day=day, reason="no_tc", n_items=len(items), need=need
+                    )
                     continue
                 if len(items) < need:
-                    stats["days_skipped"] += 1
+                    _note_skip(
+                        stats,
+                        day=day,
+                        reason="short_cross",
+                        n_items=len(items),
+                        need=need,
+                    )
                     continue
                 try:
                     cube = ensure_day_cube_for_items(
@@ -748,7 +981,13 @@ def build_day_cubes_from_lake(
                     logger.warning("cube batch ensure failed day=%s err=%s", day, exc)
                     logger.debug("cube batch ensure failed day=%s", day, exc_info=True)
                     if swallow_ensure_errors:
-                        stats["days_skipped"] += 1
+                        _note_skip(
+                            stats,
+                            day=day,
+                            reason="ensure_error",
+                            n_items=len(items),
+                            need=need,
+                        )
                         continue
                     raise
                 if on_items is not None and cube is not None:
@@ -758,20 +997,41 @@ def build_day_cubes_from_lake(
                         logger.debug(
                             "cube batch on_items failed day=%s", day, exc_info=True
                         )
-                if not _keep_cube(
+                day_slim = None
+                if isinstance(slim_by_day, dict):
+                    raw_slim = slim_by_day.get(str(day)[:10])
+                    day_slim = raw_slim if isinstance(raw_slim, dict) else None
+                t_write = time.perf_counter()
+                kept = _keep_cube(
                     cube,
                     day=day,
                     universe=univ,
                     clock=clock,
                     horizon_ok=horizon_ok,
-                ):
+                    slim=day_slim,
+                )
+                stats["write_ms"] = float(stats.get("write_ms") or 0) + (
+                    time.perf_counter() - t_write
+                ) * 1000.0
+                if not kept:
                     if cube is None:
-                        stats["days_skipped"] += 1
+                        _note_skip(
+                            stats,
+                            day=day,
+                            reason="cube_none",
+                            n_items=len(items),
+                            need=need,
+                        )
                     else:
-                        stats["slim_reject"] += 1
+                        stats["slim_reject"] = int(stats.get("slim_reject") or 0) + 1
                     continue
                 stats["cubes_built"] += 1
+                if day_slim:
+                    stats["slim_merged"] = int(stats.get("slim_merged") or 0) + 1
         finally:
+            stats["build_ms"] = float(stats.get("build_ms") or 0) + (
+                time.perf_counter() - t_build
+            ) * 1000.0
             oo_s = None
             tc_s = None
             forget_dates(chunk)

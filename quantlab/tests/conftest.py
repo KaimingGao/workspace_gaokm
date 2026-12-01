@@ -19,6 +19,10 @@ os.environ.setdefault(
     "QUANTLAB_NEWS_ARCHIVE_DIR",
     tempfile.mkdtemp(prefix="ql-news-archive-"),
 )
+# 单测强制串行建方：进程池会绕过 monkeypatch，且会真实读写湖。
+os.environ["QUANTLAB_CUBE_BUILD_WORKERS"] = "1"
+# 单测立方写到临时目录，避免污染 data/cache/day_cubes。
+os.environ["QUANTLAB_DAY_CUBE_DIR"] = tempfile.mkdtemp(prefix="ql-day-cubes-")
 
 # ---------------------------------------------------------------------------
 # 仓库根路径（少数需要拼文件路径的测试用）

@@ -297,6 +297,7 @@ def warmup_clock_from_spill(
     cancel_cb: CancelCb = None,
     day_pos: Optional[Dict[str, int]] = None,
     n_days: int = 0,
+    slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, int]:
     """先扫哪些日子缺立方，oo / tc 各解开一次，再按 80 天一块向量化落盘。
 
@@ -320,6 +321,7 @@ def warmup_clock_from_spill(
             cancel_cb=cancel_cb,
             day_pos=day_pos if isinstance(day_pos, dict) else None,
             n_days=int(n_days or len(day_list)),
+            slim_by_day=slim_by_day,
         )
         if shared_stats is not None:
             return shared_stats
@@ -354,6 +356,7 @@ def warmup_clock_from_spill(
         label=label,
         stats=stats,
         families=families,
+        slim_by_day=slim_by_day,
     )
     return stats
 
@@ -422,6 +425,57 @@ def _partition_open_days(
     return stats, pending
 
 
+def _spill_chunk_build_task(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """进程池：从 spill 根目录读一块再建方（不关闭目录）。"""
+    from core.research.day_cube import clear_memory
+    from core.research.materialize.cube_batch import build_day_cubes_from_lake
+
+    root = str(payload.get("spill_root") or "")
+    codes = list(payload.get("codes") or [])
+    chunk = list(payload.get("chunk") or [])
+    spill = LakeSpill.__new__(LakeSpill)
+    spill.root = root
+    try:
+        oo_s = spill.read("oo", codes, chunk)
+        tc_s = spill.read("tc", codes, chunk)
+        slim_by_day = payload.get("slim_by_day")
+        slim_slice = None
+        if isinstance(slim_by_day, dict) and slim_by_day:
+            slim_slice = {
+                d: slim_by_day[d]
+                for d in chunk
+                if isinstance(slim_by_day.get(d), dict)
+            }
+        return build_day_cubes_from_lake(
+            codes,
+            chunk,
+            family_oo=str(payload.get("family_oo") or ""),
+            family_tc=str(payload.get("family_tc") or ""),
+            clock=str(payload.get("clock") or "open"),
+            universe_codes=codes,
+            min_items=int(payload.get("min_items") or 2),
+            require_oo_item=bool(payload.get("require_oo_item")),
+            require_tc_day=bool(payload.get("require_tc_day")),
+            on_items=None,
+            progress_cb=None,
+            cancel_cb=None,
+            progress_total=int(payload.get("progress_total") or len(chunk)),
+            progress_index=payload.get("progress_index"),
+            label=str(payload.get("label") or "DayCube"),
+            swallow_ensure_errors=True,
+            replace_existing=True,
+            shared_oo=oo_s,
+            shared_tc=tc_s,
+            slim_by_day=slim_slice,
+            allow_parallel=False,
+        )
+    finally:
+        try:
+            clear_memory()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _spill_build_one(
     code_list: Sequence[str],
     pending: Sequence[str],
@@ -442,13 +496,26 @@ def _spill_build_one(
     spill: Any = None,
     write: bool = True,
     build: bool = True,
+    slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> bool:
     """把 pending 写成立方。传入 spill 时不开关临时目录（多宇宙共用一次读取）。"""
     from core.research.materialize.cube_batch import (
         CUBE_FILL_CHUNK_DAYS,
+        _cube_build_workers,
         build_day_cubes_from_lake,
         day_chunks,
     )
+
+    def _merge_filled(filled: Any) -> None:
+        if not isinstance(filled, dict):
+            filled = {}
+        for key in ("cubes_built", "days_skipped", "slim_reject", "slim_merged"):
+            stats[key] = int(stats.get(key) or 0) + int(filled.get(key) or 0)
+        for key in ("slice_ms", "build_ms", "write_ms"):
+            try:
+                stats[key] = float(stats.get(key) or 0) + float(filled.get(key) or 0)
+            except (TypeError, ValueError):
+                pass
 
     def _run(active) -> bool:
         if write:
@@ -471,7 +538,62 @@ def _spill_build_one(
                     return False
         if not build:
             return True
-        for chunk in day_chunks(list(pending), CUBE_FILL_CHUNK_DAYS):
+        chunks = day_chunks(list(pending), CUBE_FILL_CHUNK_DAYS)
+        workers = _cube_build_workers()
+        use_pool = (
+            workers >= 2
+            and len(chunks) >= 2
+            and bool(getattr(active, "root", ""))
+            and not _cancelled(cancel_cb)
+        )
+        if use_pool:
+            from concurrent.futures import ProcessPoolExecutor, as_completed
+
+            payloads = []
+            for chunk in chunks:
+                widths = [active.width(key) for key, _fam in families]
+                refuse_resident_block(len(chunk), len(code_list), widths)
+                payloads.append(
+                    {
+                        "spill_root": str(active.root),
+                        "codes": list(code_list),
+                        "chunk": list(chunk),
+                        "family_oo": family_oo,
+                        "family_tc": family_tc,
+                        "clock": clock,
+                        "min_items": min_items,
+                        "require_oo_item": require_oo_item,
+                        "require_tc_day": require_tc_day,
+                        "progress_total": total,
+                        "progress_index": index,
+                        "label": label,
+                        "slim_by_day": slim_by_day,
+                    }
+                )
+            try:
+                with ProcessPoolExecutor(max_workers=workers) as pool:
+                    futs = {
+                        pool.submit(_spill_chunk_build_task, p): p for p in payloads
+                    }
+                    for fut in as_completed(futs):
+                        if _cancelled(cancel_cb):
+                            return False
+                        try:
+                            _merge_filled(fut.result())
+                        except Exception:  # noqa: BLE001
+                            logger.warning(
+                                "spill parallel chunk failed", exc_info=True
+                            )
+                    stats["build_workers"] = workers
+                    last = index.get(chunks[-1][-1], total) if chunks else total
+                    _emit(progress_cb, last, total, f"{label} {last}/{total}")
+                    return True
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "spill parallel build failed; falling back to serial",
+                    exc_info=True,
+                )
+        for chunk in chunks:
             if _cancelled(cancel_cb):
                 return False
             widths = [active.width(key) for key, _fam in families]
@@ -499,21 +621,13 @@ def _spill_build_one(
                     replace_existing=True,
                     shared_oo=oo_s,
                     shared_tc=tc_s,
+                    slim_by_day=slim_by_day,
+                    allow_parallel=False,
                 )
             finally:
                 oo_s = None
                 tc_s = None
-            if not isinstance(filled, dict):
-                filled = {}
-            stats["cubes_built"] = int(stats.get("cubes_built") or 0) + int(
-                filled.get("cubes_built") or 0
-            )
-            stats["days_skipped"] = int(stats.get("days_skipped") or 0) + int(
-                filled.get("days_skipped") or 0
-            )
-            stats["slim_reject"] = int(stats.get("slim_reject") or 0) + int(
-                filled.get("slim_reject") or 0
-            )
+            _merge_filled(filled)
             last = index.get(chunk[-1], total)
             _emit(progress_cb, last, total, f"{label} {last}/{total}")
         return True
@@ -675,6 +789,7 @@ def _warmup_on_shared_spill(
     cancel_cb: CancelCb,
     day_pos: Optional[Dict[str, int]],
     n_days: int,
+    slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, int]]:
     """命中共享面板时返回这套宇宙的统计。对不上这批股票就返回 None，调用方自己写。"""
     key = tuple(code_list)
@@ -720,5 +835,6 @@ def _warmup_on_shared_spill(
         spill=state.spill,
         write=False,
         build=True,
+        slim_by_day=slim_by_day,
     )
     return stats

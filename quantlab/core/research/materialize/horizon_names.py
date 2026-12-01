@@ -53,8 +53,30 @@ def open_tc_required_names() -> Tuple[str, ...]:
     )
 
 
-def open_cube_required_names() -> Tuple[str, ...]:
-    """日线 open 立方必须盖住的入模列：oo、开盘 τc。不含分钟键。"""
+# 物化默认 fetch_fundamentals=False，这些 z_oo_* 永远算不出，不得当 open 硬门槛。
+_OPEN_FUNDAMENTAL_Z_OO = frozenset(
+    {
+        "z_oo_value",
+        "z_oo_quality",
+        "z_oo_size",
+        "z_oo_earnings_yield",
+        "z_oo_growth",
+        "z_oo_dividend",
+        "z_oo_idio_momentum",
+    }
+)
+
+
+def open_fundamental_z_oo_names() -> Tuple[str, ...]:
+    """依赖基本面快照的 z_oo 列（物化默认不拉）。"""
+    return tuple(sorted(_OPEN_FUNDAMENTAL_Z_OO))
+
+
+def open_cube_required_names(*, include_fundamentals: bool = False) -> Tuple[str, ...]:
+    """日线 open 立方必须盖住的入模列：oo、开盘 τc。不含分钟键。
+
+    默认排除基本面 z_oo_*（与物化 ``fetch_fundamentals=False`` 对齐）。
+    """
     from core.signal.factors.alpha_oo import (
         ALPHA_OO_FIELD_NAMES,
         ALPHA_OO_RAW_PREFIX,
@@ -76,6 +98,8 @@ def open_cube_required_names() -> Tuple[str, ...]:
             continue
         canon = to_z_oo_key(name)
         if not canon or canon in Z_OO_SKIP_PACKS:
+            continue
+        if (not include_fundamentals) and canon in _OPEN_FUNDAMENTAL_Z_OO:
             continue
         _add(canon)
     for key in ALPHA_OO_FIELD_NAMES:
@@ -160,6 +184,7 @@ __all__ = [
     "horizon_cube_required_names",
     "minute_horizon_required_names",
     "open_cube_required_names",
+    "open_fundamental_z_oo_names",
     "open_tc_required_names",
     "names_cover_horizon",
 ]

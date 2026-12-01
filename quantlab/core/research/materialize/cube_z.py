@@ -557,11 +557,22 @@ def apply_day_cube_mu_sigma_matrix(
 
 
 def _warn_cube_cs_partial(meta: Optional[Mapping[str, Any]], *, where: str) -> None:
-    """open 回退 / 缺列填 0 写 WARNING，避免拟合侧静默吞掉。"""
+    """open 回退 / 缺列填 0 写 WARNING，避免拟合侧静默吞掉。
+
+    基本面 z_oo_* 物化默认不算，不进噪音告警。
+    """
     if not isinstance(meta, dict):
         return
     open_fb = int(meta.get("open_fallback") or 0)
-    miss_cols = list(meta.get("missing_cols") or [])[:8]
+    miss_cols = [str(c) for c in (meta.get("missing_cols") or []) if str(c or "").strip()]
+    try:
+        from core.research.materialize.horizon_names import open_fundamental_z_oo_names
+
+        fund = set(open_fundamental_z_oo_names())
+        miss_cols = [c for c in miss_cols if c not in fund]
+    except Exception:  # noqa: BLE001
+        pass
+    miss_cols = miss_cols[:8]
     if open_fb <= 0 and not miss_cols:
         return
     logger.warning(

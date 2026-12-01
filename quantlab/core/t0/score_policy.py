@@ -4405,6 +4405,7 @@ def warmup_watching_day_cubes(
     l1_families: Optional[Sequence[str]] = None,
     seed_pool: bool = True,
     recent_first: bool = False,
+    slim_by_day: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, int]:
     """prefetch L1 + 按日期块 ensure DayCube（命中则跳过）。
 
@@ -4434,6 +4435,7 @@ def warmup_watching_day_cubes(
         "cubes_built": 0,
         "days_skipped": 0,
         "slim_reject": 0,
+        "slim_merged": 0,
         "days": len(day_list),
     }
     if len(code_list) < 2 or not day_list:
@@ -4555,12 +4557,21 @@ def warmup_watching_day_cubes(
                 cancel_cb=cancel_cb,
                 day_pos=day_pos,
                 n_days=n_days,
+                slim_by_day=slim_by_day if is_open else None,
             )
             spilled = spilled if isinstance(spilled, dict) else {}
             out["cubes_hit"] += int(spilled.get("cubes_hit") or 0)
             out["cubes_built"] += int(spilled.get("cubes_built") or 0)
             out["days_skipped"] += int(spilled.get("days_skipped") or 0)
             out["slim_reject"] += int(spilled.get("slim_reject") or 0)
+            out["slim_merged"] = int(out.get("slim_merged") or 0) + int(
+                spilled.get("slim_merged") or 0
+            )
+            for _k in ("slice_ms", "build_ms", "write_ms"):
+                try:
+                    out[_k] = float(out.get(_k) or 0) + float(spilled.get(_k) or 0)
+                except (TypeError, ValueError):
+                    pass
             spill_err = str(spilled.get("error") or "").strip()
             if spill_err:
                 out["error"] = spill_err
@@ -4633,8 +4644,14 @@ def warmup_watching_day_cubes(
                         progress_index=day_pos,
                         label=f"预热 DayCube {clock}",
                         swallow_ensure_errors=True,
+                        slim_by_day=slim_by_day if is_open else None,
+                        # seed_pool 开盘会 on_items 填缓存，不并行。
+                        allow_parallel=False,
                     )
                     out["cubes_built"] += int((filled or {}).get("cubes_built") or 0)
+                    out["slim_merged"] = int(out.get("slim_merged") or 0) + int(
+                        (filled or {}).get("slim_merged") or 0
+                    )
                 except Exception:  # noqa: BLE001
                     logger.warning(
                         "warmup day_cube ensure failed clock=%s days=%s..%s",
