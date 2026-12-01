@@ -119,9 +119,8 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertEqual(out["n"], 3)
         self.assertEqual(out["mean_ret"], 1.0)
 
-    def test_pool_codes_are_hs300_not_watching_pool(self):
+    def test_pool_codes_are_current_hs300_fixed_pool(self):
         from core.research import roll_gate as rg
-        from core.universe.feature_sets import active_feature_set
 
         with mock.patch(
             "core.universe.feature_sets.codes_for_feature_set",
@@ -132,6 +131,10 @@ class TestRollGateHardening(unittest.TestCase):
         ):
             self.assertEqual(rg._pool_codes(), ["600000", "600001"])
         load.assert_called_once_with("hs300", fetch=False)
+
+    def test_roll_gate_scope_still_pins_hs300(self):
+        from core.research import roll_gate as rg
+        from core.universe.feature_sets import active_feature_set
 
         seen = {}
 
@@ -144,14 +147,127 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertEqual(out["pinned"], "hs300")
         self.assertEqual(seen["set"], "hs300")
 
-    def test_pool_codes_empty_without_hs300(self):
+    def test_roll_gate_api_forwards_params_and_validates_bounds(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from web.routers.quant_research import router
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+        with mock.patch(
+            "core.research.roll_gate.start_roll_gate_job",
+            return_value={"success": True},
+        ) as start:
+            res = client.post(
+                "/api/quant/roll-gate", json={"holdout": 4, "folds": 7}
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            start.assert_called_once_with(holdout=4, folds=7)
+
+            start.reset_mock()
+            res = client.post("/api/quant/roll-gate")
+            self.assertEqual(res.status_code, 200, res.text)
+            start.assert_called_once_with(holdout=1, folds=10)
+
+            start.reset_mock()
+            res = client.post(
+                "/api/quant/roll-gate", json={"holdout": 1, "folds": 10}
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            start.assert_called_once_with(holdout=1, folds=10)
+
+            start.reset_mock()
+            for payload in (
+                {"holdout": 0},
+                {"holdout": 11},
+                {"folds": 0},
+                {"folds": 11},
+                {"holdout": 1.5},
+                {"folds": 2.5},
+            ):
+                with self.subTest(payload=payload):
+                    res = client.post("/api/quant/roll-gate", json=payload)
+                    self.assertEqual(res.status_code, 422, res.text)
+            start.assert_not_called()
+
+    def test_run_clamps_holdout_and_folds_to_supported_range(self):
         from core.research import roll_gate as rg
 
-        with mock.patch(
-            "core.universe.feature_sets.codes_for_feature_set",
-            return_value=[],
-        ):
-            self.assertEqual(rg._pool_codes(), [])
+        arms = {"oo": "T", "tc": "R", "oo_rank": "L", "tc_rank": "L"}
+        with mock.patch.object(rg, "_rebalance_arms", return_value=arms):
+            upper = rg._run_roll_gate(holdout=11, folds=11, persist=False)
+            lower = rg._run_roll_gate(holdout=0, folds=0, persist=False)
+        self.assertEqual(upper["params"]["holdout"], 10)
+        self.assertEqual(upper["params"]["folds"], 10)
+        self.assertEqual(lower["params"]["holdout"], 1)
+        self.assertEqual(lower["params"]["folds"], 1)
+
+    def test_run_uses_fixed_hs300_pool_without_changing_holdout_window(self):
+        from datetime import date, timedelta
+
+        import numpy as np
+
+        from core.research import roll_gate as rg
+
+        codes = [f"{i:06d}" for i in range(1, 21)]
+        dates = [
+            (date(2024, 1, 1) + timedelta(days=i)).isoformat() for i in range(105)
+        ]
+        eval_date = dates[-1]
+
+        def _days():
+            return [
+                {
+                    "date": day,
+                    "codes": codes,
+                    "ys": [0.01] * len(codes),
+                    "X": np.ones((len(codes), 1), dtype=np.float64),
+                    "names": ["raw_atc_x"],
+                }
+                for day in dates
+            ]
+
+        arms = {"oo": "R", "tc": "R", "oo_rank": "L", "tc_rank": "L"}
+        stock_bars = [{"code": code, "bars": [{}] * 40} for code in codes]
+        seen_codes = []
+
+        def _pick(day, **_kwargs):
+            seen_codes.append((day["date"], tuple(day["codes"])))
+            return {"empty": True, "reason": "synthetic"}
+
+        with mock.patch.object(rg, "_rebalance_arms", return_value=arms), mock.patch(
+            "core.universe.feature_sets.codes_for_feature_set", return_value=codes
+        ) as pool, mock.patch.object(rg, "_load_pool", return_value=stock_bars), mock.patch(
+            "core.research.rank_day_panels.build_rank_day_panels",
+            side_effect=[_days(), _days()],
+        ) as build, mock.patch.object(
+            rg, "_fit_return_model", return_value=("fit", object())
+        ), mock.patch.object(
+            rg, "_fit_rank_model", return_value=("fit", object())
+        ), mock.patch.object(
+            rg, "_predict_return", return_value=[]
+        ), mock.patch(
+            "core.research.oo_rank_lambdarank._predict_oo_rank_matrix",
+            side_effect=lambda _model, day: [0.0] * len(day["codes"]),
+        ), mock.patch.object(rg, "_pick_gated_top_n", side_effect=_pick):
+            out = rg._run_roll_gate(
+                lookback=100, holdout=1, folds=1, persist=False
+            )
+
+        self.assertTrue(out["success"], out)
+        self.assertEqual(out["params"]["universe"], "hs300")
+        pool.assert_called_once_with("hs300", fetch=False)
+        self.assertEqual(out["window"]["start"], eval_date)
+        self.assertEqual(out["window"]["end"], eval_date)
+        self.assertEqual(out["window"]["n_test_days"], 1)
+        self.assertEqual(build.call_count, 2)
+        self.assertEqual(len(seen_codes), 2)
+        expected = (eval_date, tuple(codes))
+        self.assertEqual(seen_codes, [expected, expected])
+        self.assertEqual(out["folds"][0]["tc_n_features"], 1)
+        self.assertEqual(out["folds"][0]["tc_n_raw_atc"], 1)
 
     def test_defaults_y_and_rank_max(self):
         from core.research.roll_gate import (
@@ -220,12 +336,16 @@ class TestRollGateHardening(unittest.TestCase):
 
     def test_arms_follow_rebalance_and_keep_gates(self):
         from core.research.roll_gate import (
+            DEFAULT_FOLDS,
+            DEFAULT_HOLDOUT,
             DEFAULT_RANK_MAX,
             DEFAULT_Y_MIN,
             _result_params,
             unsupported_roll_arms,
         )
 
+        self.assertEqual(DEFAULT_HOLDOUT, 1)
+        self.assertEqual(DEFAULT_FOLDS, 10)
         self.assertEqual(DEFAULT_Y_MIN, 0.3)
         self.assertEqual(DEFAULT_RANK_MAX, 6)
         arms = {"oo": "R", "tc": "R", "oo_rank": "L", "tc_rank": "L"}

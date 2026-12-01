@@ -57,6 +57,39 @@ class TestRankDayPanels(unittest.TestCase):
         )
         self.assertEqual(days[0]["codes"], codes)
 
+    def test_select_tau_day_panels_for_fold_uses_only_fit_dates(self):
+        from core.research.rank_day_panels import select_tau_day_panels_for_fold
+
+        names = ["raw_atc_train", "raw_atc_future"]
+        train = {
+            "date": "2024-01-01",
+            "X": np.array(
+                [[1.0, np.nan], [2.0, np.nan], [3.0, np.nan], [4.0, np.nan]]
+            ),
+            "names": names,
+        }
+        test = {
+            "date": "2024-01-02",
+            "X": np.array(
+                [[np.nan, 5.0], [np.nan, 6.0], [np.nan, 7.0], [np.nan, 8.0]]
+            ),
+            "names": names,
+        }
+        days = [train, test]
+
+        fold1 = select_tau_day_panels_for_fold(days, ["2024-01-01"])
+        self.assertEqual(fold1[0]["names"], ["raw_atc_train"])
+        self.assertEqual(fold1[1]["names"], ["raw_atc_train"])
+        self.assertEqual(fold1[1]["X"].shape, (4, 1))
+        self.assertEqual(days[0]["names"], names)
+        self.assertEqual(days[0]["X"].shape, (4, 2))
+
+        fold2 = select_tau_day_panels_for_fold(
+            days, ["2024-01-01", "2024-01-02"]
+        )
+        self.assertEqual(fold2[0]["names"], names)
+        self.assertEqual(fold2[1]["names"], names)
+
     def test_build_rank_day_panels_rejects_unknown_family(self):
         from core.research.rank_day_panels import build_rank_day_panels
 

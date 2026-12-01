@@ -12710,6 +12710,35 @@ button.quant-integrity-cell:hover,
   white-space: nowrap;
 }
 
+.quant-page .quant-rg-param {
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.quant-page .quant-rg-input {
+  box-sizing: border-box;
+  width: 2.65rem;
+  height: 1.55rem;
+  padding: 0 0.15rem;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+}
+
+.quant-page .quant-rg-input:focus {
+  border-color: var(--accent, #2563eb);
+  outline: 2px solid color-mix(in srgb, var(--accent, #2563eb) 18%, transparent);
+  outline-offset: 1px;
+}
+
+.quant-page .quant-rg-input:disabled {
+  opacity: 0.6;
+}
+
 .quant-page .quant-rg-k {
   color: var(--ink-3, var(--ink-2));
   font-weight: 500;

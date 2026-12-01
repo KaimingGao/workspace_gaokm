@@ -25,6 +25,7 @@ from web.schemas import (
     WeightSuggestRequest,
     YhatResidualShadowRequest,
     ResearchTaskRequest,
+    RollGateRequest,
 )
 
 router = APIRouter(tags=["quant"])
@@ -282,15 +283,17 @@ def quant_model_versions_purge_incomplete(
 
 
 @router.post("/api/quant/roll-gate")
-def quant_roll_gate() -> Dict[str, Any]:
-    """滚动验证：沪深300 lookback900 · holdout10×3 · ŷ>0.3% ∧ 名次<6 等权 · 模型跟调仓臂；后台 Job，不写模型。
+def quant_roll_gate(
+    body: RollGateRequest = Body(default_factory=RollGateRequest),
+) -> Dict[str, Any]:
+    """滚动验证：沪深300 walk-forward，Holdout 与验证轮数均可配 1～10；后台 Job，不写模型。
 
     轮询 ``GET /api/jobs/roll-gate?progress=1``；折表读 ``GET /api/quant/roll-gate/last``。
     """
     from core.research.roll_gate import start_roll_gate_job
 
     try:
-        return start_roll_gate_job()
+        return start_roll_gate_job(holdout=body.holdout, folds=body.folds)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 

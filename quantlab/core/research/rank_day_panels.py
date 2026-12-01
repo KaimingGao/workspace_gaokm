@@ -97,6 +97,23 @@ def group_day_clock_matrices(
     return out
 
 
+def _tau_fit_feature_names(
+    col_names: Sequence[str], raw_keys: Sequence[str]
+) -> List[str]:
+    from core.research.tc_model_compact import TAU_FIT_DROP_ALIASES, TAU_Z_FEATURES
+    from core.signal.factors.z_tc import Z_TC_MINUTE_KEYS
+
+    drop = set(Z_TC_MINUTE_KEYS) | set(TAU_FIT_DROP_ALIASES)
+    col_set = set(col_names)
+    feat_names = [k for k in TAU_Z_FEATURES if k not in drop and k in col_set]
+    seen = set(feat_names)
+    for key in raw_keys:
+        if key in col_set and key not in seen:
+            seen.add(key)
+            feat_names.append(str(key))
+    return feat_names
+
+
 def tau_compact_to_day_panels(
     X: np.ndarray,
     col_names: Sequence[str],
@@ -111,13 +128,7 @@ def tau_compact_to_day_panels(
     """``collect_tau_compact`` 矩阵 → 排序/定档日截面（入模列 + 按日/钟切）。"""
     from core.research.oo_rank_panel import group_day_matrices
     from core.research.panel_matrix import raw_atc_finite
-    from core.research.tc_model_compact import TAU_FIT_DROP_ALIASES, TAU_Z_FEATURES
-    from core.signal.factors.z_tc import Z_TC_MINUTE_KEYS
 
-    drop = set(Z_TC_MINUTE_KEYS) | set(TAU_FIT_DROP_ALIASES)
-    col_set = set(col_names)
-    feat_names = [k for k in TAU_Z_FEATURES if k not in drop and k in col_set]
-    seen = set(feat_names)
     fit_set = {str(d)[:10] for d in feature_dates}
     if fit_set:
         train_row_idx = [
@@ -125,10 +136,8 @@ def tau_compact_to_day_panels(
         ]
     else:
         train_row_idx = list(range(len(dates)))
-    for key in raw_atc_finite(X, col_names, train_row_idx):
-        if key not in seen:
-            seen.add(key)
-            feat_names.append(key)
+    raw_keys = raw_atc_finite(X, col_names, train_row_idx)
+    feat_names = _tau_fit_feature_names(col_names, raw_keys)
     col_index = {str(n): i for i, n in enumerate(col_names)}
     cols = [col_index[n] for n in feat_names if n in col_index]
     feat_names = [n for n in feat_names if n in col_index]
@@ -163,6 +172,51 @@ def tau_compact_to_day_panels(
         clocks,
         min_names=int(min_names),
     )
+
+
+def select_tau_day_panels_for_fold(
+    days: Sequence[Dict[str, Any]], fit_dates: Sequence[str]
+) -> List[Dict[str, Any]]:
+    """以完整日面板为特征超集，仅用本折训练日决定最终 TC 入模列。"""
+    from core.research.panel_matrix import raw_atc_finite
+
+    usable = []
+    names: List[str] = []
+    for day in days:
+        x = day.get("X")
+        if not isinstance(x, np.ndarray) or x.ndim != 2:
+            continue
+        day_names = [str(n) for n in (day.get("names") or [])]
+        if len(day_names) != int(x.shape[1]):
+            continue
+        if not names:
+            names = day_names
+        elif day_names != names:
+            raise ValueError("TC 日面板特征列不一致，无法逐折裁剪")
+        usable.append(day)
+    if not usable or not names:
+        return []
+
+    fit_set = {str(d)[:10] for d in fit_dates}
+    raw_seen = set()
+    for day in usable:
+        if str(day.get("date") or "")[:10] not in fit_set:
+            continue
+        x = np.asarray(day.get("X"), dtype=np.float64)
+        raw_seen.update(raw_atc_finite(x, names, range(int(x.shape[0]))))
+    raw_keys = [name for name in names if name in raw_seen]
+    feat_names = _tau_fit_feature_names(names, raw_keys)
+    col_index = {name: i for i, name in enumerate(names)}
+    cols = [col_index[name] for name in feat_names]
+
+    out: List[Dict[str, Any]] = []
+    for day in usable:
+        row = dict(day)
+        x = np.asarray(day.get("X"), dtype=np.float64)
+        row["X"] = np.ascontiguousarray(x[:, cols])
+        row["names"] = list(feat_names)
+        out.append(row)
+    return out
 
 
 def build_tau_day_panels(
@@ -322,6 +376,7 @@ __all__ = [
     "build_rank_day_panels",
     "build_tau_day_panels",
     "build_tau_open_day_panels",
+    "select_tau_day_panels_for_fold",
     "group_day_clock_matrices",
     "tau_compact_to_day_panels",
 ]

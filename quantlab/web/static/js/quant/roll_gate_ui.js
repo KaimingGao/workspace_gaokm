@@ -21,8 +21,10 @@ export function installRollGateUi(q) {
   const dayStrip = document.getElementById("quant-rg-day-strip");
   const daysHint = document.getElementById("quant-rg-days-hint");
   const section = document.getElementById("quant-section-roll-gate");
+  const holdoutEl = document.getElementById("quant-rg-holdout");
+  const foldsEl = document.getElementById("quant-rg-folds");
 
-  if (!chip || !msgEl || !btn || !section) {
+  if (!chip || !msgEl || !btn || !section || !holdoutEl || !foldsEl) {
     return { refresh: async () => {}, start: async () => {} };
   }
 
@@ -89,7 +91,23 @@ export function installRollGateUi(q) {
   function setBusy(on) {
     busy = !!on;
     btn.disabled = busy;
+    holdoutEl.disabled = busy;
+    foldsEl.disabled = busy;
     section.classList.toggle("is-busy", busy);
+  }
+
+  function readRunParams() {
+    const holdout = Number(holdoutEl.value);
+    const folds = Number(foldsEl.value);
+    const valid = (n) => Number.isInteger(n) && n >= 1 && n <= 10;
+    if (!valid(holdout) || !valid(folds)) {
+      const invalidEl = valid(holdout) ? foldsEl : holdoutEl;
+      setStatus("error", "参数无效", "Holdout 与验证轮数均需为 1–10 的整数");
+      invalidEl.focus();
+      invalidEl.reportValidity();
+      return null;
+    }
+    return { holdout, folds };
   }
 
   function parseRgPhase(message, cur, tot) {
@@ -392,7 +410,7 @@ export function installRollGateUi(q) {
     if (win.start && win.end) bits.push(`${win.start} → ${win.end}`);
     if (win.n_test_days != null) bits.push(`${win.n_test_days} 决策日`);
     if (win.n_pool != null) bits.push(`沪深300 ${win.n_pool}`);
-    bits.push(`折 ${folds.length}/${params.folds || 3}`);
+    bits.push(`折 ${folds.length}/${params.folds || 10}`);
     if (doc.partial) bits.push("部分结果");
     windowEl.hidden = !bits.length;
     windowEl.innerHTML = bits
@@ -509,7 +527,7 @@ export function installRollGateUi(q) {
     const folds = Array.isArray(doc?.folds) ? doc.folds : [];
     if (!folds.length) {
       foldHost.innerHTML =
-        '<p class="quant-empty muted">尚未跑折。点「运行」启动沪深300 walk-forward（LB900 · HO10×3）。</p>';
+        '<p class="quant-empty muted">尚未跑折。点「运行」按当前 Holdout 与验证轮数启动沪深300 walk-forward。</p>';
       return;
     }
     const rows = folds
@@ -900,7 +918,7 @@ export function installRollGateUi(q) {
           job?.message || prog?.progress?.message || "运行中…"
         );
         const fold = Number(job?.current || prog?.progress?.fold || 0);
-        const folds = Number(job?.total || prog?.progress?.folds || 3);
+        const folds = Number(job?.total || prog?.progress?.folds || 10);
         setBusy(true);
         setStatus(
           "busy",
@@ -1041,6 +1059,8 @@ export function installRollGateUi(q) {
       setStatus("warn", "运行中", "请等待当前任务结束");
       return null;
     }
+    const params = readRunParams();
+    if (!params) return null;
     setBusy(true);
     pollFailStreak = 0;
     lastDoc = null;
@@ -1052,13 +1072,17 @@ export function installRollGateUi(q) {
       status: "running",
       pct: 0,
       current: 0,
-      total: 3,
+      total: params.folds,
       message: "排队中…",
     });
     try {
       const { ok, data, error } = await apiFetch(
         "/api/quant/roll-gate",
-        { method: "POST" }
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(params),
+        }
       );
       if (!ok || !data || data.success === false) {
         setBusy(false);
@@ -1073,7 +1097,7 @@ export function installRollGateUi(q) {
       if (data.reused) {
         setStatus("busy", "已有任务", "复用运行中的滚动验证");
       } else {
-        setStatus("busy", "fold 0/3", "拉沪深300日线…");
+        setStatus("busy", `fold 0/${params.folds}`, "拉沪深300日线…");
       }
       startPoll();
       return data;

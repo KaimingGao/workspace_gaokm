@@ -39,6 +39,7 @@ from web.schemas.watching import (
 )
 
 from web.schemas.research import (
+    RollGateRequest,
     CrossSectionRequest,
     ExprEvalRequest,
     FactorExperimentRequest,
@@ -109,6 +110,7 @@ __all__ = [
     "WatchingSyncPaper",
     "WatchingFile",
     "WatchingMaxSize",
+    "RollGateRequest",
     "CrossSectionRequest",
     "ExprEvalRequest",
     "FactorExperimentRequest",

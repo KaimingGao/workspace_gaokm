@@ -1,6 +1,6 @@
 """滚动验证（研究枢纽）：沪深300 walk-forward，ŷ>0.3% 且名次<6，不写模型。
 
-宇宙 = 沪深300成分，不用大池（股票分档已下线，不再切 A 档）。
+宇宙 = 当前沪深300成分固定池，贯穿全部训练与评测日期，不用大池（股票分档已下线，不再切 A 档）。
 模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
 ``fit_oo_ridge_matrix``，ŷ_τc 同 ``fit_keepall_ridge_matrix``），Arm·L 用 LightGBM。
 排序头 Arm·L 用 LambdaMART，Arm·R 用日内稠密名次的 Ridge。每折在 fit_end 前重训。
@@ -8,7 +8,7 @@
 且 τc 当天名次 < rank_max（开盘钟）。按名次最多取 top_n。
 名次 1 = 排序分最高。有仓日收益 = 入选等权均值；命中 = 等权收益 > 0。
 
-默认 lookback=900、holdout=10、folds=3、y_min=0.3、rank_max=6、top_n=10。
+默认 lookback=900、holdout=1、folds=10、y_min=0.3、rank_max=6、top_n=10。
 API / Job wire：``roll-gate``；落盘 ``roll_gate_last.json`` / ``jobs/roll_gate.json``。
 """
 
@@ -53,8 +53,8 @@ def _abandon_open_roll_gate() -> None:
 atexit.register(_abandon_open_roll_gate)
 
 DEFAULT_LOOKBACK = 900
-DEFAULT_HOLDOUT = 10
-DEFAULT_FOLDS = 3
+DEFAULT_HOLDOUT = 1
+DEFAULT_FOLDS = 10
 DEFAULT_Y_MIN = 0.3  # 百分点：回归头 ŷ > 0.3%
 DEFAULT_RANK_MAX = 6  # 当天名次，1=最高；须 < 6
 DEFAULT_TOP_N = 10  # 过闸后按名次最多取 N；名次<6 时至多 5 只
@@ -150,17 +150,21 @@ def persist_last(doc: Dict[str, Any]) -> str:
 
 
 def _pool_codes() -> List[str]:
-    """滚动验证宇宙：沪深300成分。不用当前观察池（大池）。"""
+    """滚动验证宇宙：当前沪深300成分，固定贯穿全部历史窗口。"""
     from core.universe.feature_sets import codes_for_feature_set
 
     return codes_for_feature_set("hs300", fetch=False)
 
 
 def _load_pool(lookback: int, codes: Optional[Sequence[str]] = None) -> List[dict]:
-    """拉沪深300日线。"""
+    """拉当前沪深300固定池日线。"""
     from core.data.facade import get_bars_batch
 
-    watch = [str(c).strip() for c in (codes if codes is not None else _pool_codes()) if str(c).strip()]
+    watch = [
+        str(c).strip()
+        for c in (codes if codes is not None else _pool_codes())
+        if str(c).strip()
+    ]
     if not watch:
         return []
     packs = get_bars_batch(watch, limit=int(lookback))
@@ -737,13 +741,16 @@ def _run_roll_gate(
     job_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     from core.research.oo_rank_lambdarank import _predict_oo_rank_matrix
-    from core.research.rank_day_panels import build_rank_day_panels
+    from core.research.rank_day_panels import (
+        build_rank_day_panels,
+        select_tau_day_panels_for_fold,
+    )
 
     from core.data.policy import BARS_DAILY_LOOKBACK
 
     lb = max(100, min(int(BARS_DAILY_LOOKBACK), int(lookback or DEFAULT_LOOKBACK)))
-    hold_n = max(1, min(30, int(holdout or DEFAULT_HOLDOUT)))
-    n_folds = max(1, min(20, int(folds or DEFAULT_FOLDS)))
+    hold_n = max(1, min(10, int(holdout if holdout is not None else DEFAULT_HOLDOUT)))
+    n_folds = max(1, min(10, int(folds if folds is not None else DEFAULT_FOLDS)))
     try:
         y_min = float(y_min if y_min is not None else DEFAULT_Y_MIN)
     except (TypeError, ValueError):
@@ -810,13 +817,10 @@ def _run_roll_gate(
             except Exception:  # noqa: BLE001
                 logger.debug("roll_gate progress_cb failed", exc_info=True)
 
-    _emit(0, n_folds, "拉沪深300日线…")
+    _emit(0, n_folds, "拉当前沪深300固定池日线…")
     pool_codes = _pool_codes()
     if not pool_codes:
-        out = {
-            "success": False,
-            "error": "沪深300成分未就绪",
-        }
+        out = {"success": False, "error": "沪深300成分未就绪"}
         _set_progress(status="failed", message=out["error"])
         return out
     stock_bars = _load_pool(need, pool_codes)
@@ -833,14 +837,14 @@ def _run_roll_gate(
         stock_bars, family="oo_rank", horizon_days=1, excess_mode="none"
     )
     _emit(0, n_folds, "建 τc 日面板…")
-    tc_days = build_rank_day_panels(
+    tc_panel_days = build_rank_day_panels(
         stock_bars,
         family="tc",
         head="y_tc",
         cache_head="tc_roll_gate",
     )
     oo_by = {str(d.get("date") or "")[:10]: d for d in oo_days}
-    tc_by = {str(d.get("date") or "")[:10]: d for d in tc_days}
+    tc_by = {str(d.get("date") or "")[:10]: d for d in tc_panel_days}
     common = sorted(set(oo_by) & set(tc_by))
     need_test = hold_n * n_folds
     if len(common) < lb + need_test + 2:
@@ -864,13 +868,15 @@ def _run_roll_gate(
         try:
             fit_end = _train_cutoff(cal, eval_start, embargo=1)
         except ValueError:
-            fold_rows.append(
-                {"fold": fi + 1, "ok": False, "error": "缺少训练切点", "eval_start": eval_start}
-            )
-            continue
+            fit_end = ""
         if not fit_end:
             fold_rows.append(
-                {"fold": fi + 1, "ok": False, "error": "缺少训练切点", "eval_start": eval_start}
+                {
+                    "fold": fi + 1,
+                    "ok": False,
+                    "error": "缺少训练切点",
+                    "eval_start": eval_start,
+                }
             )
             continue
         train_dates = _rolling_train_dates(cal, fit_end, lb)
@@ -887,6 +893,12 @@ def _run_roll_gate(
             continue
 
         t0 = time.time()
+        fold_dates = sorted(train_dates | set(seg))
+        tc_fold_days = select_tau_day_panels_for_fold(
+            [tc_by[d] for d in fold_dates], sorted(train_dates)
+        )
+        tc_fold_by = {str(d.get("date") or "")[:10]: d for d in tc_fold_days}
+        tc_fold_names = list(tc_fold_days[0].get("names") or []) if tc_fold_days else []
         oo_be = _return_backend(arms.get("oo") or "")
         tc_be = _return_backend(arms.get("tc") or "")
         oo_rk_be = _rank_backend(arms.get("oo_rank") or "")
@@ -913,7 +925,7 @@ def _run_roll_gate(
             f"fold {fi + 1}/{n_folds} 拟合 {_return_fit_label('tc', tc_be)}…",
         )
         tc_be_fit, tc_m = _fit_return_model(
-            tc_days, train_dates, head="tc", arm=arms.get("tc") or "", fit_end=fit_end
+            tc_fold_days, train_dates, head="tc", arm=arms.get("tc") or "", fit_end=fit_end
         )
         _emit(
             fi + 1,
@@ -921,7 +933,7 @@ def _run_roll_gate(
             f"fold {fi + 1}/{n_folds} 拟合 {_rank_fit_label('tc', tc_rk_be)}…",
         )
         tc_rk_fit, tc_rk = _fit_rank_model(
-            tc_days, train_dates, arm=arms.get("tc_rank") or ""
+            tc_fold_days, train_dates, arm=arms.get("tc_rank") or ""
         )
         if not oo_be_fit or not oo_rk_fit or not tc_be_fit or not tc_rk_fit:
             fold_rows.append(
@@ -943,7 +955,7 @@ def _run_roll_gate(
         tc_day_rows: List[dict] = []
         for date in seg:
             od = oo_by.get(date)
-            td = tc_by.get(date)
+            td = tc_fold_by.get(date)
             base = {"date": date, "fold": fi + 1}
             if od is None:
                 oo_day_rows.append({**base, "empty": True, "reason": "no_day"})
@@ -993,6 +1005,10 @@ def _run_roll_gate(
             "eval_end": seg[-1],
             "fit_end": fit_end,
             "ok": True,
+            "tc_n_features": len(tc_fold_names),
+            "tc_n_raw_atc": sum(
+                str(name).startswith("raw_atc_") for name in tc_fold_names
+            ),
             "elapsed_s": round(time.time() - t0, 1),
             "oo": _arm_stats(oo_day_rows),
             "tc": _arm_stats(tc_day_rows),
@@ -1074,7 +1090,7 @@ def _run_roll_gate(
         "folds": fold_rows,
         "summary": summary,
         "finished_at": datetime.now(timezone.utc).isoformat(),
-        "note": "沪深300宇宙；每折按调仓当前臂重训；门槛 ŷ>0.3% ∧ 名次<6；空仓不计命中分母；不写模型/不入库",
+        "note": "当前沪深300成分固定池；τc特征按折内训练期筛选；每折按调仓当前臂重训；门槛 ŷ>0.3% ∧ 名次<6；空仓不计命中分母；不写模型/不入库",
     }
     if run_id:
         doc["job_id"] = run_id
@@ -1103,7 +1119,7 @@ def start_roll_gate_job(
     from core.job_progress import roll_gate_job
 
     roll_gate_job.reclaim_if_stale()
-    n_folds = max(1, min(20, int(folds or DEFAULT_FOLDS)))
+    n_folds = max(1, min(10, int(folds if folds is not None else DEFAULT_FOLDS)))
     job_id, started_or_running = roll_gate_job.try_start(
         kind="roll-gate",
         total=n_folds,
