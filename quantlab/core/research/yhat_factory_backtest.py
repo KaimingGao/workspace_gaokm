@@ -1589,7 +1589,12 @@ def _predict_matrix(bundle: Mapping[str, Any], X: np.ndarray, seq, gap) -> np.nd
         if not loaded.get("success") or not text:
             raise ValueError(loaded.get("error") or "权重不存在")
         booster = lgb.Booster(model_str=text)
-        return np.asarray(booster.predict(X), dtype=np.float64).reshape(-1)
+        from core.research.horizon_lgb import resolve_lgb_num_threads
+
+        return np.asarray(
+            booster.predict(X, num_threads=resolve_lgb_num_threads()),
+            dtype=np.float64,
+        ).reshape(-1)
     if backend == "ridge":
         from core.research.yhat_factory_weights import load_factory_weights
         from core.research.yhat_ridge import predict_ridge

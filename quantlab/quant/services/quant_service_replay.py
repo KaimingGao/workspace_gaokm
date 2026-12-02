@@ -825,6 +825,11 @@ class QuantReplayMixin:
                 progress_cb=progress_cb,
                 job_alive_cb=job_alive_cb,
             ),
+            subprocess_spec={
+                "task": "method",
+                "method": "fit_return_score_model",
+                "params": call_kw,
+            },
         )
 
     def promote_return_score_model(

@@ -9,6 +9,20 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+# LightGBM 4.7 的 num_threads 是进程级全局量：同一进程里 1 与 8 混用会触发
+# PushDataToMultiValBin 越界（SIGSEGV）。Web 进程只做推理，统一钉 1；
+# 训练/滚动验证交给 core.research.fit_runner 子进程。
+for _k, _v in (
+    ("OMP_NUM_THREADS", "1"),
+    ("MKL_NUM_THREADS", "1"),
+    ("OPENBLAS_NUM_THREADS", "1"),
+    ("HORIZON_LGB_NUM_THREADS", "1"),
+    ("KMP_DUPLICATE_LIB_OK", "TRUE"),
+    # 拟合任务默认走子进程；设 0 可回退到线程实现
+    ("QUANTLAB_FIT_SUBPROCESS", "1"),
+):
+    os.environ.setdefault(_k, _v)
+
 from core.libomp_pin import pin_lightgbm_libomp
 
 pin_lightgbm_libomp(ROOT)

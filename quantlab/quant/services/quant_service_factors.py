@@ -381,6 +381,97 @@ def commit_research_after_fit(
     return out
 
 
+def _fit_keep_log(kind: str) -> bool:
+    kind_s = str(kind or "")
+    return kind_s.startswith("yhat-ht-") or kind_s in {
+        "t30_lgb",
+        "t45_lgb",
+        "t60_lgb",
+        "t75_lgb",
+        "t90_lgb",
+    }
+
+
+def _start_fit_subprocess_worker(
+    *,
+    slot: Any,
+    kind: str,
+    job_id: str,
+    job_total: int,
+    spec: Dict[str, Any],
+) -> None:
+    """父进程只轮询子进程进度；训练崩溃不会带走 Web。"""
+    import time
+
+    from core.research import fit_runner as fr
+
+    keep_log = _fit_keep_log(kind)
+
+    def _worker() -> None:
+        try:
+            proc = fr.spawn_fit_job(spec)
+        except OSError as exc:
+            slot.finish(error=f"无法启动拟合进程：{exc}", job_id=job_id)
+            fr.cleanup_fit_job(spec, keep_log=True)
+            return
+        cancel_at = None
+        try:
+            while True:
+                progress = fr.read_progress(spec)
+                if isinstance(progress, dict):
+                    cur = int(progress.get("current") or 0)
+                    tot = max(int(progress.get("total") or 0), int(job_total))
+                    msg = str(progress.get("message") or "")
+                    slot.update(
+                        current=max(0, cur),
+                        total=max(1, tot),
+                        message=msg,
+                        job_id=job_id,
+                        log_line=msg if keep_log else None,
+                    )
+                if slot.is_cancel_requested():
+                    if cancel_at is None:
+                        cancel_at = time.time()
+                        fr.request_cancel(spec)
+                    elif time.time() - cancel_at > 5.0:
+                        fr.terminate_fit_job(proc)
+                rc = proc.poll()
+                if rc is not None:
+                    break
+                if not slot.touch(job_id=job_id):
+                    # 槽已被新任务接替：停掉旧子进程，避免孤儿
+                    fr.request_cancel(spec)
+                    fr.terminate_fit_job(proc)
+                    break
+                time.sleep(2.0)
+        finally:
+            rc = proc.poll()
+            if rc is None:
+                fr.terminate_fit_job(proc)
+                rc = proc.poll()
+        result = fr.read_result(spec)
+        if rc == 0 and isinstance(result, dict) and result.get("success"):
+            slot.update(
+                current=job_total, total=job_total, message="完成", job_id=job_id
+            )
+            slot.finish(result=result, job_id=job_id)
+            fr.cleanup_fit_job(spec)
+        elif rc == 0 and isinstance(result, dict):
+            slot.finish(
+                error=str(result.get("error") or "拟合失败"),
+                result=result,
+                job_id=job_id,
+            )
+            fr.cleanup_fit_job(spec, keep_log=True)
+        else:
+            slot.finish(error=fr.exit_error_text(spec, rc), job_id=job_id)
+            fr.cleanup_fit_job(spec, keep_log=True)
+
+    import threading
+
+    threading.Thread(target=_worker, name=f"{kind}-proc-{job_id}", daemon=True).start()
+
+
 def _start_ridge_fit_job(
     *,
     slot: Any,
@@ -389,11 +480,13 @@ def _start_ridge_fit_job(
     worker_fn: Any,
     watching_limit: int = MODEL_FIT_MAX_SIZE,
     job_params: Optional[Dict[str, Any]] = None,
+    subprocess_spec: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Ridge 拟合入队：立刻返回 ``background=true``，心跳防 5min 误杀。
 
     ``worker_fn`` 若接受 ``progress_cb`` 关键字，会收到 ``(cur, tot, msg)`` 刷新槽位。
     ``job_params``：写入槽位 ``job.params``（如 Horizon·T ``train_stage``），供轮询读。
+    ``subprocess_spec``：``QUANTLAB_FIT_SUBPROCESS=1`` 时改在子进程拟合（Web 只推理）。
     """
     import inspect
     import threading
@@ -423,6 +516,40 @@ def _start_ridge_fit_job(
         message=message,
         params=job_params if isinstance(job_params, dict) else None,
     )
+
+    if isinstance(subprocess_spec, dict) and subprocess_spec:
+        from core.research import fit_runner as fr
+
+        if fr.fit_subprocess_enabled():
+            try:
+                spec = fr.prepare_fit_job(
+                    kind,
+                    job_id,
+                    task=str(subprocess_spec.get("task") or "method"),
+                    method=subprocess_spec.get("method"),
+                    params=subprocess_spec.get("params"),
+                    commit=subprocess_spec.get("commit"),
+                    note=str(subprocess_spec.get("note") or ""),
+                )
+            except (TypeError, ValueError, OSError) as exc:
+                logger.debug(
+                    "fit subprocess spec unusable, fallback to thread: %s", exc
+                )
+                spec = None
+            if spec is not None:
+                _start_fit_subprocess_worker(
+                    slot=slot,
+                    kind=kind,
+                    job_id=job_id,
+                    job_total=job_total,
+                    spec=spec,
+                )
+                return {
+                    "ok": True,
+                    "success": True,
+                    "background": True,
+                    "job": slot.get(),
+                }
 
     def _progress(cur: int = 0, tot: int = 0, msg: str = "") -> None:
         # 阶段文案常传 tot=1；面板批进度才抬高 total。勿把进度条总长压扁。
@@ -1219,6 +1346,11 @@ class QuantFactorMixin:
                 progress_cb=progress_cb,
                 job_alive_cb=job_alive_cb,
             ),
+            subprocess_spec={
+                "task": "method",
+                "method": "run_tau_lgb_experiment",
+                "params": kwargs,
+            },
         )
 
 
@@ -1728,6 +1860,13 @@ class QuantFactorMixin:
             message="ŷ_oo_rank 拟合中…",
             watching_limit=int(watching_limit or WATCHING_MAX_SIZE),
             worker_fn=_worker,
+            subprocess_spec={
+                "task": "method",
+                "method": "run_oo_rank_experiment",
+                "params": kwargs,
+                "commit": "oo_rank" if commit_research else "",
+                "note": note or "",
+            },
         )
 
     @records_experiment("tc_rank")
@@ -2121,6 +2260,13 @@ class QuantFactorMixin:
             message="ŷ_τc_rank 拟合中…",
             watching_limit=int(watching_limit or WATCHING_MAX_SIZE),
             worker_fn=_worker,
+            subprocess_spec={
+                "task": "method",
+                "method": "run_tc_rank_experiment",
+                "params": kwargs,
+                "commit": "tc_rank" if commit_research else "",
+                "note": note or "",
+            },
         )
 
 
@@ -3231,6 +3377,11 @@ class QuantFactorMixin:
                 progress_cb=progress_cb,
                 job_alive_cb=job_alive_cb,
             ),
+            subprocess_spec={
+                "task": "method",
+                "method": f"run_{horizon}_lgb_experiment",
+                "params": kwargs,
+            },
         )
 
     @records_experiment("t30_lgb")
@@ -3413,6 +3564,11 @@ class QuantFactorMixin:
                 progress_cb=progress_cb,
                 job_alive_cb=job_alive_cb,
             ),
+            subprocess_spec={
+                "task": "method",
+                "method": "run_yhat_ht_experiment",
+                "params": {**kwargs, "head": horizon},
+            },
         )
 
     @consume_materialized

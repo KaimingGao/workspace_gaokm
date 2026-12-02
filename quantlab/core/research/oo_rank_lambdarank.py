@@ -48,6 +48,19 @@ DEFAULT_GATE_STRONG_N = 100
 DEFAULT_GATE_MIN_DAYS = 3
 DEFAULT_GATE_WINSOR = 0.1
 DEFAULT_HOLDOUT_TRADING_DAYS_OO_RANK = 20
+
+# 进程内 LightGBM 线程数只取一次：train 与 predict 必须同值，否则 4.7 的
+# LGBM_DEFAULT_NUM_THREADS 会被来回改写，触发 PushDataToMultiValBin 越界。
+_LAMBDARANK_THREADS: Optional[int] = None
+
+
+def lambdarank_num_threads() -> int:
+    global _LAMBDARANK_THREADS
+    if _LAMBDARANK_THREADS is None:
+        from core.research.horizon_lgb import resolve_lgb_num_threads
+
+        _LAMBDARANK_THREADS = resolve_lgb_num_threads()
+    return _LAMBDARANK_THREADS
 # 损失 truncation：前 30 名。短于 30 时名次闸外的票缺少被换上来的梯度。
 LAMBDARANK_TRUNCATION_LEVEL = 30
 # 截面 z 软裁剪：少切 GAP / 波动极端叶子；旧包无 z_clip 字段则推理不裁
@@ -1200,7 +1213,7 @@ def fit_lambdarank(
         "min_data_in_leaf": int(min_child_samples),
         "lambda_l2": lam,
         "seed": 42,
-        "num_threads": 1,
+        "num_threads": lambdarank_num_threads(),
         "verbose": -1,
     }
     if trunc > 0:
@@ -1347,7 +1360,7 @@ def _predict_rows_lightgbm(
         if clip > 0.0:
             arr = _apply_z_clip(arr, clip)
         try:
-            pred = booster.predict(arr)
+            pred = booster.predict(arr, num_threads=lambdarank_num_threads())
             out.append(round(float(pred[0]), 6) if pred.size else None)
         except Exception:  # noqa: BLE001
             out.append(None)
@@ -1465,7 +1478,7 @@ def _predict_oo_rank_matrix(
     try:
         text = _b64.b64decode(b64.encode("ascii")).decode("utf-8")
         booster = lgb.Booster(model_str=text)
-        pred = booster.predict(z)
+        pred = booster.predict(z, num_threads=lambdarank_num_threads())
     except Exception:  # noqa: BLE001
         return [None] * n
     return [round(float(v), 6) for v in pred]
@@ -1641,7 +1654,12 @@ def _explain_oo_rank_lambdarank_rows(
         imputed.append(flags)
 
     try:
-        contrib = np.asarray(booster.predict(mat, pred_contrib=True), dtype=np.float64)
+        contrib = np.asarray(
+            booster.predict(
+                mat, pred_contrib=True, num_threads=lambdarank_num_threads()
+            ),
+            dtype=np.float64,
+        )
     except Exception:  # noqa: BLE001
         logger.debug("oo_rank lambdarank pred_contrib failed", exc_info=True)
         return [None] * n

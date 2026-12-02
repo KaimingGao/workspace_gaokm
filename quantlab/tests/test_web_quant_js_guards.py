@@ -4352,13 +4352,16 @@ class TestWebQuantJsGuards(unittest.TestCase):
             self.assertNotIn("dashboard-section-desc", chunk)
             self.assertNotIn("quant-section-desc", chunk)
         self.assertIn("quant-rg-protocol", panel)
-        for input_id, default in (("quant-rg-holdout", "1"), ("quant-rg-folds", "10")):
+        for input_id, default, maxv in (
+            ("quant-rg-holdout", "1", "10"),
+            ("quant-rg-folds", "10", "30"),
+        ):
             match = re.search(rf'<input[^>]*id="{input_id}"[^>]*>', panel)
             self.assertIsNotNone(match, input_id)
             tag = match.group(0)
             self.assertIn('type="number"', tag)
             self.assertIn('min="1"', tag)
-            self.assertIn('max="10"', tag)
+            self.assertIn(f'max="{maxv}"', tag)
             self.assertIn('step="1"', tag)
             self.assertIn(f'value="{default}"', tag)
         self.assertIn(">沪深300</span>", panel)
@@ -4367,7 +4370,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("quant-section-research-universe", panel)
         self.assertNotIn(">全池</span>", panel[panel.find('id="quant-section-roll-gate"') : panel.find('id="quant-rg-run"')])
         self.assertIn('id="quant-rg-run" class="dialog-btn primary"', panel)
-        self.assertIn("ŷ&gt;0.3% ∧ rank&lt;6", panel)
+        self.assertIn("ŷ&gt;0.1% ∧ rank&lt;6", panel)
         self.assertNotIn("ŷ&gt;0.5% ∧ rank_score&gt;0.5 · top_n=10", panel)
         self.assertNotIn("ŷ&gt;0.2% ∧ rank_score&gt;0.3", panel)
         self.assertIn('id="quant-rg-ran"', panel)
@@ -4395,7 +4398,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("沪深300 walk-forward", rg_js)
         self.assertNotIn("观察池 walk-forward", rg_js)
         self.assertIn(
-            "Walk-forward · ŷ>0.3% ∧ rank<6 · 不入库",
+            "Walk-forward · ŷ>0.1% ∧ rank<6",
             rg_js,
         )
         self.assertNotIn("rank_score>0.3", rg_js)

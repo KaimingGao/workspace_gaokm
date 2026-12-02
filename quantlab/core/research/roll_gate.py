@@ -1,4 +1,4 @@
-"""滚动验证（研究枢纽）：沪深300 walk-forward，ŷ>0.3% 且名次<6，不写模型。
+"""滚动验证（研究枢纽）：沪深300 walk-forward。
 
 宇宙 = 当前沪深300成分固定池，贯穿全部训练与评测日期，不用大池（股票分档已下线，不再切 A 档）。
 模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
@@ -8,7 +8,7 @@
 且 τc 当天名次 < rank_max（开盘钟）。按名次最多取 top_n。
 名次 1 = 排序分最高。有仓日收益 = 入选等权均值；命中 = 等权收益 > 0。
 
-默认 lookback=900、holdout=1、folds=10、y_min=0.3、rank_max=6、top_n=10。
+默认 lookback=900、holdout=1、folds=10、y_min=0.1、rank_max=6、top_n=10。
 API / Job wire：``roll-gate``；落盘 ``roll_gate_last.json`` / ``jobs/roll_gate.json``。
 """
 
@@ -52,10 +52,10 @@ def _abandon_open_roll_gate() -> None:
 
 atexit.register(_abandon_open_roll_gate)
 
-DEFAULT_LOOKBACK = 900
+DEFAULT_LOOKBACK = 300
 DEFAULT_HOLDOUT = 1
 DEFAULT_FOLDS = 10
-DEFAULT_Y_MIN = 0.3  # 百分点：回归头 ŷ > 0.3%
+DEFAULT_Y_MIN = 0.1  # 百分点：回归头 ŷ > 0.1%
 DEFAULT_RANK_MAX = 6  # 当天名次，1=最高；须 < 6
 DEFAULT_TOP_N = 10  # 过闸后按名次最多取 N；名次<6 时至多 5 只
 
@@ -750,7 +750,7 @@ def _run_roll_gate(
 
     lb = max(100, min(int(BARS_DAILY_LOOKBACK), int(lookback or DEFAULT_LOOKBACK)))
     hold_n = max(1, min(10, int(holdout if holdout is not None else DEFAULT_HOLDOUT)))
-    n_folds = max(1, min(10, int(folds if folds is not None else DEFAULT_FOLDS)))
+    n_folds = max(1, min(30, int(folds if folds is not None else DEFAULT_FOLDS)))
     try:
         y_min = float(y_min if y_min is not None else DEFAULT_Y_MIN)
     except (TypeError, ValueError):
@@ -1090,7 +1090,6 @@ def _run_roll_gate(
         "folds": fold_rows,
         "summary": summary,
         "finished_at": datetime.now(timezone.utc).isoformat(),
-        "note": "当前沪深300成分固定池；τc特征按折内训练期筛选；每折按调仓当前臂重训；门槛 ŷ>0.3% ∧ 名次<6；空仓不计命中分母；不写模型/不入库",
     }
     if run_id:
         doc["job_id"] = run_id
@@ -1115,11 +1114,10 @@ def start_roll_gate_job(
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
 ) -> Dict[str, Any]:
-    """后台开槽跑；返回 job 快照。"""
     from core.job_progress import roll_gate_job
 
     roll_gate_job.reclaim_if_stale()
-    n_folds = max(1, min(10, int(folds if folds is not None else DEFAULT_FOLDS)))
+    n_folds = max(1, min(30, int(folds if folds is not None else DEFAULT_FOLDS)))
     job_id, started_or_running = roll_gate_job.try_start(
         kind="roll-gate",
         total=n_folds,
@@ -1143,6 +1141,143 @@ def start_roll_gate_job(
         partial=None,
         job_id=job_id,
     )
+
+    def _start_subprocess() -> bool:
+        """Web 进程只轮询；训练在独立进程跑，SIGSEGV 不会带走服务。"""
+        from core.research import fit_runner as fr
+
+        if not fr.fit_subprocess_enabled():
+            return False
+        try:
+            spec = fr.prepare_fit_job(
+                "roll-gate",
+                job_id,
+                task="roll_gate",
+                params={
+                    "lookback": int(lookback),
+                    "holdout": int(holdout),
+                    "folds": int(folds),
+                    "y_min": float(y_min),
+                    "rank_max": int(rank_max),
+                    "top_n": int(top_n),
+                },
+            )
+        except (TypeError, ValueError, OSError) as exc:
+            logger.debug("roll_gate subprocess spec unusable: %s", exc)
+            return False
+
+        def _proc_worker() -> None:
+            try:
+                proc = fr.spawn_fit_job(spec)
+            except OSError as exc:
+                err = f"无法启动滚动验证子进程：{exc}"
+                _set_progress(status="failed", message=err, job_id=job_id)
+                roll_gate_job.finish(error=err, job_id=job_id)
+                fr.cleanup_fit_job(spec, keep_log=True)
+                return
+            cancel_at = None
+            last_mtime = None
+            try:
+                while True:
+                    prog = fr.read_progress(spec)
+                    if isinstance(prog, dict):
+                        cur = int(prog.get("current") or 0)
+                        tot = max(1, int(prog.get("total") or n_folds))
+                        msg = str(prog.get("message") or "")
+                        _set_progress(
+                            status="running",
+                            message=msg,
+                            fold=cur,
+                            folds=tot,
+                            job_id=job_id,
+                        )
+                        try:
+                            roll_gate_job.update(
+                                current=cur,
+                                total=tot,
+                                pct=100.0 * float(cur) / float(max(1, tot)),
+                                message=msg,
+                                job_id=job_id,
+                            )
+                        except Exception:  # noqa: BLE001
+                            logger.debug(
+                                "roll_gate job update failed", exc_info=True
+                            )
+                    # 子进程每折落盘的 partial 不跨进程；按 mtime 回填 Web 内存，
+                    # 否则 /progress 的 partial 永远为空，折表不会自动更新。
+                    try:
+                        mtime = os.path.getmtime(last_path())
+                    except OSError:
+                        mtime = None
+                    if mtime is not None and mtime != last_mtime:
+                        last_mtime = mtime
+                        doc = load_last()
+                        if (
+                            isinstance(doc, dict)
+                            and str(doc.get("job_id") or "") == str(job_id)
+                        ):
+                            _set_progress(partial=doc)
+                    if roll_gate_job.is_cancel_requested():
+                        if cancel_at is None:
+                            cancel_at = time.time()
+                            fr.request_cancel(spec)
+                        elif time.time() - cancel_at > 5.0:
+                            fr.terminate_fit_job(proc)
+                    rc = proc.poll()
+                    if rc is not None:
+                        break
+                    if not roll_gate_job.touch(job_id=job_id):
+                        fr.request_cancel(spec)
+                        fr.terminate_fit_job(proc)
+                        break
+                    time.sleep(2.0)
+            finally:
+                rc = proc.poll()
+                if rc is None:
+                    fr.terminate_fit_job(proc)
+                    rc = proc.poll()
+            result = fr.read_result(spec)
+            if rc == 0 and isinstance(result, dict):
+                if result.get("success"):
+                    _set_progress(
+                        status="done",
+                        message="完成",
+                        fold=n_folds,
+                        folds=n_folds,
+                        partial=result,
+                        job_id=job_id,
+                    )
+                    try:
+                        roll_gate_job.update(
+                            message="滚动验证完成", job_id=job_id
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+                    roll_gate_job.finish(result=result, job_id=job_id)
+                else:
+                    err = str(result.get("error") or "failed")
+                    _set_progress(status="failed", message=err, job_id=job_id)
+                    roll_gate_job.finish(error=err, job_id=job_id)
+                fr.cleanup_fit_job(spec)
+                return
+            err = fr.exit_error_text(spec, rc)
+            _set_progress(status="failed", message=err, job_id=job_id)
+            roll_gate_job.finish(error=err, job_id=job_id)
+            fr.cleanup_fit_job(spec, keep_log=True)
+
+        threading.Thread(
+            target=_proc_worker, name="roll-gate-proc", daemon=False
+        ).start()
+        return True
+
+    if _start_subprocess():
+        return {
+            "ok": True,
+            "success": True,
+            "background": True,
+            "reused": False,
+            "job": roll_gate_job.get(),
+        }
 
     def _worker() -> None:
         _ROLL_OPEN_JOB["id"] = job_id

@@ -616,7 +616,7 @@
     </details>
   </section>
 
-  <!-- 滚动验证：walk-forward · 当前沪深300固定池 · LB900 · Holdout/轮数可配 1–10（默认1×10） · 不入库 -->
+  <!-- 滚动验证：walk-forward · 当前沪深300固定池 · LB300 · Holdout 1–10 / 轮数 1–30（默认1×10） -->
   <section class="dashboard-section quant-section" id="quant-section-roll-gate" aria-labelledby="quant-section-roll-gate-title">
     <details class="quant-primary-fold">
       <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
@@ -633,31 +633,33 @@
             <summary class="quant-pro-help-summary"><span class="quant-pro-help-icon" aria-hidden="true">?</span></summary>
             <div class="quant-help-body quant-pro-help-body">
               <p>
-                定长 lookback <strong>900</strong> 交易日训练；每折 Holdout <strong>1–10</strong> 日、连续验证 <strong>1–10</strong> 轮（默认 <strong>1 × 10</strong>）；
+                定长 lookback <strong>300</strong> 交易日训练；每折 Holdout <strong>1–10</strong> 日、连续验证 <strong>1–30</strong> 轮（默认 <strong>1 × 10</strong>）；
                 每折 embargo=1 后重训（非冻当前 research 权重）。回归头与排序头跟研究枢纽当前臂，与调仓同一套模型。宇宙 = <strong>当前沪深300成分固定池</strong>，贯穿全部训练与评测日期；τc 特征仅按折内训练期筛选。
-                oo：<code>ŷ_oo &gt; 0.3%</code> ∧ 当天名次 <strong>&lt; 6</strong>（1=排序分最高），入选等权；
-                τc：开盘钟 <code>ŷ_τc &gt; 0.3%</code> ∧ 当天名次 <strong>&lt; 6</strong>，入选等权。
-                空仓/未过闸不进命中分母。基线 50%。不写模型、不入库。
+                oo：<code>ŷ_oo &gt; 0.1%</code> ∧ 当天名次 <strong>&lt; 6</strong>（1=排序分最高），入选等权；
+                τc：开盘钟 <code>ŷ_τc &gt; 0.1%</code> ∧ 当天名次 <strong>&lt; 6</strong>，入选等权。
+                基线 50%。
               </p>
             </div>
           </details>
           <div class="quant-rg-protocol" aria-label="滚动验证协议">
-            <span class="quant-rg-kv" title="训练窗交易日"><span class="quant-rg-k">LB</span><span class="quant-rg-v">900</span></span>
+            <label class="quant-rg-kv quant-rg-param" title="训练回看窗交易日，100–1000；默认 300">
+              <span class="quant-rg-k">LB</span><input id="quant-rg-lookback" class="quant-rg-input" type="number" min="100" max="1000" step="10" value="300" inputmode="numeric" aria-label="训练回看窗交易日" />
+            </label>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
             <label class="quant-rg-kv quant-rg-param" title="每折 Holdout 交易日，1–10；默认 1">
               <span class="quant-rg-k">HO</span><input id="quant-rg-holdout" class="quant-rg-input" type="number" min="1" max="10" step="1" value="1" inputmode="numeric" aria-label="Holdout 交易日" />
             </label>
             <span class="quant-rg-sep" aria-hidden="true">×</span>
-            <label class="quant-rg-kv quant-rg-param" title="连续验证轮数，1–10；默认 10">
-              <input id="quant-rg-folds" class="quant-rg-input" type="number" min="1" max="10" step="1" value="10" inputmode="numeric" aria-label="验证轮数" /><span class="quant-rg-k">轮</span>
+            <label class="quant-rg-kv quant-rg-param" title="连续验证轮数，1–30；默认 10">
+              <input id="quant-rg-folds" class="quant-rg-input" type="number" min="1" max="30" step="1" value="10" inputmode="numeric" aria-label="验证轮数" /><span class="quant-rg-k">轮</span>
             </label>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
-            <span class="quant-rg-kv" title="回归头 ŷ&gt;0.3%，排序头当天名次&lt;6（1=最高），入选等权"><span class="quant-rg-v">ŷ&gt;0.3% ∧ rank&lt;6</span></span>
+            <span class="quant-rg-kv" title="回归头 ŷ&gt;0.1%，排序头当天名次&lt;6（1=最高），入选等权"><span class="quant-rg-v">ŷ&gt;0.1% ∧ rank&lt;6</span></span>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
             <span class="quant-rg-kv" title="宇宙：当前沪深300成分固定池，贯穿全部历史窗口，不用大池"><span class="quant-rg-v">沪深300</span></span>
           </div>
           <span id="quant-rg-ran" class="quant-rg-ran" title="尚无执行记录">上次 —</span>
-          <button type="button" id="quant-rg-run" class="dialog-btn primary" title="当前沪深300固定池 walk-forward：ŷ&gt;0.3% ∧ 名次&lt;6 等权（后台，不写模型）">运行</button>
+          <button type="button" id="quant-rg-run" class="dialog-btn primary" title="当前沪深300固定池 walk-forward：ŷ&gt;0.1% ∧ 名次&lt;6 等权（后台）">运行</button>
         </div>
       </div>
       <div class="quant-pro-card-body quant-rg-body">
@@ -667,7 +669,7 @@
           <div class="quant-rg-arm" data-arm="oo">
             <div class="quant-rg-arm-head">
               <span class="quant-rg-arm-tag">oo</span>
-              <span class="quant-rg-arm-meta">open→open · ŷ_oo&gt;0.3% ∧ 名次&lt;6</span>
+              <span class="quant-rg-arm-meta">open→open · ŷ_oo&gt;0.1% ∧ 名次&lt;6</span>
             </div>
             <div class="quant-rg-arm-kpis">
               <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="oo-hit">
@@ -691,7 +693,7 @@
           <div class="quant-rg-arm" data-arm="tc">
             <div class="quant-rg-arm-head">
               <span class="quant-rg-arm-tag">τc</span>
-              <span class="quant-rg-arm-meta">τ→close · ŷ_τc&gt;0.3% ∧ 名次&lt;6</span>
+              <span class="quant-rg-arm-meta">τ→close · ŷ_τc&gt;0.1% ∧ 名次&lt;6</span>
             </div>
             <div class="quant-rg-arm-kpis">
               <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="tc-hit">

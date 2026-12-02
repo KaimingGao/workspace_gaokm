@@ -546,8 +546,14 @@ def _fit_lightgbm(
     return booster, _gain_from_booster(booster, n_feat)
 
 
-def _predict_lightgbm(booster: Any, x: np.ndarray) -> np.ndarray:
-    return np.asarray(booster.predict(x), dtype=np.float64)
+def _predict_lightgbm(
+    booster: Any, x: np.ndarray, num_threads: Optional[int] = None
+) -> np.ndarray:
+    """预测也显式带 ``num_threads``，避免进程级默认值被别的调用改写。"""
+    return np.asarray(
+        booster.predict(x, num_threads=resolve_lgb_num_threads(num_threads)),
+        dtype=np.float64,
+    )
 
 
 def scatter_lgb_preds(

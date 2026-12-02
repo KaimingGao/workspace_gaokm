@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -233,6 +234,9 @@ def _row_matrix(
 
 
 _BOOSTER_OBJ_CACHE: Dict[Tuple[str, int], Any] = {}
+# 同一 Booster 被多个请求线程共享时，LightGBM 会并发写 num_iteration_for_pred_
+# （issue #6142）。串行化预测，代价是一次单行推理。
+_BOOSTER_PREDICT_LOCK = threading.Lock()
 
 
 def _cached_booster(kind: str, blob: Dict[str, Any], loader) -> Any:
@@ -310,7 +314,8 @@ def predict_tree_raw(
 
         blob = rm.get("booster") if isinstance(rm.get("booster"), dict) else {}
         booster = _cached_booster("lgb", blob, load_lightgbm_booster)
-        pred = _predict_lightgbm(booster, x)
+        with _BOOSTER_PREDICT_LOCK:
+            pred = _predict_lightgbm(booster, x)
     except Exception:  # noqa: BLE001
         logger.debug("tree predict failed backend=%s", eng, exc_info=True)
         return None
@@ -446,7 +451,14 @@ def explain_tree_return(
             return None
         blob = rm.get("booster") if isinstance(rm.get("booster"), dict) else {}
         booster = _cached_booster("lgb", blob, load_lightgbm_booster)
-        pred = booster.predict(x, pred_contrib=True)
+        from core.research.horizon_lgb import resolve_lgb_num_threads
+
+        with _BOOSTER_PREDICT_LOCK:
+            pred = booster.predict(
+                x,
+                pred_contrib=True,
+                num_threads=resolve_lgb_num_threads(),
+            )
         contrib_row = np.asarray(pred, dtype=np.float64)[0]
     except Exception:  # noqa: BLE001
         logger.debug("tree explain failed backend=%s", eng, exc_info=True)

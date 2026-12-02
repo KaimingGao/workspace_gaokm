@@ -6,7 +6,7 @@ import {
   jobTimings,
 } from "./cluster_job_ui.js";
 
-/** 研究枢纽 · 滚动验证（沪深300 walk-forward，ŷ>0.3% ∧ 名次<6，不写模型） */
+/** 研究枢纽 · 滚动验证（沪深300 walk-forward，ŷ>0.1% ∧ 名次<6，不写模型） */
 export function installRollGateUi(q) {
   const { on, apiFetch, escapeHtml } = q;
   const chip = document.getElementById("quant-rg-chip");
@@ -21,10 +21,11 @@ export function installRollGateUi(q) {
   const dayStrip = document.getElementById("quant-rg-day-strip");
   const daysHint = document.getElementById("quant-rg-days-hint");
   const section = document.getElementById("quant-section-roll-gate");
+  const lookbackEl = document.getElementById("quant-rg-lookback");
   const holdoutEl = document.getElementById("quant-rg-holdout");
   const foldsEl = document.getElementById("quant-rg-folds");
 
-  if (!chip || !msgEl || !btn || !section || !holdoutEl || !foldsEl) {
+  if (!chip || !msgEl || !btn || !section || !lookbackEl || !holdoutEl || !foldsEl) {
     return { refresh: async () => {}, start: async () => {} };
   }
 
@@ -91,23 +92,38 @@ export function installRollGateUi(q) {
   function setBusy(on) {
     busy = !!on;
     btn.disabled = busy;
+    lookbackEl.disabled = busy;
     holdoutEl.disabled = busy;
     foldsEl.disabled = busy;
     section.classList.toggle("is-busy", busy);
   }
 
   function readRunParams() {
+    const lookback = Number(lookbackEl.value);
     const holdout = Number(holdoutEl.value);
     const folds = Number(foldsEl.value);
-    const valid = (n) => Number.isInteger(n) && n >= 1 && n <= 10;
-    if (!valid(holdout) || !valid(folds)) {
-      const invalidEl = valid(holdout) ? foldsEl : holdoutEl;
-      setStatus("error", "参数无效", "Holdout 与验证轮数均需为 1–10 的整数");
+    const validLookback = (n) => Number.isInteger(n) && n >= 100 && n <= 1000;
+    const validHoldout = (n) => Number.isInteger(n) && n >= 1 && n <= 10;
+    const validFolds = (n) => Number.isInteger(n) && n >= 1 && n <= 30;
+    if (!validLookback(lookback) || !validHoldout(holdout) || !validFolds(folds)) {
+      let invalidEl = lookbackEl;
+      let errMsg = "训练窗需为 100–1000 的整数";
+      if (!validLookback(lookback)) {
+        invalidEl = lookbackEl;
+        errMsg = "训练窗需为 100–1000 的整数";
+      } else if (!validHoldout(holdout)) {
+        invalidEl = holdoutEl;
+        errMsg = "Holdout 需为 1–10 的整数";
+      } else {
+        invalidEl = foldsEl;
+        errMsg = "验证轮数需为 1–30 的整数";
+      }
+      setStatus("error", "参数无效", errMsg);
       invalidEl.focus();
       invalidEl.reportValidity();
       return null;
     }
-    return { holdout, folds };
+    return { lookback, holdout, folds };
   }
 
   function parseRgPhase(message, cur, tot) {
@@ -935,16 +951,15 @@ export function installRollGateUi(q) {
         if (isJobHeartbeatStale(job, 180)) {
           setStatus("warn", "心跳慢", msg || "任务可能仍在拟合…");
         }
-        // progress 折表不含 days；仅当 last 属于本轮 job 时才用磁盘补明细
-        if (partialForThisJob(partial, job)) {
-          try {
-            const last = await fetchLast();
-            if (gen === pollGen && last && sameRunDoc(last, job)) {
-              applyDoc(last, { fromPartial: true });
-            }
-          } catch (_) {
-            /* ignore */
+        // 子进程运行时 Web 内存可能还没有折表（partial 为空）；每折落盘的
+        // last 只要 job_id 对得上就画，保证折表与汇总自动更新。
+        try {
+          const last = await fetchLast();
+          if (gen === pollGen && last && sameRunDoc(last, job)) {
+            applyDoc(last, { fromPartial: true });
           }
+        } catch (_) {
+          /* ignore */
         }
         return;
       }
@@ -973,9 +988,7 @@ export function installRollGateUi(q) {
       const last = await fetchLast();
       if (last) {
         applyDoc(last);
-        const note = last.partial
-          ? "部分结果 · 空仓不计命中分母 · 不入库"
-          : "每折重训 · 空仓不计命中分母 · 不入库";
+        const note = last.partial ? "部分结果" : "完成";
         setStatus("ok", last.partial ? "部分完成" : "完成", note);
       } else if (status === "done") {
         setStatus("ok", "完成", "结果已写入，刷新可读上次");
@@ -1040,14 +1053,14 @@ export function installRollGateUi(q) {
         setStatus(
           "ok",
           last.partial ? "上次（部分）" : "上次结果",
-          last.note || "每折重训 · 空仓不计命中分母 · 不入库"
+          last.note || "完成"
         );
       } else {
         applyDoc(null);
         setStatus(
           "idle",
           "未跑",
-          "Walk-forward · ŷ>0.3% ∧ rank<6 · 不入库"
+          "Walk-forward · ŷ>0.1% ∧ rank<6"
         );
       }
       return last;

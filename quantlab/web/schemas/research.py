@@ -36,8 +36,9 @@ class _CrossSectionZscore(BaseModel):
 class RollGateRequest(BaseModel):
     """研究枢纽滚动验证参数。"""
 
+    lookback: int = Field(default=300, ge=100, le=1000, description="训练回看窗交易日，100～1000")
     holdout: int = Field(default=1, ge=1, le=10, description="每折 Holdout 交易日，1～10")
-    folds: int = Field(default=10, ge=1, le=10, description="连续验证轮数，1～10")
+    folds: int = Field(default=10, ge=1, le=30, description="连续验证轮数，1～30")
 
 
 class CrossSectionRequest(BaseModel):

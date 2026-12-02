@@ -183,7 +183,7 @@ class TestRollGateHardening(unittest.TestCase):
                 {"holdout": 0},
                 {"holdout": 11},
                 {"folds": 0},
-                {"folds": 11},
+                {"folds": 31},
                 {"holdout": 1.5},
                 {"folds": 2.5},
             ):
@@ -197,10 +197,10 @@ class TestRollGateHardening(unittest.TestCase):
 
         arms = {"oo": "T", "tc": "R", "oo_rank": "L", "tc_rank": "L"}
         with mock.patch.object(rg, "_rebalance_arms", return_value=arms):
-            upper = rg._run_roll_gate(holdout=11, folds=11, persist=False)
+            upper = rg._run_roll_gate(holdout=11, folds=31, persist=False)
             lower = rg._run_roll_gate(holdout=0, folds=0, persist=False)
         self.assertEqual(upper["params"]["holdout"], 10)
-        self.assertEqual(upper["params"]["folds"], 10)
+        self.assertEqual(upper["params"]["folds"], 30)
         self.assertEqual(lower["params"]["holdout"], 1)
         self.assertEqual(lower["params"]["folds"], 1)
 
@@ -277,7 +277,7 @@ class TestRollGateHardening(unittest.TestCase):
         )
 
         self.assertEqual(DEFAULT_LOOKBACK, 900)
-        self.assertEqual(DEFAULT_Y_MIN, 0.3)
+        self.assertEqual(DEFAULT_Y_MIN, 0.1)
         self.assertEqual(DEFAULT_RANK_MAX, 6)
 
     def test_pick_gated_requires_y_above_min_inside_rank(self):
@@ -287,11 +287,11 @@ class TestRollGateHardening(unittest.TestCase):
             "codes": ["A", "B"],
             "ys": [1.0, -0.5],
         }
-        # 名次 1 的 ŷ=0.2 未过 0.3；名次 2 的 ŷ 过线也不入选（只在名次<6 里看 ŷ，两只都看）
-        # B ŷ=0.8 > 0.3 且名次 2 < 6 → 有仓，label=-0.5
+        # 名次 1 的 ŷ=0.05 未过 0.1；名次 2 的 ŷ 过线也不入选（只在名次<6 里看 ŷ，两只都看）
+        # B ŷ=0.8 > 0.1 且名次 2 < 6 → 有仓，label=-0.5
         hit = _pick_gated_top_n(
             day,
-            y_preds=[0.2, 0.8],
+            y_preds=[0.05, 0.8],
             rank_preds=[0.9, 0.1],
             y_min=DEFAULT_Y_MIN,
             rank_max=DEFAULT_RANK_MAX,
@@ -304,7 +304,7 @@ class TestRollGateHardening(unittest.TestCase):
 
         blocked = _pick_gated_top_n(
             day,
-            y_preds=[0.2, 0.1],
+            y_preds=[0.05, 0.08],
             rank_preds=[0.9, 0.1],
             y_min=DEFAULT_Y_MIN,
             rank_max=DEFAULT_RANK_MAX,
@@ -319,12 +319,12 @@ class TestRollGateHardening(unittest.TestCase):
         codes = ["A", "B", "C", "D", "E", "F", "G"]
         day = {"codes": codes, "ys": [1.0, 2.0, 0.4, -1.0, 0.2, 9.0, 8.0]}
         # 排序分 A>B>C>D>E>F>G。名次 6、7 的 F/G 即使 ŷ 很高也不入选。
-        # 名次 1–5 里 ŷ>0.3 的是 A、B、C。
+        # 名次 1–5 里 ŷ>0.1 的是 A、B、C（D/E 未过闸）。
         out = _pick_gated_top_n(
             day,
-            y_preds=[1.0, 0.8, 0.6, 0.1, 0.2, 5.0, 4.0],
+            y_preds=[1.0, 0.8, 0.6, 0.05, 0.08, 5.0, 4.0],
             rank_preds=[0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3],
-            y_min=0.3,
+            y_min=DEFAULT_Y_MIN,
             rank_max=6,
         )
         self.assertFalse(out["empty"])
@@ -346,7 +346,7 @@ class TestRollGateHardening(unittest.TestCase):
 
         self.assertEqual(DEFAULT_HOLDOUT, 1)
         self.assertEqual(DEFAULT_FOLDS, 10)
-        self.assertEqual(DEFAULT_Y_MIN, 0.3)
+        self.assertEqual(DEFAULT_Y_MIN, 0.1)
         self.assertEqual(DEFAULT_RANK_MAX, 6)
         arms = {"oo": "R", "tc": "R", "oo_rank": "L", "tc_rank": "L"}
         self.assertEqual(unsupported_roll_arms(arms), [])
@@ -359,7 +359,7 @@ class TestRollGateHardening(unittest.TestCase):
             top_n=10,
             arms=arms,
         )
-        self.assertEqual(params["y_min"], 0.3)
+        self.assertEqual(params["y_min"], 0.1)
         self.assertEqual(params["rank_max"], 6)
         self.assertEqual(params["oo_backend"], "ridge")
         self.assertEqual(params["tc_backend"], "ridge")
