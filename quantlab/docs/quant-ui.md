@@ -554,7 +554,7 @@ OMS 级盘口布局仍禁止。
 - **ŷ_oo_rank**：单头 LambdaMART（样式对齐 ŷ_oo）；标签为日截面 **稠密名次**；鲁棒默认 truncation=30 / z±3 / min_leaf=50 / num_leaves=16 / L2=5；拟合固定全池（训练档下拉已下线）；过入场后买序按相对分；与 τc_rank 共用 `/replay` **rank 阈值**（限制 oo_rank / τc_rank 相对分，不是 y_oo / y_τc）。因子表 KPI **主看 Gate lift**（IC / ICIR / Rank IC 仅对照）。卡头若仍显示旧 Ridge：有同窗 LambdaMART 包则**重新启用研究**即可（不重训）；否则先拟合
 - **ŷ_τc_rank**：同协议（样式对齐 ŷ_τc）；**前缀滑条与 ŷ_τc 同组同步**（默认 09:30）；拟合固定全池；不进 fuse；进合成 rank_score；因子表 KPI 同 ŷ_oo_rank（Gate lift 主）
 - **Horizon 概览**（`#quant-section-horizon`，在公式试算下面）：五张选卡 ŷ_τ30…90，卡右上是 Horizon·L / Horizon·T。点一张卡只展开这一头。拟合条对齐四头：研究版本 / 启用 / 拟合研究，执行版本 / 启用 / 拟合执行。Horizon·L 只拟合 LightGBM，不训 Ridge；Horizon·T 展开实验 / 数据 / 训练 / 模型，走 `POST /api/quant/yhat-ht/{head}/fit`。数据区顺序与 ŷ_τc 相同：池子、训练窗、Holdout、前缀。拟合研究的运行台和卡底写 Holdout AUC / Brier / Acc@0.5。拟合执行是全样本，运行台指标格留空、不画 Holdout 曲线，版本名也不写 AUC 或未过闸。刷新后若这头的任务还在跑，运行台回到拟合中，损失和 Holdout 曲线随轮询更新。启用钮与四头相同：所选已是当前版本时禁用；配方验证另见 `/yhat-hl` · `/yhat-ht`
-- **滚动验证**（`#quant-section-roll-gate`）：Walk-forward · **沪深300** lookback 900 · holdout 10×3 · ŷ>0.3% ∧ 当天名次 **<6**（1=最高）等权 · 回归/排序头跟枢纽当前臂（与调仓同一套，每折重训）· 每折落盘即显示 · 不写模型；蓝主按钮 + 上次执行时间；Job `roll-gate`
+- **滚动验证**（`#quant-section-roll-gate`）：Walk-forward · **沪深300** lookback 300（默认）· holdout 1 × 10 折 · ŷ>0.1% ∧ 当天名次 **<6**（1=最高）等权 · 回归/排序头跟枢纽当前臂（与调仓同一套，每折重训）· 每折落盘即显示 · 不写模型；蓝主按钮 + 上次执行时间；Job `roll-gate`。运行结论与方法学取舍见 [internal/roll-gate-conclusions.md](internal/roll-gate-conclusions.md)
 
 ### `/yhat-t` · `/yhat-l` · `/yhat-r` 模型中心
 
