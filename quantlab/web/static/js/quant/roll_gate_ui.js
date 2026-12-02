@@ -183,25 +183,33 @@ export function installRollGateUi(q) {
     };
   }
 
+  /** 准备阶段（拉日线 + 建两块面板）占整体进度的比例；折区间从这点往后排，开跑首折时不回退。 */
+  const PREP_SHARE = 0.08;
+
   function prepPctHint(stage, message) {
     const msg = String(message || "");
-    if (stage === "queue") return 4;
-    if (/日线/.test(msg)) return 10;
-    if (/建\s*oo|oo\s*日面板/.test(msg)) return 22;
-    if (/建\s*τc|建\s*tc|τc\s*日面板/.test(msg)) return 36;
-    if (stage === "prep") return 16;
+    const end = PREP_SHARE * 100;
+    if (stage === "queue") return end * 0.25;
+    if (/日线/.test(msg)) return end * 0.55;
+    if (/建\s*oo|oo\s*日面板/.test(msg)) return end * 0.8;
+    if (/建\s*τc|建\s*tc|τc\s*日面板/.test(msg)) return end * 0.95;
+    if (stage === "prep") return end * 0.7;
     return null;
   }
 
-  /** 折内细进度：准备 / 4 段拟合 / 打分 → 落在折区间内，避免长时间钉死在 33/66 */
+  /** 折内细进度：准备 / 4 段拟合 / 打分 → 落在折区间内，避免长时间钉死在折边界 */
   function foldAwarePct(cur, tot, phase, rawPct) {
     const t = Math.max(1, tot);
+    const prepPct = PREP_SHARE * 100;
+    const raw = Number(rawPct);
+    const floor = Number.isFinite(raw) ? raw : 0;
     if (cur <= 0) {
       const hint = prepPctHint(phase.stage, phase.label);
-      return Math.max(Number(rawPct) || 0, hint != null ? hint : 8);
+      return Math.max(floor, hint != null ? hint : prepPct * 0.5);
     }
-    const base = ((cur - 1) / t) * 100;
-    const span = 100 / t;
+    // 准备占 PREP_SHARE，剩余区间均分给各折
+    const base = prepPct + ((cur - 1) / t) * (100 - prepPct);
+    const span = (100 - prepPct) / t;
     let frac = 0.08;
     if (phase.stage === "fit") {
       const step = Math.max(1, Math.min(4, Number(phase.step) || 1));
@@ -212,9 +220,8 @@ export function installRollGateUi(q) {
       frac = 1;
     }
     const soft = base + span * frac;
-    const floor = Number.isFinite(Number(rawPct)) ? Number(rawPct) : 0;
-    // 不低于 Job 宏进度，也不越过下一折起点
-    return Math.max(floor, Math.min(base + span * 0.97, soft));
+    // 折内按阶段推进，不越过本折终点（Job 宏进度是折边界，不能再当折内下限）
+    return Math.min(base + span * 0.97, soft);
   }
 
   function paintProgress(job) {
