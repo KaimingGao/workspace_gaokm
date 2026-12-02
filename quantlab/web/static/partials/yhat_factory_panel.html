@@ -133,7 +133,7 @@
               <div class="yhat-tf-param-group yhat-tf-param-group--train" role="group" aria-label="训练"><div class="yhat-tf-param-label">训练</div><div class="yhat-tf-param-fields">
               <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" /></label>
               <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" /></label>
-              <label class="quant-inline-num" title="仅 Arm·T：相对 Holdout 训练段的采样 %。默认 100，不截断。先切 Holdout 再抽训练段。Arm·L 仍全样本"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" /></label>
+                            <label class="quant-inline-num" title="仅 Arm·T：按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" /></label>
             </div></div>
               <!--/yhat-only:T-->
               <!--yhat-only:T-->
@@ -282,7 +282,7 @@
               <div class="yhat-tf-param-group yhat-tf-param-group--train" role="group" aria-label="训练"><div class="yhat-tf-param-label">训练</div><div class="yhat-tf-param-fields">
               <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" /></label>
               <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" /></label>
-              <label class="quant-inline-num" title="仅 Arm·T：相对 Holdout 训练段的采样 %。默认 100，不截断。先切 Holdout 再抽训练段。Arm·L 仍全样本"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" /></label>
+                            <label class="quant-inline-num" title="仅 Arm·T：按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" /></label>
             </div></div>
               <!--/yhat-only:T-->
               <!--yhat-only:T-->
@@ -430,7 +430,7 @@
               <div class="yhat-tf-param-group yhat-tf-param-group--train" role="group" aria-label="训练"><div class="yhat-tf-param-label">训练</div><div class="yhat-tf-param-fields">
               <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" /></label>
               <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" /></label>
-              <label class="quant-inline-num" title="仅 Arm·T：相对 Holdout 训练段的采样 %。默认 100，不截断。先切 Holdout 再抽训练段。Arm·L 仍全样本"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" /></label>
+                            <label class="quant-inline-num" title="仅 Arm·T：按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" /></label>
             </div></div>
               <!--/yhat-only:T-->
               <!--yhat-only:T-->
@@ -579,7 +579,7 @@
               <div class="yhat-tf-param-group yhat-tf-param-group--train" role="group" aria-label="训练"><div class="yhat-tf-param-label">训练</div><div class="yhat-tf-param-fields">
               <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" /></label>
               <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" /></label>
-              <label class="quant-inline-num" title="仅 Arm·T：相对 Holdout 训练段的采样 %。默认 100，不截断。先切 Holdout 再抽训练段。Arm·L 仍全样本"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" /></label>
+                            <label class="quant-inline-num" title="仅 Arm·T：按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" /></label>
             </div></div>
               <!--/yhat-only:T-->
               <!--yhat-only:T-->

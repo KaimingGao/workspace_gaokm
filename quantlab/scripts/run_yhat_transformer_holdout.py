@@ -1598,7 +1598,11 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     import gc
 
     from core.research.materialize.consumer import MaterializeRequired
-    from core.research.yhat_transformer.heads import ARM_T_PATIENCE, ARM_T_VAL_FRAC
+    from core.research.yhat_transformer.heads import (
+        ARM_T_PATIENCE,
+        ARM_T_RECENCY_HALF_LIFE,
+        ARM_T_VAL_FRAC,
+    )
     from core.research.yhat_transformer.train import (
         predict_arm_t,
         train_arm_t,
@@ -1729,6 +1733,9 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
                 else ARM_T_PATIENCE
             ),
             init_state=init_state,
+            recency_half_life=float(
+                getattr(args, "recency_half_life", ARM_T_RECENCY_HALF_LIFE) or 0.0
+            ),
         )
     except ValueError as exc:
         return {
@@ -1770,6 +1777,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     m["n_val_days"] = report.get("n_val_days")
     m["patience"] = report.get("patience")
     m["val_frac"] = report.get("val_frac")
+    m["recency_half_life"] = report.get("recency_half_life")
     print(
         f"  ArmT seed={seed} {_arm_done_bits(m)} "
         f"save={m.get('save')} best_ep={m.get('best_epoch')} "
@@ -1801,6 +1809,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         "best_val_rank_ic": report.get("best_val_rank_ic"),
         "patience": report.get("patience"),
         "val_frac": report.get("val_frac"),
+        "recency_half_life": report.get("recency_half_life"),
         "listnet_weight": report.get("listnet_weight"),
         "rank_listnet_weight": report.get("rank_listnet_weight"),
         "rank_listnet_tau": report.get("rank_listnet_tau"),
@@ -2089,6 +2098,7 @@ def main() -> int:
         ARM_T_LOOKBACK,
         ARM_T_NLAYERS,
         ARM_T_PATIENCE,
+        ARM_T_RECENCY_HALF_LIFE,
         ARM_T_SEQ_LEN,
         ARM_T_VAL_FRAC,
     )
@@ -2155,6 +2165,12 @@ def main() -> int:
         type=float,
         default=1.0,
         help="Arm·T 相对 Holdout 训练段 subsample 比例 (0,1]；默认 1=不截断",
+    )
+    p.add_argument(
+        "--recency-half-life",
+        type=float,
+        default=ARM_T_RECENCY_HALF_LIFE,
+        help="Arm·T 近期样本时间衰减半衰期（交易日）；0=等权（默认）",
     )
     p.add_argument(
         "--update-desk",
@@ -2387,6 +2403,12 @@ def _run_holdout(args: argparse.Namespace) -> int:
                 f" patience={int(getattr(args, 'patience', ARM_T_PATIENCE) or 0)} "
                 f"val_frac={float(getattr(args, 'val_frac', ARM_T_VAL_FRAC) or ARM_T_VAL_FRAC):.3g}"
             )
+            try:
+                half = float(getattr(args, "recency_half_life", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                half = 0.0
+            if half > 0.0:
+                t_bits += f" recency_hl={half:g}d"
         print(
             f"臂={arms} 池≤{len(codes)} lookback={args.lookback} L={args.seq_len} "
             f"seq_feat={getattr(args, 'seq_feat_set', 'seq_core')} "
@@ -2417,6 +2439,7 @@ def _run_holdout(args: argparse.Namespace) -> int:
             "lr",
             "device",
             "t_sample_frac",
+            "recency_half_life",
         ):
             recorded_args.pop(key, None)
         if factory == "R" and head_spec.id in ("oo", "oo_rank"):

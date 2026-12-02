@@ -27,6 +27,9 @@ ARM_T_VAL_FRAC_MIN = 0.05
 ARM_T_VAL_FRAC_MAX = 0.10
 # val 主指标连续无提升则早停；最终仍加载 best。
 ARM_T_PATIENCE = 3
+# 近期样本时间衰减：半衰期（交易日）。0=关闭，全部训练日等权。
+ARM_T_RECENCY_HALF_LIFE = 0.0
+ARM_T_RECENCY_HALF_LIFE_MAX = 1200.0
 
 
 @dataclass(frozen=True)
@@ -147,6 +150,8 @@ __all__ = [
     "ARM_T_VAL_FRAC_MIN",
     "ARM_T_VAL_FRAC_MAX",
     "ARM_T_PATIENCE",
+    "ARM_T_RECENCY_HALF_LIFE",
+    "ARM_T_RECENCY_HALF_LIFE_MAX",
     "HeadSpec",
     "get_head",
     "iter_heads",

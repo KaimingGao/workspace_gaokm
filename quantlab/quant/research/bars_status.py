@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.data.policy import BARS_DAILY_LOOKBACK
 from core.numbers import date_key
@@ -27,19 +27,7 @@ def bars_daily_fetch_limit(lookback: int = BARS_DAILY_LOOKBACK) -> int:
     return lb + pad
 
 
-def _stored_oo_bars_fp(code: str) -> Optional[str]:
-    """None=没有 oo 湖；空串=有湖但没有价量指纹。"""
-    try:
-        from core.research.feature_lake import read_stock_meta
-        from core.research.lake_bridge import FAMILY_OO
 
-        meta = read_stock_meta(FAMILY_OO, code)
-    except Exception:  # noqa: BLE001
-        logger.debug("read oo meta for invalidate failed code=%s", code, exc_info=True)
-        return None
-    if not meta:
-        return None
-    return str(meta.get("bars_fp") or "")
 
 
 def _lake_has_any_family(code: str) -> bool:
@@ -76,7 +64,10 @@ def _lake_has_any_family(code: str) -> bool:
         return False
 
 
-def _current_bars_fp(code: str, *, fetch_limit: int) -> str:
+def _current_bars_and_fp(
+    code: str, *, fetch_limit: int
+) -> Tuple[List[dict], str]:
+    """刷新后的本地日线序列与价量指纹。读失败返回 ``([], "")``。"""
     try:
         from core.data.facade import bars_and_source
         from core.research.panel_fingerprint import bars_fingerprint
@@ -87,10 +78,11 @@ def _current_bars_fp(code: str, *, fetch_limit: int) -> str:
             offline_ok=True,
             offline_only=True,
         )
-        return bars_fingerprint([b for b in (bars or []) if isinstance(b, dict)])
+        seq = [b for b in (bars or []) if isinstance(b, dict)]
+        return seq, bars_fingerprint(seq)
     except Exception:  # noqa: BLE001
         logger.debug("bars fingerprint after refresh failed code=%s", code, exc_info=True)
-        return ""
+        return [], ""
 
 
 def expected_latest_daily_bar_date(*, now: Optional[datetime] = None) -> str:
@@ -568,26 +560,57 @@ def refresh_bars_only(
     }
     if need:
         try:
-            from core.research.lake_bridge import invalidate_l1_many
+            from core.research.feature_lake import read_stock_meta
+            from core.research.lake_bridge import FAMILY_OO, invalidate_l1_many
             from core.research.materialize.coverage import l1_invalidate_decision
+            from quant.research.bars_diff import daily_bars_change, series_from_bars
 
             stale: List[str] = []
+            since: Dict[str, str] = {}
+            tail_kept = 0
             for code in need:
-                stored = _stored_oo_bars_fp(code)
-                current = _current_bars_fp(code, fetch_limit=fetch_limit)
+                try:
+                    meta = read_stock_meta(FAMILY_OO, code)
+                except Exception:  # noqa: BLE001
+                    logger.debug(
+                        "read oo meta for invalidate failed code=%s", code, exc_info=True
+                    )
+                    meta = None
+                stored = (
+                    str(meta.get("bars_fp") or "")
+                    if isinstance(meta, dict)
+                    else None
+                )
                 if stored is None:
                     # 无 oo meta：日线已动且盘上仍有 tc*/hz_* 等 → 仍失效
-                    if current and _lake_has_any_family(code):
+                    if _lake_has_any_family(code):
                         stale.append(code)
                     continue
-                if l1_invalidate_decision(stored, current):
+                if not stored:
+                    # 旧湖没有价量指纹，无法判断追尾还是改写 → 保守整票作废
                     stale.append(code)
+                    continue
+                bars, current = _current_bars_and_fp(code, fetch_limit=fetch_limit)
+                if not l1_invalidate_decision(stored, current):
+                    continue
+                kind, changed_day = daily_bars_change(
+                    (before_series or {}).get(code) if before_series else None,
+                    series_from_bars(bars),
+                )
+                if kind in ("tail", "same"):
+                    # 只追尾/无历史改写：保留 L1，让物化走后缀 merge，L2 历史立方不动
+                    tail_kept += 1
+                    continue
+                stale.append(code)
+                if kind == "revised" and changed_day:
+                    since[code] = changed_day
             if stale:
-                dropped = invalidate_l1_many(stale)
+                dropped = invalidate_l1_many(stale, since_by_code=since)
                 if isinstance(dropped, dict):
                     bars_refresh["l2_dates_dropped"] = int(dropped.get("l2_dates_dropped") or 0)
                     bars_refresh["l2_hashes_pruned"] = int(dropped.get("l2_hashes_pruned") or 0)
             bars_refresh["l1_invalidated"] = len(stale)
+            bars_refresh["l1_tail_kept"] = int(tail_kept)
         except Exception:  # noqa: BLE001
             logger.debug("feature lake invalidate after bars refresh failed", exc_info=True)
 

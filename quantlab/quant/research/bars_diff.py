@@ -152,6 +152,63 @@ def _one(code: str, before: Series, after: Series) -> Dict[str, Any]:
     }
 
 
+def series_from_bars(bars: Sequence[dict]) -> Series:
+    """把日线行折成 ``date → (close, volume)``，供刷新前后对比。"""
+    out: Series = {}
+    for raw in bars or ():
+        if not isinstance(raw, dict):
+            continue
+        day = str(raw.get("date") or raw.get("trade_date") or "")[:10]
+        if len(day) < 10:
+            continue
+        try:
+            close = float(raw.get("close"))
+            volume = float(raw.get("volume") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        out[day] = (close, volume)
+    return out
+
+
+def daily_bars_change(
+    before: Optional[Series],
+    after: Optional[Series],
+) -> Tuple[str, str]:
+    """判断这次日线刷新改了什么，返回 ``(kind, since)``。
+
+    只比较 ``after`` 覆盖的窗（更早的历史不在 L1 窗内，不参与判定）：
+
+    - ``tail``：只在旧序列末端之后追加了交易日，历史重叠日不动 → 可保留 L1；
+    - ``revised``：历史重叠日被改写或被删，``since`` 是第一个改写的交易日；
+    - ``unknown``：拿不到刷新前快照或序列为空，调用方按整窗作废兜底。
+    """
+    after_s = {str(d)[:10]: v for d, v in (after or {}).items()}
+    if not after_s or not before:
+        return "unknown", ""
+    lo = min(after_s)
+    old = {str(d)[:10]: v for d, v in before.items() if str(d)[:10] >= lo}
+    if not old:
+        return "unknown", ""
+    last_old = max(old)
+    saw_tail = False
+    for day in sorted(set(old) | set(after_s)):
+        old_row = old.get(day)
+        new_row = after_s.get(day)
+        if old_row is None:
+            if day > last_old:
+                saw_tail = True
+                continue
+            return "revised", day
+        if new_row is None:
+            return "revised", day
+        if _close_moved(old_row[0], new_row[0]):
+            return "revised", day
+        vol_old, vol_new = old_row[1], new_row[1]
+        if abs(vol_new - vol_old) > max(1e-6, abs(vol_old) * 1e-3):
+            return "revised", day
+    return ("tail" if saw_tail else "same"), ""
+
+
 def diff_daily_series(
     before: Dict[str, Series],
     after: Dict[str, Series],

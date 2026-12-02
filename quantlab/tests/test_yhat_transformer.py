@@ -588,6 +588,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertNotIn("false_open_weight", report)
         self.assertNotIn("missed_up_weight", report)
         self.assertTrue(all("cs_icir" in r and "cs_rank_icir" in r for r in rows))
+        self.assertEqual(report.get("recency_half_life"), 0.0)
 
     def test_configure_torch_threads_default_four(self):
         import os
@@ -693,6 +694,47 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertGreater(float(pred.grad.abs().sum()), 0.0)
         self.assertAlmostEqual(_resolve_listnet_weight("mse", None), 0.0)
         self.assertEqual(_resolve_listnet_weight("mse", 0.0), 0.0)
+
+    def test_recency_weights_and_weighted_losses(self):
+        """近期半衰期：越近权重越高；加权损失=按权重归一化的均值。"""
+        import torch
+
+        from core.research.yhat_transformer.train import (
+            _day_weights,
+            _lambdarank_group_loss,
+            _rank_batch_loss,
+            _regression_batch_loss,
+        )
+
+        dates = ["2024-01-01", "2024-01-01", "2024-01-02", "2024-01-02"]
+        rows = [0, 1, 2, 3]
+        w = _day_weights(dates, rows, 1.0)
+        self.assertAlmostEqual(w["2024-01-02"], 1.0, places=6)
+        self.assertAlmostEqual(w["2024-01-01"], 0.5, places=6)
+        self.assertIsNone(_day_weights(dates, rows, 0.0))
+        w2 = _day_weights(dates, rows, 2.0)
+        self.assertAlmostEqual(w2["2024-01-01"], 0.5 ** 0.5, places=6)
+
+        pred = torch.tensor([1.0, 2.0, 3.0, 4.0])
+        y = torch.tensor([0.0, 0.0, 1.0, 0.0])
+        err = (pred - y) ** 2
+        expect = (0.5 * err[:2].sum() + err[2:].sum()) / 3.0
+        got = _regression_batch_loss(pred, y, dates_batch=dates, day_w=w)
+        self.assertTrue(torch.allclose(got, expect, atol=1e-6))
+        plain = _regression_batch_loss(pred, y, dates_batch=dates)
+        self.assertTrue(torch.allclose(plain, torch.nn.functional.mse_loss(pred, y)))
+
+        ranks = torch.tensor([3.0, 2.0, 1.0, 0.0])
+        target = torch.tensor([0.0, 1.0, 2.0, 3.0])
+        l1 = _lambdarank_group_loss(ranks[:2], target[:2])
+        l2 = _lambdarank_group_loss(ranks[2:], target[2:])
+        ranked = _rank_batch_loss(ranks, target, dates, day_w=w)
+        self.assertTrue(torch.allclose(ranked, (0.5 * l1 + l2) / 1.5, atol=1e-6))
+        self.assertTrue(
+            torch.allclose(
+                _rank_batch_loss(ranks, target, dates), (l1 + l2) / 2.0, atol=1e-6
+            )
+        )
 
     def test_bias_and_layernorm_skip_weight_decay(self):
         """bias 与 LayerNorm.weight 不衰减，其余参数衰减 1e-3。"""

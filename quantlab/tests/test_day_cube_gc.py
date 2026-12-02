@@ -606,6 +606,30 @@ class TestDayCubeGc(unittest.TestCase):
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.isfile(fresh))
 
+    def test_invalidate_since_keeps_earlier_dates(self) -> None:
+        from core.research.feature_lake import load_stock_panel, write_stock_panel
+        from core.research.lake_bridge import invalidate_l1_for_code
+
+        codes = ["000001", "000002"]
+        days = ["2024-05-06", "2024-05-07", "2024-05-08"]
+        write_stock_panel(
+            "oo",
+            "000001",
+            dates=days,
+            X=np.asarray([[1.0], [2.0], [3.0]]),
+            names=["f"],
+            fingerprint="fp",
+            extra_meta={"bars_fp": "b"},
+        )
+        for day in days:
+            self._save(day, codes, "open")
+        invalidate_l1_for_code("000001", families=["oo"], since="2024-05-07")
+        self.assertTrue(self._on_disk("2024-05-06", codes, "open"))
+        self.assertFalse(self._on_disk("2024-05-07", codes, "open"))
+        self.assertFalse(self._on_disk("2024-05-08", codes, "open"))
+        # L1 仍整票删除，避免消费端读到旧价
+        self.assertIsNone(load_stock_panel("oo", "000001", fingerprint=None))
+
     def test_invalidate_many_prunes_cold_hash(self) -> None:
         from core.research.feature_lake import write_stock_panel
         from core.research.feature_registry import universe_hash

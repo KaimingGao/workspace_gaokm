@@ -764,7 +764,7 @@ class QuantFactorMixin:
         code: str,
         expr: str,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         horizon_days: int = 5,
     ) -> Dict[str, Any]:
         """DSL 表达式因子求值：本票时序值 + 时序 IC，以及观察池截面 Rank IC。"""
@@ -856,7 +856,7 @@ class QuantFactorMixin:
         self,
         code: str = "茅台",
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         horizon_days: int = 3,
         with_experiment: bool = False,
     ) -> Dict[str, Any]:
@@ -901,7 +901,7 @@ class QuantFactorMixin:
         self,
         code: str = "茅台",
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
     ) -> Dict[str, Any]:
         from core.data.facade import bars_and_source_research as bars_and_source
         from core.data.facade import get_quote, index_bars_and_source
@@ -949,7 +949,7 @@ class QuantFactorMixin:
         self,
         code: str = "茅台",
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         horizon_days: int = 3,
     ) -> Dict[str, Any]:
         from core.data.facade import bars_and_source_research as bars_and_source
@@ -994,7 +994,7 @@ class QuantFactorMixin:
         self,
         code: str = "茅台",
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         horizon_days: int = 3,
         ridge_lambda: float = 0.0,
     ) -> Dict[str, Any]:
@@ -1088,7 +1088,7 @@ class QuantFactorMixin:
     def run_tau_lgb_experiment(
         self,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         gap_trigger_pct: float = 2.0,
         theme_boost: float = 1.5,
@@ -1217,7 +1217,7 @@ class QuantFactorMixin:
         # 5m 不在此整池预载：collect_tau_compact 按批 24 挂载并 pop（压峰值）
         loaded, _failures, _fund = load_portfolio_stock_bars(
             codes,
-            lookback=int(lookback or 120),
+            lookback=int(lookback or 1000),
             fetch_fundamentals=False,
         )
         for code in codes:
@@ -1234,7 +1234,7 @@ class QuantFactorMixin:
             tau_grid=tau_grid,
             holdout_trading_days=holdout_trading_days,
             cross_section_zscore=bool(cross_section_zscore),
-            lookback=int(lookback or 120),
+            lookback=int(lookback or 1000),
             progress_cb=progress_cb,
         )
         report["watching_limit"] = limit
@@ -1308,7 +1308,7 @@ class QuantFactorMixin:
     def start_tau_lgb_job(
         self,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         gap_trigger_pct: float = 2.0,
         theme_boost: float = 1.5,
@@ -1480,7 +1480,7 @@ class QuantFactorMixin:
     def run_oo_rank_experiment(
         self,
         *,
-        lookback: int = 700,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         holdout_trading_days: int = 20,
         topk_track: int = 10,
@@ -1588,7 +1588,7 @@ class QuantFactorMixin:
         _prog(0, max(1, len(codes)), f"ŷ_oo_rank 拉日线 {len(codes)} 只…")
         loaded, _failures, _fund = load_portfolio_stock_bars(
             codes,
-            lookback=int(lookback or 120),
+            lookback=int(lookback or 1000),
             fetch_fundamentals=False,
             offline_ok=True,
         )
@@ -1609,7 +1609,7 @@ class QuantFactorMixin:
                 persist=False,
                 cross_section_zscore=bool(cross_section_zscore),
                 train_codes=None,
-                lookback=int(lookback or 120),
+                lookback=int(lookback or 1000),
                 progress_cb=progress_cb,
             )
         finally:
@@ -1800,7 +1800,7 @@ class QuantFactorMixin:
     def start_oo_rank_job(
         self,
         *,
-        lookback: int = 700,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         holdout_trading_days: int = 20,
         topk_track: int = 10,
@@ -1874,7 +1874,7 @@ class QuantFactorMixin:
     def run_tc_rank_experiment(
         self,
         *,
-        lookback: int = 700,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         holdout_trading_days: int = 20,
         topk_track: int = 10,
@@ -1983,7 +1983,7 @@ class QuantFactorMixin:
         _prog(0, max(1, len(codes)), f"ŷ_τc_rank 拉日线 {len(codes)} 只…")
         loaded, _failures, _fund = load_portfolio_stock_bars(
             codes,
-            lookback=int(lookback or 700),
+            lookback=int(lookback or 1000),
             fetch_fundamentals=False,
             offline_ok=True,
         )
@@ -2004,7 +2004,7 @@ class QuantFactorMixin:
                 cross_section_zscore=bool(cross_section_zscore),
                 train_codes=None,
                 tau_end_hm=tau_end_hm,
-                lookback=int(lookback or 700),
+                lookback=int(lookback or 1000),
                 progress_cb=progress_cb,
             )
         finally:
@@ -2198,7 +2198,7 @@ class QuantFactorMixin:
     def start_tc_rank_job(
         self,
         *,
-        lookback: int = 700,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         holdout_trading_days: int = 20,
         topk_track: int = 10,
@@ -2274,7 +2274,7 @@ class QuantFactorMixin:
         self,
         horizon: str,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         gap_trigger_pct: float = 2.0,
         minute_period: str = "5",
@@ -2719,7 +2719,7 @@ class QuantFactorMixin:
 
         loaded_bars, _bar_fail, _fund = load_portfolio_stock_bars(
             codes,
-            lookback=int(lookback or 120),
+            lookback=int(lookback or 1000),
             fetch_fundamentals=False,
             offline_ok=True,
         )
@@ -2935,7 +2935,7 @@ class QuantFactorMixin:
         compact = prepared["compact"]
         calendar = clip_calendar_lookback(
             take_calendar_and_release(stock_bars),
-            int(lookback or 120),
+            int(lookback or 1000),
         )
 
         if ht_mode:
@@ -3332,7 +3332,7 @@ class QuantFactorMixin:
         self,
         horizon: str,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         feature_set: str = "pool",
         gap_trigger_pct: float = 2.0,
@@ -3482,7 +3482,7 @@ class QuantFactorMixin:
         self,
         horizon: str,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         watching_limit: int = MODEL_FIT_MAX_SIZE,
         feature_set: str = "hs300",
         train_stage: str = "",
@@ -3546,7 +3546,7 @@ class QuantFactorMixin:
             msg = f"ŷ_τ{hn} 大池预训练…"
         job_params = {
             "feature_set": fs,
-            "lookback": int(lookback or 120),
+            "lookback": int(lookback or 1000),
             "suite": suite_role,
             "holdout_trading_days": int(holdout),
         }
@@ -3770,7 +3770,7 @@ class QuantFactorMixin:
     def run_factor_ols_pool_experiment(
         self,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         horizon_days: int = 3,
         watching_limit: int = 8,
         ridge_lambda: float = 0.0,
@@ -4351,7 +4351,7 @@ class QuantFactorMixin:
     def run_factor_cs_ic_experiment(
         self,
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         horizon_days: int = 3,
         watching_limit: int = 12,
         min_names: int = 5,
@@ -4410,7 +4410,7 @@ class QuantFactorMixin:
     def suggest_weights(self, code: str = "茅台", **kwargs: Any) -> Dict[str, Any]:
         from core.signal.weight_suggest import format_weight_config_diff, suggest_weights_from_ic
 
-        lookback = int(kwargs.get("lookback") or 120)
+        lookback = int(kwargs.get("lookback") or 1000)
         horizon_days = int(kwargs.get("horizon_days") or 3)
         use_cs_ic = bool(kwargs.get("use_cs_ic", True))
         watching_limit = int(kwargs.get("watching_limit") or 12)
@@ -4548,7 +4548,7 @@ class QuantFactorMixin:
         self,
         code: str = "茅台",
         *,
-        lookback: int = 120,
+        lookback: int = 1000,
         use_watching: bool = False,
         watching_limit: int = 5,
     ) -> Dict[str, Any]:

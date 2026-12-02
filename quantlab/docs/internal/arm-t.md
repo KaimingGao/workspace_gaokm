@@ -21,7 +21,7 @@ UI 入口：`/yhat-t`（**Transformer 工厂**；旧 `/yhat-tf` 重定向）。�
 
 晋级边界（页面草稿/晋级已下线；正式对照与 live 禁令仍有效，见 [model-factory-hub.md](model-factory-hub.md)）：
 
-> 正式对照须 `gate_pass` + 序列 full + T 采样 100% + 共享评测；**禁止 live / active**。工作配置随拟合意图隐式同步，不再暴露「存草稿 / 晋级研究」。
+> 正式对照须 `gate_pass` + 序列 full + 共享评测；**禁止 live / active**。工作配置随拟合意图隐式同步，不再暴露「存草稿 / 晋级研究」。
 
 ---
 
@@ -188,7 +188,8 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
 | **grad clip** | 1.0 |
 | **batch** | 默认 2048；范围 16–4096 |
-| **subsample** | `t_sample_frac` 默认 **1**（不截断）；小于 1 才抽训练日。回归融合和排序头都按 **整日组** 取 batch，一组放不进剩余名额即停；仅纯 MSE 时行级抽样。抽样只作用在训练日，Holdout 不进训练 |
+| **全样本** | 采样率已下线，训练固定用满训练段。回归融合和排序头都按 **整日组** 取 batch，一组放不进剩余名额即停；仅纯 MSE 时行级打包。Holdout 不进训练 |
+| **近期权重** | `recency_half_life` 默认 **0**（等权）。>0 时按决策日做指数衰减：`w = 0.5 ** (距最后训练日的交易日数 / half_life)`，最近一天为 1。排序/ListNet 按**日损失**加权平均，纯 MSE 按行加权平均；Holdout / val 评估不加权。旧草稿缺该键按 0 处理 |
 | **序列预处理** | 因子列：开盘立方截面 z，缺测写 0；排序头再裁 ±`LAMBDARANK_Z_CLIP`。`age_td` 不做 z。gap 按 train 行 1%/99% clip。因子序列不展开成 `(N,L,F)` |
 | **线程** | `TORCH_NUM_THREADS` 默认 **4**；interop=1；BLAS/OMP 仍为 1 |
 | **取数** | numpy 切片再 `as_tensor`（避免大张量高级索引 OpenMP SIGSEGV） |
@@ -245,7 +246,7 @@ Arm·L 排序树：截断 30、120 棵、`max_depth=5`、`num_leaves=32`、`subs
 - 绝对 lift：`cs_rank_ic(T) − cs_rank_ic(L) ≥ 0.01`，**或**相对 lift ≥ **20%**
 - 基线 Rank ICIR &gt; 0 时，候选不得低于基线 × (1 − **0.10**)
 - 基线 Rank ICIR ≤ 0 时，候选 Rank ICIR 必须 &gt; 0
-- 非正式对照（因子不是全量、采样不是 100%、或评估窗不共享）写 `applicable=false` 且 `pass=false`
+- 非正式对照（因子不是全量、或评估窗不共享）写 `applicable=false` 且 `pass=false`
 
 惩罚用的是 `cs_rank_icir`。卡片上的 ICIR 仍是 Pearson `cs_icir`。排序头卡片第三格是 NDCG@30，第四格是命中。
 
@@ -256,8 +257,9 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 须同时满足：
 
 1. 序列档是 full：`seq_feat_set=seq_full`。旧草稿没有这一项时，仍看 `full_aoo` / `full_atc`
-2. `t_sample_pct ≥ 99.999`（100%）
-3. `eval_shared`（共享键 + 两侧 OOS + 同 `eval_start`）
+2. `eval_shared`（共享键 + 两侧 OOS + 同 `eval_start`）
+
+采样率已下线，训练固定全样本，不再作为对照条件。
 
 再叠加：`gate_pass=true`，且 draft 与 last 的协议键一致（`_PROMOTE_PROTOCOL_KEYS`）。
 
@@ -275,12 +277,12 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 | dropout / epochs / patience | 0.1 / 20 / **3** |
 | val_frac | **0.10**（钳 0.05–0.10） |
 | batch_size / lr | **2048** / 沪深300 **1e-4**，大池 **1e-3** |
-| t_sample_pct | **100**（frac 1，不截断） |
+| recency_half_life | **0**（等权；>0 为近期衰减半衰期，交易日，上限 1200） |
 | device | cpu |
 | seed | **42** |
 | full_aoo / full_atc | True / True（不进编码器；序列档另看 `seq_feat_set`） |
 
-边界：`d_model≥16`；`nlayers 1–6`；`batch 16–4096`；`epochs 1–40`；`patience 0–40`；`val_frac 0.05–0.10`；`seq_len 5–60`；`t_sample_pct (0.1,100]`；`d_model % nhead == 0`。
+边界：`d_model≥16`；`nlayers 1–6`；`batch 16–4096`；`epochs 1–40`；`patience 0–40`；`val_frac 0.05–0.10`；`seq_len 5–60`；`d_model % nhead == 0`。
 
 ---
 
@@ -312,7 +314,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 - Arm·T：**numpy batch**。因子序列只存因子行加窗口行号，按 batch 取 `L` 天，不常驻 `(N, L, F)`。历史回测打分沿用这份视图
 - CS-z 前释放 `fac.X`
-- 8GB 建议：`d_model≤64`，下调 lookback / 池 / 采样%
+- 8GB 建议：`d_model≤64`，下调 lookback / 池
 - 按日志阶段定位崩溃：model build / buffers / fit start / step（见 desk `_arm_t_log_has`）
 
 ---
@@ -321,7 +323,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 1. **不进生产 score**（无 promote-live / active）
 2. **不改写** 研究枢纽里 ŷ_τ30…90 的套槽模型。四头 ŷ 由枢纽选臂后读本厂版本
-3. 采样可以调低；默认是 **100%**。L 始终全样本
+3. 采样率已下线，固定全样本；需要控内存时下调 lookback / 池 / `d_model`
 4. 因子 core/full **只作用于 T**
 5. Holdout 上的 epoch 指标 **不选权重**；选权 / 早停只用 train 尾部 validation（回归 MSE / 排序 NDCG@30）
 6. 不做多 seed 搜索（seed=42）。页内单臂；双臂只留 CLI `--factory LT`
@@ -334,6 +336,8 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 | 日期 | 说明 |
 |--|--|
+| 2026-12-02 | 采样率下线：Arm·T 固定全样本，移除页面/desk 的 `t_sample_pct` 与 CLI `--t-sample-frac` 调用；旧参数键在归一化时丢弃 |
+| 2026-12-02 | 新增 `recency_half_life`（默认 0=等权）：按决策日做指数时间衰减，排序/ListNet 按日、纯 MSE 按行加权；Holdout 评估不加权，旧草稿缺键按 0 处理 |
 | 2026-12-02 | 立方起点跳过截面票数不足的旧薄立方前缀（meta `n_codes` 低于物化覆盖门槛），避免训练窗首日缺立方被误判为内部缺口 |
 | 2026-11-28 | LambdaRank 截断从 12 改回 30。截断 12 的 Arm·L 重拟合回测差于截断 30 |
 | 2026-11-28 | 排序头与 Arm·L 排序树的 LambdaRank 截断都改为 12（同一常量）。评测 NDCG 仍是 @30。已落盘权重仍按训练时的截断推理 |

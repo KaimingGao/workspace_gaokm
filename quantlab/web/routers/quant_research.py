@@ -293,7 +293,7 @@ def quant_roll_gate(
     from core.research.roll_gate import start_roll_gate_job
 
     try:
-        return start_roll_gate_job(lookback=body.lookback, holdout=body.holdout, folds=body.folds)
+        return start_roll_gate_job(lookback=body.lookback, holdout=body.holdout, folds=body.folds, ensembles=body.ensembles)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 

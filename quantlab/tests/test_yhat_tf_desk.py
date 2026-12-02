@@ -218,26 +218,23 @@ class TestYhatTfHardenParams(unittest.TestCase):
                 if tok.startswith("--"):
                     self.assertIn(tok, help_out, f"{head}: 脚本不接受 {tok}")
 
-    def test_t_sample_pct_desk_and_cli(self):
+    def test_t_sample_pct_removed(self):
         from core.research.yhat_tf_desk import (
             _normalize_fit_params,
             build_holdout_cli,
             default_fit_params,
             harden_fit_params,
+            without_retired_param_warnings,
         )
 
-        self.assertEqual(default_fit_params("oo")["t_sample_pct"], 100.0)
+        self.assertNotIn("t_sample_pct", default_fit_params("oo"))
         omitted, _ = harden_fit_params("oo", {"lookback": 1000})
         self.assertTrue(omitted["full_aoo"])
         self.assertEqual(omitted["factor_pack"], "aoo_full")
-        self.assertEqual(omitted["t_sample_pct"], 100.0)
+        self.assertNotIn("t_sample_pct", omitted)
         keep, _ = harden_fit_params("oo", {"t_sample_pct": 25})
-        self.assertEqual(keep["t_sample_pct"], 25)
-        self.assertIn("--t-sample-frac 0.25", build_holdout_cli("oo", keep))
-        full, warns = harden_fit_params("oo", {"t_sample_pct": 100, "d_model": 512})
-        self.assertEqual(full["t_sample_pct"], 100)
-        self.assertIn("--t-sample-frac 1", build_holdout_cli("oo", full))
-        self.assertFalse(any("OOM" in w for w in warns))
+        self.assertNotIn("t_sample_pct", keep)
+        self.assertNotIn("--t-sample-frac", build_holdout_cli("oo", keep))
         from core.research.yhat_tf_desk import without_retired_param_warnings
 
         stale = {
@@ -249,19 +246,17 @@ class TestYhatTfHardenParams(unittest.TestCase):
         served = without_retired_param_warnings(stale)
         self.assertEqual(served["param_warnings"], ["batch: 8→16"])
         self.assertEqual(len(stale["param_warnings"]), 2)
-        tiny, tw = harden_fit_params("oo", {"t_sample_pct": 0.01})
-        self.assertEqual(tiny["t_sample_pct"], 0.1)
-        self.assertTrue(any("t_sample_pct:" in w for w in tw))
         # 旧绝对行上限丢弃；厂 T 固定单臂，不因传入 arms 改回双臂
         legacy, _lw = harden_fit_params("oo", {"max_train_rows": 40000, "arms": "L,T"})
         self.assertNotIn("max_train_rows", legacy)
         self.assertEqual(legacy["arms"], "T")
-        self.assertEqual(legacy["t_sample_pct"], 100.0)
-        # Holdout args.t_sample_frac → desk t_sample_pct（避免 ingest 掉回别的数）
-        via_frac = _normalize_fit_params("oo", {"t_sample_frac": 1.0, "watching_limit": 800})
-        self.assertEqual(via_frac["t_sample_pct"], 100.0)
+        # 旧 Holdout 的采样键也一并丢弃，固定全样本
+        via_frac = _normalize_fit_params(
+            "oo", {"t_sample_frac": 0.25, "watching_limit": 800}
+        )
         self.assertNotIn("t_sample_frac", via_frac)
-        self.assertIn("--t-sample-frac 1", build_holdout_cli("oo", via_frac))
+        self.assertNotIn("t_sample_pct", via_frac)
+        self.assertNotIn("--t-sample-frac", build_holdout_cli("oo", via_frac))
 
     def test_arm_l_defaults_match_hub_windows(self):
         from core.research.yhat_tf_desk import (
@@ -292,7 +287,6 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertAlmostEqual(float(oo_t["val_frac"]), ARM_T_VAL_FRAC)
         self.assertEqual(oo_t["batch_size"], ARM_T_BATCH)
         self.assertEqual(oo_t["seq_len"], ARM_T_SEQ_LEN)
-        self.assertEqual(oo_t["t_sample_pct"], 100.0)
         self.assertEqual(oo_t["lr"], 1e-4)
         self.assertTrue(oo_t["full_aoo"])
         self.assertEqual(oo_t["feature_set"], "hs300")
@@ -536,6 +530,37 @@ class TestYhatTfHardenParams(unittest.TestCase):
             self.assertEqual(p["factor_pack"], "aoo_full")
             self.assertNotIn("patience", p)
             self.assertNotIn("val_frac", p)
+
+    def test_recency_half_life_params(self):
+        from core.research.yhat_tf_desk import (
+            _protocol_matches,
+            build_holdout_argv,
+            default_fit_params,
+            factory_scope,
+            harden_fit_params,
+        )
+
+        with factory_scope("T"):
+            self.assertEqual(
+                float(default_fit_params("oo")["recency_half_life"]), 0.0
+            )
+            hard, warns = harden_fit_params("oo", {"recency_half_life": 5000})
+            self.assertEqual(float(hard["recency_half_life"]), 1200.0)
+            self.assertTrue(any("recency_half_life" in w for w in warns))
+            argv = build_holdout_argv("oo", {"recency_half_life": 250})
+            self.assertIn("--recency-half-life", argv)
+            self.assertEqual(argv[argv.index("--recency-half-life") + 1], "250")
+        with factory_scope("L"):
+            self.assertNotIn("recency_half_life", default_fit_params("oo"))
+        # 旧草稿没有该键时按 0（等权）比较；显式不同才判漂移。
+        ok, drift = _protocol_matches({}, {"recency_half_life": 0.0})
+        self.assertTrue(ok)
+        self.assertEqual(drift, [])
+        ok2, drift2 = _protocol_matches(
+            {"recency_half_life": 0.0}, {"recency_half_life": 250}
+        )
+        self.assertFalse(ok2)
+        self.assertEqual(drift2, ["recency_half_life"])
 
     def test_bool_strings_share_one_table(self):
         from core.research.yhat_tf_desk import _protocol_matches, compute_parity
@@ -2117,7 +2142,10 @@ class TestYhatTfPageWiring(unittest.TestCase):
             html_t,
         )
         self.assertNotIn('value="256"', html_t)
-        self.assertIn('value="100"', html_t)
+        self.assertIn(
+            'data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0"',
+            html_t,
+        )
         self.assertIn('data-pool="hs300" value="hs300" checked', html_t)
         self.assertIn('value="60"', html_t)
         self.assertNotIn("实验臂与 Gate 说明", html)
@@ -2219,6 +2247,7 @@ class TestYhatTfPageWiring(unittest.TestCase):
             ("nlayers", ARM_T_NLAYERS),
             ("batch_size", ARM_T_BATCH),
             ("epochs", ARM_T_EPOCHS),
+            ("recency_half_life", 0),
             ("seq_len", ARM_T_SEQ_LEN),
         ):
             self.assertIn(f'sectionNum(section, "{key}", {num})', hub_js_src)
@@ -2228,10 +2257,12 @@ class TestYhatTfPageWiring(unittest.TestCase):
         )
         self.assertEqual(hub_js_src.count('loss: "mse"'), 2)
         self.assertEqual(hub_js_src.count('loss: "lambdarank"'), 2)
-        # 四头字段对齐：模型 d_model/layers/loss · 训练 batch/epochs/T采样%；仅 τc* 多 tau_end
-        # nhead/mlp/dropout/lr 不进页面（CLI/草稿可配）
-        self.assertIn("T采样%", html)
-        self.assertIn('data-param="t_sample_pct"', html)
+        # 四头字段对齐：模型 d_model/layers/loss · 训练 batch/epochs/近期半衰期；仅 τc* 多 tau_end
+        # nhead/mlp/dropout/lr 不进页面（CLI/草稿可配）；采样率已下线
+        self.assertNotIn("T采样%", html)
+        self.assertNotIn('data-param="t_sample_pct"', html)
+        self.assertIn("近期半衰期", html)
+        self.assertIn('data-param="recency_half_life"', html)
         self.assertNotIn('data-param="max_train_rows"', html)
         self.assertNotIn('data-arm="', html)  # 臂勾选已下线
         for hidden in ("nhead", "mlp_hidden", "dropout", "lr", "patience", "val_frac"):
@@ -2285,7 +2316,7 @@ class TestYhatTfPageWiring(unittest.TestCase):
                 "loss",
                 "batch_size",
                 "epochs",
-                "t_sample_pct",
+                "recency_half_life",
                 "seq_len",
             ):
                 self.assertIn(f'data-param="{key}"', panel, msg=f"{head}.{key}")

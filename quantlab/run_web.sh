@@ -14,6 +14,10 @@ LOG_FILE="${WEB_LOG_FILE:-$ROOT/data/run_web.log}"
 HOST="${WEB_HOST:-127.0.0.1}"
 PORT="${WEB_PORT:-8000}"
 
+# L1 全池并行默认 min(核数-1, 8)，8GB 机器上会和 Trae/浏览器互抢内存打到 swap。
+# 默认压到 3，可用 OO_RIDGE_WORKERS 覆盖。
+export OO_RIDGE_WORKERS="${OO_RIDGE_WORKERS:-3}"
+
 _mkdir_data() {
   mkdir -p "$(dirname "$PID_FILE")" "$(dirname "$LOG_FILE")"
 }

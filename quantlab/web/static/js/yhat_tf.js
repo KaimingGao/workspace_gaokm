@@ -237,7 +237,7 @@ const FACTOR_PARAM_NOISE = new Set([
   "batch_size",
   "epochs",
   "lr",
-  "t_sample_pct",
+  "recency_half_life",
   "seq_feat_set",
   "seq_len",
   "device",
@@ -311,14 +311,6 @@ function seqFeatChip(featSet, pack) {
   if (key === "seq32") return "32维";
   if (key === "seq64") return "64维";
   return table.core;
-}
-
-function formatTSamplePct(raw) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return "T采样100%";
-  if (n >= 100) return "T采样100%";
-  const s = Number.isInteger(n) ? String(n) : String(n).replace(/\.?0+$/, "");
-  return `T采样${s}%`;
 }
 
 function updateProtocolPreviews(panel) {
@@ -482,7 +474,8 @@ function paramChipPairs(params) {
       ["d_model", params.d_model],
       ["layers", params.nlayers],
       ["batch", params.batch_size],
-      ["epochs", params.epochs]
+      ["epochs", params.epochs],
+      ["half_life", params.recency_half_life]
     );
   }
   return pairs.filter(([, v]) => v != null && v !== "");
@@ -1133,8 +1126,7 @@ function protocolTagFromParams(params) {
   const seqLen = Number(params.seq_len) || 60;
   const pack = String(params.factor_pack || "");
   const f = seqFeatChip(params.seq_feat_set, pack);
-  const cap = formatTSamplePct(params.t_sample_pct);
-  return `T · L${seqLen}×${f} · ${cap}`;
+  return `T · L${seqLen}×${f}`;
 }
 
 function fitActionLabel(st) {
@@ -2597,7 +2589,7 @@ export function initYhatTf(_ctx, factory = "T") {
       const t = ev.target;
       if (
         t?.matches?.(
-          '[data-param-radio="seq_feat_set"], [data-param="seq_len"], [data-param="t_sample_pct"], [data-pool], [data-param="lookback"], [data-param="holdout_trading_days"], [data-param="ridge_alpha"]'
+          '[data-param-radio="seq_feat_set"], [data-param="seq_len"], [data-pool], [data-param="lookback"], [data-param="holdout_trading_days"], [data-param="ridge_alpha"]'
         )
       ) {
         updateProtocolPreviews(panel);

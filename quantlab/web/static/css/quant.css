@@ -12691,7 +12691,7 @@ button.quant-integrity-cell:hover,
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.2rem 0.35rem;
-  max-width: min(100%, 28rem);
+  max-width: min(100%, 34rem);
   padding: 0.2rem 0.5rem;
   border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   border-radius: 3px;

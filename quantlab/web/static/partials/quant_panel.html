@@ -140,7 +140,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" aria-label="ŷ_oo batch" /></label>
                 <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" aria-label="ŷ_oo epochs" /></label>
-                <label class="quant-inline-num" title="相对训练段采样 %。默认 100，不截断。"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" aria-label="ŷ_oo 采样百分比" /></label>
+                <label class="quant-inline-num" title="按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" aria-label="ŷ_oo 近期半衰期" /></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="T" role="group" aria-label="模型">
@@ -295,7 +295,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" aria-label="ŷ_τc batch" /></label>
                 <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" aria-label="ŷ_τc epochs" /></label>
-                <label class="quant-inline-num" title="相对训练段采样 %。默认 100，不截断。"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" aria-label="ŷ_τc 采样百分比" /></label>
+                <label class="quant-inline-num" title="按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" aria-label="ŷ_τc 近期半衰期" /></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="T" role="group" aria-label="模型">
@@ -421,7 +421,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" aria-label="ŷ_oo_rank batch" /></label>
                 <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" aria-label="ŷ_oo_rank epochs" /></label>
-                <label class="quant-inline-num" title="相对训练段采样 %。默认 100，不截断。"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" aria-label="ŷ_oo_rank 采样百分比" /></label>
+                <label class="quant-inline-num" title="按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" aria-label="ŷ_oo_rank 近期半衰期" /></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="T" role="group" aria-label="模型">
@@ -553,7 +553,7 @@
               <div class="yhat-tf-param-fields">
                 <label class="quant-inline-num"><span>batch</span><input data-param="batch_size" type="number" min="16" max="4096" step="8" value="2048" aria-label="ŷ_τc_rank batch" /></label>
                 <label class="quant-inline-num"><span>epochs</span><input data-param="epochs" type="number" min="1" max="40" step="1" value="20" aria-label="ŷ_τc_rank epochs" /></label>
-                <label class="quant-inline-num" title="相对训练段采样 %。默认 100，不截断。"><span>T采样%</span><input data-param="t_sample_pct" type="number" min="0.1" max="100" step="0.1" value="100" aria-label="ŷ_τc_rank 采样百分比" /></label>
+                <label class="quant-inline-num" title="按决策日做指数时间衰减，越近权重越高。半衰期单位交易日；0=等权（默认）。"><span>近期半衰期</span><input data-param="recency_half_life" type="number" min="0" max="1200" step="10" value="0" aria-label="ŷ_τc_rank 近期半衰期" /></label>
               </div>
             </div>
             <div class="yhat-tf-param-group yhat-tf-param-group--model" data-hub-fields="T" role="group" aria-label="模型">
@@ -642,8 +642,8 @@
             </div>
           </details>
           <div class="quant-rg-protocol" aria-label="滚动验证协议">
-            <label class="quant-rg-kv quant-rg-param" title="训练回看窗交易日，100–1000；默认 300">
-              <span class="quant-rg-k">LB</span><input id="quant-rg-lookback" class="quant-rg-input" type="number" min="100" max="1000" step="10" value="300" inputmode="numeric" aria-label="训练回看窗交易日" />
+            <label class="quant-rg-kv quant-rg-param" title="训练回看窗交易日，300–1000；默认 300">
+              <span class="quant-rg-k">LB</span><input id="quant-rg-lookback" class="quant-rg-input" type="number" min="300" max="1000" step="10" value="300" inputmode="numeric" aria-label="训练回看窗交易日" />
             </label>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
             <label class="quant-rg-kv quant-rg-param" title="每折 Holdout 交易日，1–10；默认 1">
@@ -652,6 +652,10 @@
             <span class="quant-rg-sep" aria-hidden="true">×</span>
             <label class="quant-rg-kv quant-rg-param" title="连续验证轮数，1–30；默认 10">
               <input id="quant-rg-folds" class="quant-rg-input" type="number" min="1" max="30" step="1" value="10" inputmode="numeric" aria-label="验证轮数" /><span class="quant-rg-k">轮</span>
+            </label>
+            <span class="quant-rg-sep" aria-hidden="true">·</span>
+            <label class="quant-rg-kv quant-rg-param" title="Ensemble 独立训练模型数，1–3；默认 1（单用），LB 自动切成等长段加权平均">
+              <span class="quant-rg-k">EN</span><input id="quant-rg-ensembles" class="quant-rg-input" type="number" min="1" max="3" step="1" value="1" inputmode="numeric" aria-label="Ensemble 模型数" />
             </label>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
             <span class="quant-rg-kv" title="回归头 ŷ&gt;0.1%，排序头当天名次&lt;6（1=最高），入选等权"><span class="quant-rg-v">ŷ&gt;0.1% ∧ rank&lt;6</span></span>

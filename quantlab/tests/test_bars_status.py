@@ -211,6 +211,12 @@ class TestBarsStatus(unittest.TestCase):
             "message": "已剔除无日 K：贝特瑞（920185）；补齐 1 只",
             "count": 2,
         }
+        # 本测失败分支会清当日强制刷新标记，重定向到临时文件，勿动 live
+        import shutil
+        import tempfile
+
+        marker_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, marker_dir, True)
         with patch(
             "core.watching.store.read_watching",
             return_value={"watchlist": ["600519", "920185"]},
@@ -237,6 +243,9 @@ class TestBarsStatus(unittest.TestCase):
         ) as prune, patch(
             "core.data.service.get_research_service",
             return_value=_Svc(),
+        ), patch(
+            "core.paths.BARS_FORCED_SESSION_PATH",
+            os.path.join(marker_dir, "bars_forced_session.json"),
         ):
             out = refresh_bars_only(watching_limit=100, mode="topup")
         self.assertTrue(prune.called)
@@ -428,6 +437,84 @@ class TestBarsStatus(unittest.TestCase):
         self.assertEqual(out["bars_refresh"]["failed_count"], 0)
         self.assertEqual(out["bars_refresh"]["remote_count"], 1)
         marked.assert_called_once()
+
+    def _refresh_with_bars(self, before_series, after_bars, stored_bars):
+        """跑一次 topup，返回 (out, invalidate mock)。"""
+        from core.research.panel_fingerprint import bars_fingerprint
+        from quant.research.bars_status import refresh_bars_only
+
+        class _Svc:
+            def get_bars_batch(self, codes, **kwargs):
+                return [
+                    {
+                        "bars": list(after_bars),
+                        "data_source": "akshare_cn_daily:qfq",
+                    }
+                    for _ in codes
+                ]
+
+        invalidate = patch("core.research.lake_bridge.invalidate_l1_many", return_value={})
+        with patch("core.watching.store.read_watching", return_value={"watchlist": ["600519"]}), patch(
+            "quant.research.watching_universe.merge_cluster_universe",
+            return_value={"codes": ["600519"], "code_roles": {}},
+        ), patch(
+            "quant.research.bars_status.expected_latest_daily_bar_date",
+            return_value="2026-08-22",
+        ), patch(
+            "quant.research.bars_status._last_bar_date_for_code",
+            return_value="2026-08-20",
+        ), patch(
+            "quant.research.bars_status._cached_daily_bar_count",
+            return_value=5000,
+        ), patch(
+            "quant.research.bars_status.build_bars_status",
+            return_value={"success": True},
+        ), patch(
+            "core.data.service.get_research_service",
+            return_value=_Svc(),
+        ), patch(
+            "quant.research.bars_daily.mark_force_latest_bars_done",
+        ), patch(
+            "quant.research.bars_diff.write_bars_refresh_diff",
+        ), patch(
+            "quant.research.bars_diff.load_cn_qfq_series",
+            return_value=before_series,
+        ), patch(
+            "quant.research.bars_status._current_bars_and_fp",
+            return_value=(list(after_bars), bars_fingerprint(list(after_bars))),
+        ), patch(
+            "core.research.feature_lake.read_stock_meta",
+            return_value={"bars_fp": bars_fingerprint(stored_bars)},
+        ), invalidate as mocked:
+            out = refresh_bars_only(watching_limit=100, mode="topup")
+        return out, mocked
+
+    def test_tail_append_keeps_l1_and_l2(self):
+        before = {"600519": {"2026-08-20": (10.0, 100.0)}}
+        after = [
+            {"date": "2026-08-20", "close": 10.0, "volume": 100.0},
+            {"date": "2026-08-21", "close": 10.2, "volume": 120.0},
+        ]
+        out, invalidate = self._refresh_with_bars(before, after, [after[0]])
+        self.assertEqual(out["bars_refresh"]["l1_tail_kept"], 1)
+        self.assertEqual(out["bars_refresh"]["l1_invalidated"], 0)
+        invalidate.assert_not_called()
+
+    def test_price_revision_invalidates_since_changed_day(self):
+        before = {"600519": {"2026-08-20": (10.0, 100.0)}}
+        after = [
+            {"date": "2026-08-20", "close": 9.5, "volume": 100.0},
+            {"date": "2026-08-21", "close": 9.6, "volume": 120.0},
+        ]
+        stored = [{"date": "2026-08-20", "close": 10.0, "volume": 100.0}]
+        out, invalidate = self._refresh_with_bars(before, after, stored)
+        self.assertEqual(out["bars_refresh"]["l1_invalidated"], 1)
+        self.assertEqual(out["bars_refresh"]["l1_tail_kept"], 0)
+        invalidate.assert_called_once()
+        args, kwargs = invalidate.call_args
+        self.assertEqual(list(args[0]), ["600519"])
+        self.assertEqual(kwargs.get("since_by_code"), {"600519": "2026-08-20"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -224,8 +224,17 @@ def _l1_dates_before_invalidate(code: str, families: Sequence[str]) -> tuple:
     return dates, had_shard, unreadable
 
 
-def invalidate_l1_for_code(code: str, *, families: Optional[Sequence[str]] = None) -> None:
-    """bars topup / 复权改写后使该票 L1 miss，并作废这些日期的 L2。"""
+def invalidate_l1_for_code(
+    code: str,
+    *,
+    families: Optional[Sequence[str]] = None,
+    since: Optional[str] = None,
+) -> None:
+    """bars topup / 复权改写后使该票 L1 miss，并作废这些日期的 L2。
+
+    ``since`` 给定时只作废该交易日及之后的 L2（历史被改写时用），
+    之前的立方价量未变，保留可避免整窗重建。L1 文件仍整票删除。
+    """
     from core.research import feature_lake as lake
     from core.research.day_cube_gc import note_all_dates, note_stale_dates
 
@@ -261,23 +270,39 @@ def invalidate_l1_for_code(code: str, *, families: Optional[Sequence[str]] = Non
                 code,
                 len(dates),
             )
+        since_day = str(since or "")[:10]
+        if dates and since_day:
+            dates = {d for d in dates if str(d)[:10] >= since_day}
         if dates:
             note_stale_dates(dates)
     except Exception:  # noqa: BLE001
         logger.debug("l2 note after l1 invalidate failed code=%s", code, exc_info=True)
 
 
-def invalidate_l1_many(codes: Sequence[str]) -> Dict[str, Any]:
-    """删这批票的 L1，合并后作废对应 L2 日期，再回收冷宇宙。"""
+def invalidate_l1_many(
+    codes: Sequence[str],
+    *,
+    since_by_code: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """删这批票的 L1，合并后作废对应 L2 日期，再回收冷宇宙。
+
+    ``since_by_code``：按票指定 L2 作废起点（第一个被改写的交易日），
+    未给出的票仍作废全部历史日期。
+    """
     from core.research.day_cube_gc import l2_invalidation_batch, prune_cold
 
+    since_map = {
+        str(k or "").strip(): str(v or "")[:10]
+        for k, v in (since_by_code or {}).items()
+        if str(k or "").strip() and str(v or "").strip()
+    }
     n = 0
     with l2_invalidation_batch() as bucket:
         for raw in codes or []:
             c = str(raw or "").strip()
             if not c:
                 continue
-            invalidate_l1_for_code(c)
+            invalidate_l1_for_code(c, since=since_map.get(c))
             n += 1
     try:
         prune = prune_cold()

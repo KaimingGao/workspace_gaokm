@@ -38,6 +38,46 @@ class TestBarsDiff(unittest.TestCase):
         self.assertNotIn("300750", by_code)
         self.assertIn("价变 1", diff["headline"])
 
+    def test_daily_change_tail_keeps_history(self) -> None:
+        from quant.research.bars_diff import daily_bars_change
+
+        before = {"2026-10-20": _bar(10.0, 100.0), "2026-10-21": _bar(10.1, 110.0)}
+        after = {**before, "2026-10-22": _bar(10.3, 120.0)}
+        self.assertEqual(daily_bars_change(before, after), ("tail", ""))
+
+    def test_daily_change_price_revision_marks_since(self) -> None:
+        from quant.research.bars_diff import daily_bars_change
+
+        before = {"2026-10-20": _bar(10.0, 100.0), "2026-10-21": _bar(10.1, 110.0)}
+        after = {
+            "2026-10-20": _bar(10.0, 100.0),
+            "2026-10-21": _bar(9.5, 110.0),
+            "2026-10-22": _bar(9.6, 120.0),
+        }
+        self.assertEqual(daily_bars_change(before, after), ("revised", "2026-10-21"))
+
+    def test_daily_change_removed_day_is_revision(self) -> None:
+        from quant.research.bars_diff import daily_bars_change
+
+        before = {"2026-10-20": _bar(10.0, 100.0), "2026-10-21": _bar(10.1, 110.0)}
+        after = {"2026-10-20": _bar(10.0, 100.0)}
+        self.assertEqual(daily_bars_change(before, after), ("revised", "2026-10-21"))
+
+    def test_daily_change_ignores_older_history_outside_window(self) -> None:
+        from quant.research.bars_diff import daily_bars_change
+
+        before = {"2020-01-02": _bar(1.0, 1.0), "2026-10-21": _bar(10.0, 100.0)}
+        after = {"2026-10-21": _bar(10.0, 100.0), "2026-10-22": _bar(10.1, 100.0)}
+        self.assertEqual(daily_bars_change(before, after), ("tail", ""))
+
+    def test_daily_change_unknown_without_snapshot(self) -> None:
+        from quant.research.bars_diff import daily_bars_change
+
+        self.assertEqual(
+            daily_bars_change(None, {"2026-10-21": _bar(10.0, 100.0)}),
+            ("unknown", ""),
+        )
+
     def test_roundtrip_file(self) -> None:
         diff = diff_daily_series({}, {}, mode="topup", universe_count=0)
         with tempfile.TemporaryDirectory() as tmp:

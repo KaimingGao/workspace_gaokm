@@ -37,6 +37,8 @@ from core.research.yhat_transformer.heads import (
     ARM_T_LOOKBACK,
     ARM_T_NLAYERS,
     ARM_T_PATIENCE,
+    ARM_T_RECENCY_HALF_LIFE,
+    ARM_T_RECENCY_HALF_LIFE_MAX,
     ARM_T_SEQ_LEN,
     ARM_T_SEQ_MIN,
     ARM_T_VAL_FRAC,
@@ -530,7 +532,7 @@ _PROMOTE_PROTOCOL_KEYS = (
     "seq_feat_set",
     "full_aoo",
     "full_atc",
-    "t_sample_pct",
+    "recency_half_life",
     "holdout_trading_days",
     "seq_len",
     "lookback",
@@ -590,9 +592,12 @@ def _protocol_values(params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     for k in _PROMOTE_PROTOCOL_KEYS:
         if k not in p:
+            # 旧草稿没有近期衰减键：按等权（0）参与比较，避免误判漂移。
+            if k == "recency_half_life":
+                out[k] = 0.0
             continue
         v = p.get(k)
-        if k == "t_sample_pct":
+        if k == "recency_half_life":
             try:
                 out[k] = float(f"{float(v):.6g}")
             except (TypeError, ValueError):
@@ -611,7 +616,7 @@ def _protocol_matches(
     drift: List[str] = []
     for k in keys:
         va, vb = pa.get(k), pb.get(k)
-        if k == "t_sample_pct":
+        if k == "recency_half_life":
             try:
                 if abs(float(va) - float(vb)) > 1e-6:
                     drift.append(k)
@@ -792,8 +797,8 @@ def default_fit_params(head: str) -> Dict[str, Any]:
         "patience": ARM_T_PATIENCE,
         "val_frac": ARM_T_VAL_FRAC,
         "lr": ARM_T_POOL_LR,
-        # Arm·T 相对训练段 subsample（%）；默认 100=不截断。Arm·L 仍全样本。
-        "t_sample_pct": 100.0,
+        # Arm·T 近期样本时间衰减半衰期（交易日）；0=等权。
+        "recency_half_life": ARM_T_RECENCY_HALF_LIFE,
         "arms": "T",
         "device": "cpu",
         "factor_pack": spec.factor_pack,
@@ -826,7 +831,7 @@ def default_fit_params(head: str) -> Dict[str, Any]:
             base["d_model"] = 64
             base["nlayers"] = 3
             base["epochs"] = 12
-            base["t_sample_pct"] = 10.0
+            base.pop("recency_half_life", None)
             # Arm·T 选权键不进因子厂协议。
             base.pop("patience", None)
             base.pop("val_frac", None)
@@ -848,7 +853,7 @@ def default_fit_params(head: str) -> Dict[str, Any]:
                 "patience",
                 "val_frac",
                 "lr",
-                "t_sample_pct",
+                "recency_half_life",
                 "seq_feat_set",
                 "seq_len",
                 "device",
@@ -878,7 +883,7 @@ _DESK_PARAM_KEYS = frozenset(
         "patience",
         "val_frac",
         "lr",
-        "t_sample_pct",
+        "recency_half_life",
         "arms",
         "device",
         "factor_pack",
@@ -991,20 +996,24 @@ def harden_fit_params(head: str, params: Dict[str, Any]) -> tuple[Dict[str, Any]
         out.pop("patience", None)
         out.pop("val_frac", None)
     out["lr"] = _as_bounded_float(out.get("lr"), ARM_T_POOL_LR, 1e-5, 1e-1)
-    # Arm·T subsample %：(0,100]；默认 100=不截断。旧键 max_train_rows 丢弃。
+    # 采样率已下线：Arm·T 固定全样本。旧盘遗留的键直接丢弃。
     out.pop("max_train_rows", None)
-    try:
-        pct = float(out.get("t_sample_pct", 100.0))
-    except (TypeError, ValueError):
-        pct = 100.0
-        warns.append("t_sample_pct: 无效→100")
-    if pct != pct:  # NaN
-        pct = 100.0
-        warns.append("t_sample_pct: NaN→100")
-    capped_pct = max(0.1, min(100.0, pct))
-    if abs(capped_pct - pct) > 1e-9:
-        warns.append(f"t_sample_pct: {pct}→{capped_pct:g}")
-    out["t_sample_pct"] = float(f"{capped_pct:.6g}")
+    out.pop("t_sample_pct", None)
+    # Arm·T 近期时间衰减半衰期（交易日）；0=等权。非 T 厂丢弃。
+    if normalize_factory() in ("T", "LT"):
+        raw_hl = out.get("recency_half_life", ARM_T_RECENCY_HALF_LIFE)
+        try:
+            orig_hl = float(raw_hl)
+        except (TypeError, ValueError):
+            orig_hl = float(ARM_T_RECENCY_HALF_LIFE)
+        if orig_hl != orig_hl:
+            orig_hl = float(ARM_T_RECENCY_HALF_LIFE)
+        hl = max(0.0, min(float(ARM_T_RECENCY_HALF_LIFE_MAX), orig_hl))
+        if abs(orig_hl - hl) > 1e-9:
+            warns.append(f"recency_half_life: {raw_hl}→{hl:g}")
+        out["recency_half_life"] = float(f"{hl:.6g}")
+    else:
+        out.pop("recency_half_life", None)
 
     # τc*：只校 tau_end，不改用户的长窗 / Holdout
     if spec.id in ("tc", "tc_rank"):
@@ -1121,7 +1130,7 @@ def harden_fit_params(head: str, params: Dict[str, Any]) -> tuple[Dict[str, Any]
             "patience",
             "val_frac",
             "lr",
-            "t_sample_pct",
+            "recency_half_life",
             "seq_feat_set",
             "seq_len",
             "device",
@@ -1168,17 +1177,9 @@ def _normalize_fit_params(head: str, params: Optional[Dict[str, Any]]) -> Dict[s
         incoming["full_atc"] = not bool(ac)
     else:
         incoming.pop("atc_core", None)
-    # Holdout args 用 t_sample_frac；desk 用 t_sample_pct。合并默认前先映射。
-    if "t_sample_frac" in incoming and "t_sample_pct" not in incoming:
-        try:
-            frac = float(incoming.pop("t_sample_frac"))
-        except (TypeError, ValueError):
-            incoming.pop("t_sample_frac", None)
-            frac = None
-        if frac is not None and frac == frac:
-            incoming["t_sample_pct"] = max(0.1, min(100.0, float(frac) * 100.0))
-    else:
-        incoming.pop("t_sample_frac", None)
+    # Holdout 旧参数里的采样键已下线，直接丢弃。
+    incoming.pop("t_sample_frac", None)
+    incoming.pop("t_sample_pct", None)
     merged = default_fit_params(spec.id)
     if incoming:
         for k, v in incoming.items():
@@ -1306,14 +1307,12 @@ def build_holdout_argv(
         )
         lr = float(p["lr"]) if p.get("lr") is not None else float(ARM_T_POOL_LR)
         argv.extend(["--lr", f"{lr:.6g}"])
-        try:
-            pct = float(
-                p.get("t_sample_pct") if p.get("t_sample_pct") is not None else 100.0
-            )
-        except (TypeError, ValueError):
-            pct = 100.0
-        pct = max(0.1, min(100.0, pct))
-        argv.extend(["--t-sample-frac", f"{(pct / 100.0):.6g}"])
+        hl = float(
+            p.get("recency_half_life")
+            if p.get("recency_half_life") is not None
+            else ARM_T_RECENCY_HALF_LIFE
+        )
+        argv.extend(["--recency-half-life", f"{hl:.6g}"])
         if bool(p.get("full_aoo")) and spec.id in ("oo", "oo_rank"):
             argv.append("--full-aoo")
         if spec.id in ("tc", "tc_rank") and not bool(p.get("full_atc", True)):
@@ -2139,7 +2138,6 @@ def _coerce_slot_params(
                 "arms",
                 "loss",
                 "tau_end",
-                "t_sample_pct",
                 "ridge_alpha",
             )
         )

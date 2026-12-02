@@ -60,10 +60,23 @@ DEFAULT_RANK_MAX = 6  # 当天名次，1=最高；须 < 6
 DEFAULT_TOP_N = 10  # 过闸后按名次最多取 N；名次<6 时至多 5 只
 
 # ---- roll_gate-only regularization params (no live impact) ----
-ROLL_GATE_DECAY_RATE = 0.003  # sample weight time decay: exp(-rate * Δday)
 ROLL_GATE_RIDGE_LAMBDA = 10.0  # stronger Ridge in short LB
 ROLL_GATE_LGB_EXTRA = {"min_data_in_leaf": 50, "max_depth": 4, "num_leaves": 15}
 ROLL_GATE_LAMBDA_EXTRA = {"min_child_samples": 50, "max_depth": 4}
+
+# ---- Ensemble cold-start params ----
+DEFAULT_ENSEMBLES = 1  # 默认单模型；UI 可选 1~3
+ENSEMBLE_MAX_SPLITS = 3
+
+
+def _ensemble_weights(n: int) -> List[float]:
+    """按段数生成旧→新递增加权。n=1→[1.0]; n=2→[0.4,0.6]; n=3→[0.25,0.35,0.40]。"""
+    if n <= 1:
+        return [1.0]
+    # 线性递增：第 0 段权重 = 1 - 累加(其余)
+    raw = [i + 1 for i in range(n)]
+    s = sum(raw)
+    return [round(r / s, 2) for r in raw]
 
 ProgressCb = Optional[Callable[[int, int, str], None]]
 
@@ -289,6 +302,7 @@ def _result_params(
     rank_max: int,
     top_n: int,
     arms: Mapping[str, str],
+    ensembles: int = DEFAULT_ENSEMBLES,
 ) -> Dict[str, Any]:
     return {
         "lookback": lookback,
@@ -297,6 +311,7 @@ def _result_params(
         "y_min": y_min,
         "rank_max": rank_max,
         "top_n": top_n,
+        "ensembles": ensembles,
         "universe": "hs300",
         "embargo": 1,
         "arms": {h: arms.get(h) for h in ("oo", "tc", "oo_rank", "tc_rank")},
@@ -322,29 +337,48 @@ def _rank_fit_label(head: str, backend: str) -> str:
     return f"{name} LambdaMART"
 
 
-def _time_decay_weights(row_dates: Sequence[str], decay_rate: float = ROLL_GATE_DECAY_RATE) -> np.ndarray:
-    """按日期给每行赋时间衰减权重。rate=0.003 → 300 天前 ≈0.41。"""
-    from datetime import datetime as _dt
+def _ensemble_splits(full_lb: int, ensembles: int = DEFAULT_ENSEMBLES) -> List[Tuple[int, int]]:
+    """把 full_lb 切成 ``ensembles`` 段，旧→新。允许段间 1-2 天重叠（LB 不能整除时）。
 
-    dates = []
-    for d in row_dates:
-        try:
-            dates.append(_dt.fromisoformat(str(d)[:10]))
-        except (ValueError, TypeError):
-            dates.append(None)
-    valid = [d for d in dates if d is not None]
-    if not valid:
-        return np.ones(len(row_dates), dtype=np.float64)
-    ref = max(valid)
-    diffs = []
-    for d in dates:
-        if d is None:
-            diffs.append(0.0)
-        else:
-            diffs.append((ref - d).days)
-    diffs_arr = np.asarray(diffs, dtype=np.float64)
-    w = np.exp(-float(decay_rate) * np.clip(diffs_arr, 0, None))
-    return w.astype(np.float64, copy=False)
+    返回 [(start_off, end_off), ...]，都是相对于 fit_end 的负数。
+    例 full_lb=900, ens=3 → [(-900,-600), (-600,-300), (-300,0)] 无重叠
+    例 full_lb=700, ens=3 → [(-700,-467), (-466,-233), (-232,0)] 段间重叠 1 天
+    """
+    full = max(1, int(full_lb))
+    n = max(1, min(int(ensembles), ENSEMBLE_MAX_SPLITS))
+    if n == 1:
+        return [(-full, 0)]
+    # 每段 ceil(full/n) → 自然产生重叠（约 1-2 天）
+    import math as _math
+
+    per = _math.ceil(full / n)  # 例 LB=700,n=3 → per=234
+    splits: List[Tuple[int, int]] = []
+    for i in range(n):
+        # 从最新往最老算
+        end_off = (i - n + 1) * per  # 最后一段 i=n-1 → end=0
+        start_off = end_off - per
+        splits.append((start_off, end_off))
+    # 第一段（最老）对齐 -full，允许它覆盖最老数据
+    splits[0] = (-full, splits[0][1])
+    return splits
+
+
+def _select_train_dates(full_train_dates: Set[str], slice_start_off: int, slice_end_off: int) -> Set[str]:
+    """从完整 train_dates 里按相对偏移切一段。offset 都是相对于最新日期（fit_end）的负数。
+
+    full_train_dates 是 LB 长度的完整训练窗口，最新日期在末尾。
+    例 LB=900, full_train_dates 长度 900：
+      (-900,-600) → 最老 300 天
+      (-300, 0)   → 最新 300 天
+    """
+    sorted_dates = sorted(full_train_dates)
+    n = len(sorted_dates)
+    if n == 0:
+        return set()
+    # offset 是负数，用 n 来转绝对位置
+    start_idx = max(0, n + int(slice_start_off))
+    end_idx = max(start_idx, n + int(slice_end_off) + 1)
+    return set(sorted_dates[start_idx:end_idx])
 
 
 def _theme_day_weights(x: np.ndarray, names: Sequence[str]) -> Optional[np.ndarray]:
@@ -381,7 +415,6 @@ def _fit_tc_lgb(
     x, y, names, dates = _stack_days(use)
     if x.shape[0] < 80 or not names:
         return None
-    tw = _time_decay_weights(dates)
     model, report = fit_tc_lgb_matrix(
         x,
         y,
@@ -389,7 +422,6 @@ def _fit_tc_lgb(
         min_samples=80,
         fitted_as_of=fit_end,
         row_dates=dates,
-        sample_weights=tw,
         cross_section_zscore=True,
         clock="open",
         extra_params=ROLL_GATE_LGB_EXTRA,
@@ -414,7 +446,6 @@ def _fit_oo_lgb(
     x, y, names, dates = _stack_days(use)
     if x.shape[0] < 80 or not names:
         return None
-    tw = _time_decay_weights(dates)
     model, report = fit_oo_lgb_matrix(
         x,
         y,
@@ -423,7 +454,6 @@ def _fit_oo_lgb(
         min_samples=80,
         fitted_as_of=fit_end,
         row_dates=dates,
-        sample_weights=tw,
         cross_section_zscore=True,
         extra_params=ROLL_GATE_LGB_EXTRA,
     )
@@ -436,8 +466,6 @@ def _fit_rank_lambda(
     days: Sequence[dict],
     train_dates: Set[str],
 ) -> Optional[dict]:
-    from datetime import datetime as _dt
-
     from core.research.oo_rank_lambdarank import _collect_feature_names, fit_lambdarank
 
     use = [d for d in days if str(d.get("date") or "")[:10] in train_dates]
@@ -446,27 +474,11 @@ def _fit_rank_lambda(
     names = _collect_feature_names(use)
     if not names:
         return None
-    # sample weight: 每天一个（LambdaMART 按 day group，同一天权重同）
-    sorted_days = sorted(use, key=lambda d: str(d.get("date") or "")[:10])
-    try:
-        ref = _dt.fromisoformat(str(sorted_days[-1].get("date") or "")[:10])
-    except (ValueError, TypeError):
-        ref = None
-    day_weights = []
-    for d in sorted_days:
-        try:
-            dd = _dt.fromisoformat(str(d.get("date") or "")[:10])
-            diff = (ref - dd).days if ref else 0
-            day_weights.append(float(np.exp(-ROLL_GATE_DECAY_RATE * max(0, diff))))
-        except Exception:
-            day_weights.append(1.0)
-    use_weights = [day_weights[next(i for i, sd in enumerate(sorted_days) if str(sd.get("date") or "")[:10] == str(d.get("date") or "")[:10])] for d in use]
     fit = fit_lambdarank(
         use,
         feature_names=names,
         cross_section_zscore=True,
         train_codes=None,
-        sample_weights=use_weights,
         **ROLL_GATE_LAMBDA_EXTRA,
     )
     if not isinstance(fit, dict) or not fit.get("success"):
@@ -502,7 +514,6 @@ def _fit_return_model(
     if head == "oo":
         from core.research.oo_model_compact import fit_oo_ridge_matrix
 
-        tw = _time_decay_weights(dates)
         model, report = fit_oo_ridge_matrix(
             x,
             y,
@@ -511,7 +522,6 @@ def _fit_return_model(
             ridge_lambda=ROLL_GATE_RIDGE_LAMBDA,
             min_samples=80,
             fitted_as_of=fit_end,
-            sample_weights=tw,
             row_dates=dates,
             cross_section_zscore=True,
         )
@@ -520,18 +530,13 @@ def _fit_return_model(
         return "ridge", model
     from core.research.panel_matrix import fit_keepall_ridge_matrix
 
-    tw = _time_decay_weights(dates)
     theme_w = _theme_day_weights(x, names)
-    if theme_w is not None:
-        combined_w = tw * theme_w
-    else:
-        combined_w = tw
     fit = fit_keepall_ridge_matrix(
         np.asarray(x, dtype=np.float64),
         y,
         names,
         ridge_lambda=ROLL_GATE_RIDGE_LAMBDA,
-        sample_weights=[float(v) for v in combined_w.tolist()],
+        sample_weights=None if theme_w is None else [float(v) for v in theme_w.tolist()],
         row_dates=dates,
         cross_section_zscore=True,
     )
@@ -776,6 +781,7 @@ def run_roll_gate(
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
     y_min_pct: Optional[float] = None,
+    ensembles: int = DEFAULT_ENSEMBLES,
     progress_cb: ProgressCb = None,
     persist: bool = True,
     job_id: Optional[str] = None,
@@ -798,6 +804,7 @@ def run_roll_gate(
             rank_max=rank_max,
             top_n=top_n,
             y_min_pct=y_min_pct,
+            ensembles=ensembles,
             progress_cb=progress_cb,
             persist=persist,
             job_id=job_id,
@@ -813,6 +820,7 @@ def _run_roll_gate(
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
     y_min_pct: Optional[float] = None,
+    ensembles: int = DEFAULT_ENSEMBLES,
     progress_cb: ProgressCb = None,
     persist: bool = True,
     job_id: Optional[str] = None,
@@ -825,7 +833,7 @@ def _run_roll_gate(
 
     from core.data.policy import BARS_DAILY_LOOKBACK
 
-    lb = max(100, min(int(BARS_DAILY_LOOKBACK), int(lookback or DEFAULT_LOOKBACK)))
+    lb = max(300, min(int(BARS_DAILY_LOOKBACK), int(lookback or DEFAULT_LOOKBACK)))
     hold_n = max(1, min(10, int(holdout if holdout is not None else DEFAULT_HOLDOUT)))
     n_folds = max(1, min(30, int(folds if folds is not None else DEFAULT_FOLDS)))
     try:
@@ -875,6 +883,7 @@ def _run_roll_gate(
         rank_max=rank_max,
         top_n=top_n,
         arms=arms,
+        ensembles=ensembles,
     )
     need = lb + hold_n * n_folds + 40
 
@@ -980,38 +989,54 @@ def _run_roll_gate(
         tc_be = _return_backend(arms.get("tc") or "")
         oo_rk_be = _rank_backend(arms.get("oo_rank") or "")
         tc_rk_be = _rank_backend(arms.get("tc_rank") or "")
-        _emit(
-            fi + 1,
-            n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 {_return_fit_label('oo', oo_be)} fit_end={fit_end}…",
-        )
-        oo_be_fit, oo_m = _fit_return_model(
-            oo_days, train_dates, head="oo", arm=arms.get("oo") or "", fit_end=fit_end
-        )
-        _emit(
-            fi + 1,
-            n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 {_rank_fit_label('oo', oo_rk_be)}…",
-        )
-        oo_rk_fit, oo_rk = _fit_rank_model(
-            oo_days, train_dates, arm=arms.get("oo_rank") or ""
-        )
-        _emit(
-            fi + 1,
-            n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 {_return_fit_label('tc', tc_be)}…",
-        )
-        tc_be_fit, tc_m = _fit_return_model(
-            tc_fold_days, train_dates, head="tc", arm=arms.get("tc") or "", fit_end=fit_end
-        )
-        _emit(
-            fi + 1,
-            n_folds,
-            f"fold {fi + 1}/{n_folds} 拟合 {_rank_fit_label('tc', tc_rk_be)}…",
-        )
-        tc_rk_fit, tc_rk = _fit_rank_model(
-            tc_fold_days, train_dates, arm=arms.get("tc_rank") or ""
-        )
+
+        # --- ensemble cold-start: 切成 ensembles 段独立 fit ---
+        ens_splits = _ensemble_splits(lb, ensembles)
+        ens_weights = _ensemble_weights(len(ens_splits))
+        n_sub_per_fold = 4 * len(ens_splits) + 1  # 4 个头 × ensembles + 打分
+        _sub_i = {"v": 0}  # 闭包共享计数器
+
+        def _emit_sub(desc: str) -> None:
+            _sub_i["v"] += 1
+            _emit(fi + 1, n_folds,
+                  f"fold {fi + 1}/{n_folds} [{_sub_i['v']}/{n_sub_per_fold}] {desc}")
+
+        _emit_sub(f"准备（LB={lb}, ens={len(ens_splits)}, fit_end={fit_end}）")
+
+        def _ensemble_fit_return(days_arg, *, head_arg, arm_arg):
+            """对 splits 每段独立 fit 回归头，返回 (backend, [model1, model2, ...], [weight1, ...])。"""
+            models, ws = [], []
+            label = _return_fit_label(head_arg, _return_backend(arm_arg))
+            for sp_i, (off_s, off_e) in enumerate(ens_splits):
+                sub_train = _select_train_dates(train_dates, off_s, off_e)
+                if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
+                    continue
+                _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
+                be, m = _fit_return_model(days_arg, sub_train, head=head_arg, arm=arm_arg, fit_end=fit_end)
+                if be and m is not None:
+                    models.append((be, m))
+                    ws.append(float(ens_weights[sp_i]))
+            return (models[0][0] if models else "", models, ws)
+
+        def _ensemble_fit_rank(days_arg, *, arm_arg):
+            """对 splits 每段独立 fit 排序头，返回 (backend, [rank_fit_dicts], [weights])。"""
+            fits, ws = [], []
+            label = _rank_fit_label("", _rank_backend(arm_arg))
+            for sp_i, (off_s, off_e) in enumerate(ens_splits):
+                sub_train = _select_train_dates(train_dates, off_s, off_e)
+                if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
+                    continue
+                _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
+                be, f = _fit_rank_model(days_arg, sub_train, arm=arm_arg)
+                if be and f is not None:
+                    fits.append((be, f))
+                    ws.append(float(ens_weights[sp_i]))
+            return (fits[0][0] if fits else "", fits, ws)
+
+        oo_be_fit, oo_models, oo_ws = _ensemble_fit_return(oo_days, head_arg="oo", arm_arg=arms.get("oo") or "")
+        oo_rk_fit, oo_rks, oo_rk_ws = _ensemble_fit_rank(oo_days, arm_arg=arms.get("oo_rank") or "")
+        tc_be_fit, tc_models, tc_ws = _ensemble_fit_return(tc_fold_days, head_arg="tc", arm_arg=arms.get("tc") or "")
+        tc_rk_fit, tc_rks, tc_rk_ws = _ensemble_fit_rank(tc_fold_days, arm_arg=arms.get("tc_rank") or "")
         if not oo_be_fit or not oo_rk_fit or not tc_be_fit or not tc_rk_fit:
             fold_rows.append(
                 {
@@ -1027,7 +1052,31 @@ def _run_roll_gate(
             )
             continue
 
-        _emit(fi + 1, n_folds, f"fold {fi + 1}/{n_folds} 打分…")
+        def _ensemble_predict_return(models_ws, *, head_arg, x_arg, names_arg, date_arg):
+            """多 model 的 ŷ 预测加权平均。"""
+            if not models_ws:
+                return []
+            models, ws = models_ws
+            w_sum = sum(ws)
+            raw_preds = [np.asarray(_predict_return(be, head_arg, m, x_arg, names_arg, date_arg), dtype=np.float64)
+                         for be, m in models]
+            stacked = np.vstack(raw_preds)
+            avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
+            return avg.tolist()
+
+        def _ensemble_predict_rank(ranks_ws, *, day_arg):
+            """多 rank_fit 的排序分加权平均。"""
+            if not ranks_ws:
+                return []
+            ranks, ws = ranks_ws
+            w_sum = sum(ws)
+            from core.research.oo_rank_lambdarank import _predict_oo_rank_matrix
+            raw_preds = [np.asarray(_predict_oo_rank_matrix(f, day_arg), dtype=np.float64) for _, f in ranks]
+            stacked = np.vstack(raw_preds)
+            avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
+            return avg.tolist()
+
+        _emit_sub("打分")
         oo_day_rows: List[dict] = []
         tc_day_rows: List[dict] = []
         for date in seg:
@@ -1043,8 +1092,8 @@ def _run_roll_gate(
                 if n <= 0:
                     oo_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                 else:
-                    y_preds = _predict_return(oo_be_fit, "oo", oo_m, xx, names, date)
-                    rk_preds = _predict_oo_rank_matrix(oo_rk, od)
+                    y_preds = _ensemble_predict_return((oo_models, oo_ws), head_arg="oo", x_arg=xx, names_arg=names, date_arg=date)
+                    rk_preds = _ensemble_predict_rank((oo_rks, oo_rk_ws), day_arg=od)
                     pick = _pick_gated_top_n(
                         od,
                         y_preds=y_preds,
@@ -1065,8 +1114,8 @@ def _run_roll_gate(
                 if n <= 0:
                     tc_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                 else:
-                    y_preds = _predict_return(tc_be_fit, "tc", tc_m, xx, names, date)
-                    rk_preds = _predict_oo_rank_matrix(tc_rk, td)
+                    y_preds = _ensemble_predict_return((tc_models, tc_ws), head_arg="tc", x_arg=xx, names_arg=names, date_arg=date)
+                    rk_preds = _ensemble_predict_rank((tc_rks, tc_rk_ws), day_arg=td)
                     pick = _pick_gated_top_n(
                         td,
                         y_preds=y_preds,
@@ -1192,6 +1241,7 @@ def start_roll_gate_job(
     y_min: float = DEFAULT_Y_MIN,
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
+    ensembles: int = DEFAULT_ENSEMBLES,
 ) -> Dict[str, Any]:
     from core.job_progress import roll_gate_job
 
@@ -1239,6 +1289,7 @@ def start_roll_gate_job(
                     "y_min": float(y_min),
                     "rank_max": int(rank_max),
                     "top_n": int(top_n),
+                    "ensembles": int(ensembles),
                 },
             )
         except (TypeError, ValueError, OSError) as exc:
@@ -1393,6 +1444,7 @@ def start_roll_gate_job(
                 y_min=y_min,
                 rank_max=rank_max,
                 top_n=top_n,
+                ensembles=ensembles,
                 progress_cb=_pcb,
                 persist=True,
                 job_id=job_id,

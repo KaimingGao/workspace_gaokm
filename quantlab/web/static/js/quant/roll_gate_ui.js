@@ -24,8 +24,9 @@ export function installRollGateUi(q) {
   const lookbackEl = document.getElementById("quant-rg-lookback");
   const holdoutEl = document.getElementById("quant-rg-holdout");
   const foldsEl = document.getElementById("quant-rg-folds");
+  const ensemblesEl = document.getElementById("quant-rg-ensembles");
 
-  if (!chip || !msgEl || !btn || !section || !lookbackEl || !holdoutEl || !foldsEl) {
+  if (!chip || !msgEl || !btn || !section || !lookbackEl || !holdoutEl || !foldsEl || !ensemblesEl) {
     return { refresh: async () => {}, start: async () => {} };
   }
 
@@ -95,6 +96,7 @@ export function installRollGateUi(q) {
     lookbackEl.disabled = busy;
     holdoutEl.disabled = busy;
     foldsEl.disabled = busy;
+    ensemblesEl.disabled = busy;
     section.classList.toggle("is-busy", busy);
   }
 
@@ -102,10 +104,12 @@ export function installRollGateUi(q) {
     const lookback = Number(lookbackEl.value);
     const holdout = Number(holdoutEl.value);
     const folds = Number(foldsEl.value);
+    const ensembles = Number(ensemblesEl.value);
     const validLookback = (n) => Number.isInteger(n) && n >= 100 && n <= 1000;
     const validHoldout = (n) => Number.isInteger(n) && n >= 1 && n <= 10;
     const validFolds = (n) => Number.isInteger(n) && n >= 1 && n <= 30;
-    if (!validLookback(lookback) || !validHoldout(holdout) || !validFolds(folds)) {
+    const validEnsembles = (n) => Number.isInteger(n) && n >= 1 && n <= 3;
+    if (!validLookback(lookback) || !validHoldout(holdout) || !validFolds(folds) || !validEnsembles(ensembles)) {
       let invalidEl = lookbackEl;
       let errMsg = "训练窗需为 100–1000 的整数";
       if (!validLookback(lookback)) {
@@ -114,16 +118,19 @@ export function installRollGateUi(q) {
       } else if (!validHoldout(holdout)) {
         invalidEl = holdoutEl;
         errMsg = "Holdout 需为 1–10 的整数";
-      } else {
+      } else if (!validFolds(folds)) {
         invalidEl = foldsEl;
         errMsg = "验证轮数需为 1–30 的整数";
+      } else {
+        invalidEl = ensemblesEl;
+        errMsg = "Ensemble 模型数需为 1–3 的整数";
       }
       setStatus("error", "参数无效", errMsg);
       invalidEl.focus();
       invalidEl.reportValidity();
       return null;
     }
-    return { lookback, holdout, folds };
+    return { lookback, holdout, folds, ensembles };
   }
 
   function parseRgPhase(message, cur, tot) {

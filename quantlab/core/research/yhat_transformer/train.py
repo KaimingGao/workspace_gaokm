@@ -26,6 +26,7 @@ from core.research.yhat_transformer.heads import (
     ARM_T_EPOCHS,
     ARM_T_NLAYERS,
     ARM_T_PATIENCE,
+    ARM_T_RECENCY_HALF_LIFE,
     ARM_T_VAL_FRAC,
     ARM_T_VAL_FRAC_MAX,
     ARM_T_VAL_FRAC_MIN,
@@ -196,6 +197,44 @@ def _iter_group_batches(
         yield bucket
 
 
+def _day_weights(
+    dates: Sequence[str],
+    rows: Sequence[int],
+    half_life: float,
+) -> Optional[Dict[str, float]]:
+    """按训练日距最近一天的交易日数做指数衰减；``half_life<=0`` 返回 None（等权）。"""
+    try:
+        half = float(half_life)
+    except (TypeError, ValueError):
+        return None
+    if half != half or half <= 0.0:
+        return None
+    uniq = sorted(
+        {
+            str(dates[int(i)])[:10]
+            for i in rows
+            if 0 <= int(i) < len(dates) and str(dates[int(i)])[:10]
+        }
+    )
+    if len(uniq) < 2:
+        return None
+    last = len(uniq) - 1
+    return {
+        d: float(0.5 ** ((last - idx) / half)) for idx, d in enumerate(uniq)
+    }
+
+
+def _row_weight_tensor(dates_batch, day_w, ref):
+    """按决策日展开逐行权重；无权重或长度不符时返回 None。"""
+    if not day_w or not dates_batch:
+        return None
+    torch = _require_torch()
+    vals = [float(day_w.get(str(d)[:10], 1.0)) for d in dates_batch]
+    if len(vals) != int(ref.shape[0]):
+        return None
+    return torch.as_tensor(vals, dtype=ref.dtype, device=ref.device)
+
+
 # Holdout / val 的 NDCG@K；与卡片第三格同口径。训练截断与 Arm·L 同一常量。
 _NDCG_AT_K = 30
 _LAMBDARANK_TRUNCATION = LAMBDARANK_TRUNCATION_LEVEL
@@ -219,12 +258,15 @@ def _day_row_index(dates_batch: Sequence[str], day: str):
     return torch.as_tensor(mask, dtype=torch.long)
 
 
-def _regression_batch_loss(pred, yb):
-    """回归头损失：逐点 MSE。预测和标签都是百分点。"""
+def _regression_batch_loss(pred, yb, *, dates_batch=None, day_w=None):
+    """回归头损失：逐点 MSE。给 ``day_w`` 时按决策日做时间加权。"""
     torch = _require_torch()
     if pred.numel() <= 0:
         return pred.sum() * 0.0
-    return torch.nn.functional.mse_loss(pred, yb, reduction="mean")
+    w = _row_weight_tensor(dates_batch, day_w, pred)
+    if w is None:
+        return torch.nn.functional.mse_loss(pred, yb, reduction="mean")
+    return ((pred - yb) ** 2 * w).sum() / w.sum().clamp_min(1e-12)
 
 
 def _lambdarank_group_loss(pred, yb, *, truncation: int = _LAMBDARANK_TRUNCATION):
@@ -319,8 +361,9 @@ def _listnet_batch_loss(
     *,
     tau_y: float = 1.0,
     tau_s: float = 1.0,
+    day_w: Optional[Dict[str, float]] = None,
 ):
-    """多日 ListNet：各日损失取均值。"""
+    """多日 ListNet：无权重时各日取均值；给 ``day_w`` 时按日做时间加权。"""
     torch = _require_torch()
     if pred.numel() <= 1:
         return pred.sum() * 0.0
@@ -328,6 +371,7 @@ def _listnet_batch_loss(
     if len(uniq) <= 1:
         return _listnet_group_loss(pred, yb, tau_y=tau_y, tau_s=tau_s)
     losses = []
+    weights = []
     for d in uniq:
         idx = _day_row_index(dates_batch, d).to(device=pred.device)
         if int(idx.numel()) < 2:
@@ -340,9 +384,14 @@ def _listnet_batch_loss(
                 tau_s=tau_s,
             )
         )
+        weights.append(float(day_w.get(d, 1.0)) if day_w else 1.0)
     if not losses:
         return pred.sum() * 0.0
-    return torch.stack(losses).mean()
+    stacked = torch.stack(losses)
+    if not day_w:
+        return stacked.mean()
+    w = torch.as_tensor(weights, dtype=stacked.dtype, device=stacked.device)
+    return (stacked * w).sum() / w.sum().clamp_min(1e-12)
 
 
 def _regression_fused_batch_loss(
@@ -353,19 +402,26 @@ def _regression_fused_batch_loss(
     listnet_weight: float,
     tau_y: float = 1.0,
     tau_s: float = 1.0,
+    day_w: Optional[Dict[str, float]] = None,
 ):
     """回归融合：逐点 MSE + λ·ListNet（按日）。"""
-    mse = _regression_batch_loss(pred, yb)
+    mse = _regression_batch_loss(pred, yb, dates_batch=dates_batch, day_w=day_w)
     w = float(listnet_weight)
     if w <= 0.0:
         return mse
     ln = _listnet_batch_loss(
-        pred, yb, dates_batch, tau_y=tau_y, tau_s=tau_s
+        pred, yb, dates_batch, tau_y=tau_y, tau_s=tau_s, day_w=day_w
     )
     return mse + w * ln
 
 
-def _rank_batch_loss(pred, yb, dates_batch: Sequence[str]):
+def _rank_batch_loss(
+    pred,
+    yb,
+    dates_batch: Sequence[str],
+    *,
+    day_w: Optional[Dict[str, float]] = None,
+):
     """排序头的 LambdaRank 项。只比较名次，不拟合分数数值，也不减日内均值。"""
     torch = _require_torch()
     if pred.numel() <= 1:
@@ -374,6 +430,7 @@ def _rank_batch_loss(pred, yb, dates_batch: Sequence[str]):
     if len(uniq) <= 1:
         return _lambdarank_group_loss(pred, yb)
     losses = []
+    weights = []
     for d in uniq:
         idx = _day_row_index(dates_batch, d).to(device=pred.device)
         if int(idx.numel()) < 2:
@@ -383,9 +440,14 @@ def _rank_batch_loss(pred, yb, dates_batch: Sequence[str]):
                 pred.index_select(0, idx), yb.index_select(0, idx)
             )
         )
+        weights.append(float(day_w.get(d, 1.0)) if day_w else 1.0)
     if not losses:
         return pred.sum() * 0.0
-    return torch.stack(losses).mean()
+    stacked = torch.stack(losses)
+    if not day_w:
+        return stacked.mean()
+    w = torch.as_tensor(weights, dtype=stacked.dtype, device=stacked.device)
+    return (stacked * w).sum() / w.sum().clamp_min(1e-12)
 
 
 def _rank_fused_batch_loss(
@@ -396,17 +458,18 @@ def _rank_fused_batch_loss(
     listnet_weight: float,
     tau_y: float = 1.5,
     tau_s: float = 1.5,
+    day_w: Optional[Dict[str, float]] = None,
 ):
     """排序融合：``LambdaRank + α·ListNet``（按日）。
 
     默认 α=0，只留 LambdaRank。α>0 才加 ListNet（τ 默认 1.5）。
     """
-    lr = _rank_batch_loss(pred, yb, dates_batch)
+    lr = _rank_batch_loss(pred, yb, dates_batch, day_w=day_w)
     w = float(listnet_weight)
     if w != w or w <= 0.0:
         return lr
     ln = _listnet_batch_loss(
-        pred, yb, dates_batch, tau_y=tau_y, tau_s=tau_s
+        pred, yb, dates_batch, tau_y=tau_y, tau_s=tau_s, day_w=day_w
     )
     return lr + w * ln
 
@@ -673,6 +736,7 @@ def train_arm_t(
     val_frac: float = ARM_T_VAL_FRAC,
     patience: int = ARM_T_PATIENCE,
     init_state: Optional[Dict[str, Any]] = None,
+    recency_half_life: float = ARM_T_RECENCY_HALF_LIFE,
 ) -> Tuple[Any, Dict[str, Any]]:
     """Arm·T 训练（固定调用方 seed，默认 42）。
 
@@ -685,7 +749,8 @@ def train_arm_t(
     ``|ΔNDCG|`` 加权，不采样）。``rank_listnet_weight`` /
     ``TRANSFORMER_RANK_LISTNET_WEIGHT`` >0 时才加 ListNet（τ 默认 1.5）。
     带 ListNet 或排序都按整日组 batch。``bias`` 与 LayerNorm 的 weight
-    不进权重衰减。
+    不进权重衰减。``recency_half_life`` >0 时按决策日做指数时间衰减
+    （``0.5 ** (距最后训练日的交易日数 / half_life)``）；0=等权。
     """
     torch = _require_torch()
     from core.research.yhat_transformer.model import (
@@ -736,6 +801,14 @@ def train_arm_t(
     gap = _owned_f32(seq_panel.gap)
     y = _owned_f32(seq_panel.y)
     day_s = [str(d)[:10] for d in seq_panel.dates]
+    try:
+        half = float(recency_half_life or 0.0)
+    except (TypeError, ValueError):
+        half = 0.0
+    if half != half or half <= 0.0:
+        half = 0.0
+    # 时间衰减锚定训练池最后一天；抽样后缺的天按等权 1.0 回退。
+    day_w = _day_weights(day_s, tr_full, half) if half > 0.0 else None
     code_s = [str(c) for c in list(getattr(seq_panel, "codes", []) or [])]
     if not windowed:
         try:
@@ -891,6 +964,12 @@ def train_arm_t(
         ),
         flush=True,
     )
+    if day_w:
+        print(
+            f"    transformer recency half_life={half:g}d weighted_days={len(day_w)} "
+            f"oldest_w={min(day_w.values()):.4f}",
+            flush=True,
+        )
 
     def _set_lr(step: int) -> float:
         mult = _cosine_warmup_lr_mult(
@@ -950,13 +1029,16 @@ def train_arm_t(
                         listnet_weight=rank_listnet_w,
                         tau_y=listnet_tau,
                         tau_s=listnet_tau,
+                        day_w=day_w,
                     )
                 elif listnet_w > 0.0:
                     loss = _regression_fused_batch_loss(
-                        pred, yb, day_batch, listnet_weight=listnet_w
+                        pred, yb, day_batch, listnet_weight=listnet_w, day_w=day_w
                     )
                 else:
-                    loss = _regression_batch_loss(pred, yb)
+                    loss = _regression_batch_loss(
+                        pred, yb, dates_batch=day_batch, day_w=day_w
+                    )
                 loss_v = float(loss.detach().item())
                 nbs = int(yb.shape[0])
                 total += loss_v * nbs
@@ -1274,6 +1356,7 @@ def train_arm_t(
         "rank_listnet_tau": float(listnet_tau) if rank_task else None,
         "lambdarank_truncation": int(_LAMBDARANK_TRUNCATION) if rank_task else None,
         "ndcg_k": int(_NDCG_AT_K) if rank_task else None,
+        "recency_half_life": float(half),
         "global_step": int(global_step),
         "save": save_mode,
         "monitor": monitor_name,

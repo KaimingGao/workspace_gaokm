@@ -467,7 +467,7 @@ function recipeParams(spec, role) {
     params.dropout = 0.1;
     params.batch_size = sectionNum(section, "batch_size", 2048);
     params.epochs = sectionNum(section, "epochs", 20);
-    params.t_sample_pct = sectionNum(section, "t_sample_pct", 100);
+    params.recency_half_life = sectionNum(section, "recency_half_life", 0);
     params.device = "cpu";
     params.seq_feat_set = sectionRadio(section, "seq_feat_set", "seq_core");
     params.seq_len = sectionNum(section, "seq_len", 60);
@@ -774,7 +774,7 @@ function replayChips(params) {
               : seqKey
                 ? seqTable.core
                 : "";
-  const sample = params.t_sample_pct;
+  const half = Number(params.recency_half_life);
   return [
     ["池子", poolChip(params)],
     ["训练窗", params.lookback],
@@ -782,7 +782,7 @@ function replayChips(params) {
     ["序列", dim],
     ["batch", params.batch_size],
     ["epochs", params.epochs],
-    ["T采样%", sample == null || sample === "" ? "" : String(Number(sample))],
+    ["近期半衰期", Number.isFinite(half) && half > 0 ? `${half}d` : ""],
     ["d_model", params.d_model],
     ["layers", params.nlayers],
   ].filter(keepReplayChip);

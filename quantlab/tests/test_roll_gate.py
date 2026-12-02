@@ -164,19 +164,19 @@ class TestRollGateHardening(unittest.TestCase):
                 "/api/quant/roll-gate", json={"holdout": 4, "folds": 7}
             )
             self.assertEqual(res.status_code, 200, res.text)
-            start.assert_called_once_with(holdout=4, folds=7)
+            start.assert_called_once_with(lookback=300, holdout=4, folds=7, ensembles=1)
 
             start.reset_mock()
             res = client.post("/api/quant/roll-gate")
             self.assertEqual(res.status_code, 200, res.text)
-            start.assert_called_once_with(holdout=1, folds=10)
+            start.assert_called_once_with(lookback=300, holdout=1, folds=10, ensembles=1)
 
             start.reset_mock()
             res = client.post(
                 "/api/quant/roll-gate", json={"holdout": 1, "folds": 10}
             )
             self.assertEqual(res.status_code, 200, res.text)
-            start.assert_called_once_with(holdout=1, folds=10)
+            start.assert_called_once_with(lookback=300, holdout=1, folds=10, ensembles=1)
 
             start.reset_mock()
             for payload in (
@@ -213,7 +213,7 @@ class TestRollGateHardening(unittest.TestCase):
 
         codes = [f"{i:06d}" for i in range(1, 21)]
         dates = [
-            (date(2024, 1, 1) + timedelta(days=i)).isoformat() for i in range(105)
+            (date(2024, 1, 1) + timedelta(days=i)).isoformat() for i in range(320)
         ]
         eval_date = dates[-1]
 
@@ -253,7 +253,7 @@ class TestRollGateHardening(unittest.TestCase):
             side_effect=lambda _model, day: [0.0] * len(day["codes"]),
         ), mock.patch.object(rg, "_pick_gated_top_n", side_effect=_pick):
             out = rg._run_roll_gate(
-                lookback=100, holdout=1, folds=1, persist=False
+                lookback=300, holdout=1, folds=1, persist=False
             )
 
         self.assertTrue(out["success"], out)
@@ -276,7 +276,7 @@ class TestRollGateHardening(unittest.TestCase):
             DEFAULT_Y_MIN,
         )
 
-        self.assertEqual(DEFAULT_LOOKBACK, 900)
+        self.assertEqual(DEFAULT_LOOKBACK, 300)
         self.assertEqual(DEFAULT_Y_MIN, 0.1)
         self.assertEqual(DEFAULT_RANK_MAX, 6)
 
@@ -314,7 +314,7 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertEqual(blocked["code"], "A")
 
     def test_pick_gated_drops_rank_at_or_after_max(self):
-        from core.research.roll_gate import _pick_gated_top_n
+        from core.research.roll_gate import DEFAULT_Y_MIN, _pick_gated_top_n
 
         codes = ["A", "B", "C", "D", "E", "F", "G"]
         day = {"codes": codes, "ys": [1.0, 2.0, 0.4, -1.0, 0.2, 9.0, 8.0]}
