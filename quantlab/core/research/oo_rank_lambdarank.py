@@ -1093,6 +1093,7 @@ def fit_lambdarank(
     train_codes: Optional[Collection[str]] = None,
     truncation_level: int = LAMBDARANK_TRUNCATION_LEVEL,
     z_clip: float = LAMBDARANK_Z_CLIP,
+    sample_weights: Optional[Sequence[float]] = None,
 ) -> Dict[str, Any]:
     """LightGBM LambdaMART：按日截面 group，优化 NDCG。
 
@@ -1150,7 +1151,9 @@ def fit_lambdarank(
     X_blocks: List[np.ndarray] = []
     y_blocks: List[List[int]] = []
     group_sizes: List[int] = []
+    w_blocks: List[np.ndarray] = []
     n_rank_rows_dropped = 0
+    _day_w_iter = iter(sample_weights) if sample_weights is not None else None
     for day in days:
         ys = label_floats(day.get("ys"))
         Z = _z_day_cross_section(
@@ -1176,6 +1179,15 @@ def fit_lambdarank(
         X_blocks.append(Z)
         y_blocks.append(labels)
         group_sizes.append(len(ys))
+        if _day_w_iter is not None:
+            try:
+                _dw = next(_day_w_iter)
+            except StopIteration:
+                _dw = 1.0
+            _dw = 1.0 if not np.isfinite(float(_dw)) or float(_dw) <= 0 else float(_dw)
+            w_blocks.append(np.full(len(ys), _dw, dtype=np.float64))
+        else:
+            w_blocks.append(np.ones(len(ys), dtype=np.float64))
     n_groups = len(group_sizes)
     if n_groups < 5:
         return {
@@ -1190,6 +1202,8 @@ def fit_lambdarank(
     y = np.asarray([lab for block in y_blocks for lab in block], dtype=np.int32)
     del y_blocks
     group = np.asarray(group_sizes, dtype=np.int32)
+    w_all = np.concatenate(w_blocks)
+    del w_blocks
     if X.shape[0] != y.shape[0] or X.shape[0] != int(group.sum()):
         return {
             "success": False,
@@ -1220,7 +1234,7 @@ def fit_lambdarank(
         params["lambdarank_truncation_level"] = int(trunc)
     try:
         # 原生 lgb.train（不依赖 sklearn），objective=lambdarank
-        dtrain = lgb.Dataset(X, label=y, group=group)
+        dtrain = lgb.Dataset(X, label=y, group=group, weight=w_all)
         del X
         booster = lgb.train(
             params,

@@ -152,6 +152,8 @@ def fit_oo_lgb_matrix(
     cross_section_zscore: bool = True,
     callbacks: Optional[Sequence[Any]] = None,
     feature_dtype: Any = np.float32,
+    sample_weights: Optional[Sequence[float]] = None,
+    extra_params: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
     """在与 Ridge 同口径完整行上拟合回归 LightGBM。返回 ``(model_blob|None, report)``。"""
     from core.research.feature_standardize import (
@@ -229,8 +231,17 @@ def fit_oo_lgb_matrix(
         }
 
     n_fit = int(x_z.shape[0])
-    w = np.ones(n_fit, dtype=np.float64)
+    if sample_weights is not None and len(sample_weights) >= n_fit:
+        w = np.asarray(sample_weights[:n_fit], dtype=np.float64)
+        w = np.where(np.isfinite(w) & (w > 0), w, 1.0)
+    else:
+        w = np.ones(n_fit, dtype=np.float64)
     hyper = dict(HORIZON_LGB)
+    if extra_params:
+        hyper.update({k: v for k, v in extra_params.items() if k in hyper or k in (
+            "min_data_in_leaf", "max_depth", "num_leaves", "lambda_l1", "lambda_l2",
+            "learning_rate", "subsample", "colsample_bytree", "n_estimators",
+        )})
     stamp_cross_section_zscore(hyper)
     y_fit = np.asarray(y_c, dtype=np.float64)
     hold = [x_z]

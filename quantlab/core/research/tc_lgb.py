@@ -102,6 +102,7 @@ def fit_tc_lgb_matrix(
     cross_section_zscore: bool = True,
     clock: str = "open",
     callbacks: Optional[Sequence[Any]] = None,
+    extra_params: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
     """在 τc 面板完整行上拟合回归 LightGBM。返回 ``(model_blob|None, report)``。"""
     from core.research.feature_standardize import (
@@ -201,6 +202,11 @@ def fit_tc_lgb_matrix(
         w = np.ones(n_z, dtype=np.float64)
 
     hyper = dict(HORIZON_LGB)
+    if extra_params:
+        hyper.update({k: v for k, v in extra_params.items() if k in hyper or k in (
+            "min_data_in_leaf", "max_depth", "num_leaves", "lambda_l1", "lambda_l2",
+            "learning_rate", "subsample", "colsample_bytree", "n_estimators",
+        )})
     stamp_cross_section_zscore(hyper)
     y_fit = np.asarray(y_c, dtype=np.float64)
     hold = [x_z]

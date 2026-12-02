@@ -59,6 +59,12 @@ DEFAULT_Y_MIN = 0.1  # 百分点：回归头 ŷ > 0.1%
 DEFAULT_RANK_MAX = 6  # 当天名次，1=最高；须 < 6
 DEFAULT_TOP_N = 10  # 过闸后按名次最多取 N；名次<6 时至多 5 只
 
+# ---- roll_gate-only regularization params (no live impact) ----
+ROLL_GATE_DECAY_RATE = 0.003  # sample weight time decay: exp(-rate * Δday)
+ROLL_GATE_RIDGE_LAMBDA = 10.0  # stronger Ridge in short LB
+ROLL_GATE_LGB_EXTRA = {"min_data_in_leaf": 50, "max_depth": 4, "num_leaves": 15}
+ROLL_GATE_LAMBDA_EXTRA = {"min_child_samples": 50, "max_depth": 4}
+
 ProgressCb = Optional[Callable[[int, int, str], None]]
 
 _progress_lock = threading.Lock()
@@ -316,6 +322,31 @@ def _rank_fit_label(head: str, backend: str) -> str:
     return f"{name} LambdaMART"
 
 
+def _time_decay_weights(row_dates: Sequence[str], decay_rate: float = ROLL_GATE_DECAY_RATE) -> np.ndarray:
+    """按日期给每行赋时间衰减权重。rate=0.003 → 300 天前 ≈0.41。"""
+    from datetime import datetime as _dt
+
+    dates = []
+    for d in row_dates:
+        try:
+            dates.append(_dt.fromisoformat(str(d)[:10]))
+        except (ValueError, TypeError):
+            dates.append(None)
+    valid = [d for d in dates if d is not None]
+    if not valid:
+        return np.ones(len(row_dates), dtype=np.float64)
+    ref = max(valid)
+    diffs = []
+    for d in dates:
+        if d is None:
+            diffs.append(0.0)
+        else:
+            diffs.append((ref - d).days)
+    diffs_arr = np.asarray(diffs, dtype=np.float64)
+    w = np.exp(-float(decay_rate) * np.clip(diffs_arr, 0, None))
+    return w.astype(np.float64, copy=False)
+
+
 def _theme_day_weights(x: np.ndarray, names: Sequence[str]) -> Optional[np.ndarray]:
     """ŷ_τc Ridge 的主题日权重。没有 ``z_τc_theme_day`` 列则等权。"""
     arr = np.asarray(x)
@@ -350,6 +381,7 @@ def _fit_tc_lgb(
     x, y, names, dates = _stack_days(use)
     if x.shape[0] < 80 or not names:
         return None
+    tw = _time_decay_weights(dates)
     model, report = fit_tc_lgb_matrix(
         x,
         y,
@@ -357,8 +389,10 @@ def _fit_tc_lgb(
         min_samples=80,
         fitted_as_of=fit_end,
         row_dates=dates,
+        sample_weights=tw,
         cross_section_zscore=True,
         clock="open",
+        extra_params=ROLL_GATE_LGB_EXTRA,
     )
     if model is None or not (isinstance(report, dict) and report.get("success")):
         return None
@@ -380,6 +414,7 @@ def _fit_oo_lgb(
     x, y, names, dates = _stack_days(use)
     if x.shape[0] < 80 or not names:
         return None
+    tw = _time_decay_weights(dates)
     model, report = fit_oo_lgb_matrix(
         x,
         y,
@@ -388,7 +423,9 @@ def _fit_oo_lgb(
         min_samples=80,
         fitted_as_of=fit_end,
         row_dates=dates,
+        sample_weights=tw,
         cross_section_zscore=True,
+        extra_params=ROLL_GATE_LGB_EXTRA,
     )
     if model is None or not (isinstance(report, dict) and report.get("success")):
         return None
@@ -399,6 +436,8 @@ def _fit_rank_lambda(
     days: Sequence[dict],
     train_dates: Set[str],
 ) -> Optional[dict]:
+    from datetime import datetime as _dt
+
     from core.research.oo_rank_lambdarank import _collect_feature_names, fit_lambdarank
 
     use = [d for d in days if str(d.get("date") or "")[:10] in train_dates]
@@ -407,11 +446,28 @@ def _fit_rank_lambda(
     names = _collect_feature_names(use)
     if not names:
         return None
+    # sample weight: 每天一个（LambdaMART 按 day group，同一天权重同）
+    sorted_days = sorted(use, key=lambda d: str(d.get("date") or "")[:10])
+    try:
+        ref = _dt.fromisoformat(str(sorted_days[-1].get("date") or "")[:10])
+    except (ValueError, TypeError):
+        ref = None
+    day_weights = []
+    for d in sorted_days:
+        try:
+            dd = _dt.fromisoformat(str(d.get("date") or "")[:10])
+            diff = (ref - dd).days if ref else 0
+            day_weights.append(float(np.exp(-ROLL_GATE_DECAY_RATE * max(0, diff))))
+        except Exception:
+            day_weights.append(1.0)
+    use_weights = [day_weights[next(i for i, sd in enumerate(sorted_days) if str(sd.get("date") or "")[:10] == str(d.get("date") or "")[:10])] for d in use]
     fit = fit_lambdarank(
         use,
         feature_names=names,
         cross_section_zscore=True,
         train_codes=None,
+        sample_weights=use_weights,
+        **ROLL_GATE_LAMBDA_EXTRA,
     )
     if not isinstance(fit, dict) or not fit.get("success"):
         return None
@@ -446,14 +502,16 @@ def _fit_return_model(
     if head == "oo":
         from core.research.oo_model_compact import fit_oo_ridge_matrix
 
+        tw = _time_decay_weights(dates)
         model, report = fit_oo_ridge_matrix(
             x,
             y,
             names,
             horizon_days=1,
-            ridge_lambda=1.0,
+            ridge_lambda=ROLL_GATE_RIDGE_LAMBDA,
             min_samples=80,
             fitted_as_of=fit_end,
+            sample_weights=tw,
             row_dates=dates,
             cross_section_zscore=True,
         )
@@ -462,13 +520,18 @@ def _fit_return_model(
         return "ridge", model
     from core.research.panel_matrix import fit_keepall_ridge_matrix
 
-    weights = _theme_day_weights(x, names)
+    tw = _time_decay_weights(dates)
+    theme_w = _theme_day_weights(x, names)
+    if theme_w is not None:
+        combined_w = tw * theme_w
+    else:
+        combined_w = tw
     fit = fit_keepall_ridge_matrix(
         np.asarray(x, dtype=np.float64),
         y,
         names,
-        ridge_lambda=1.0,
-        sample_weights=None if weights is None else [float(v) for v in weights.tolist()],
+        ridge_lambda=ROLL_GATE_RIDGE_LAMBDA,
+        sample_weights=[float(v) for v in combined_w.tolist()],
         row_dates=dates,
         cross_section_zscore=True,
     )
@@ -570,10 +633,12 @@ def _pick_gated_top_n(
     y_min: float,
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
+    y_min_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """ŷ > y_min 且当天名次 < rank_max 后，按名次最多取 top_n；等权，否则空闸。
+    """ŷ gate 后 + 当天名次 < rank_max，按名次最多取 top_n；等权，否则空闸。
 
-    名次从 1 起，1 = 排序分最高。同名次按代码稳定排序。
+    y_min_pct: 若给 (0<pct<1)，每天按当天 ŷ 分布算 percentile 阈值替代绝对值 y_min。
+               例 pct=0.2 → 只取当天 ŷ top 20%。不传则走 y_min 绝对值。
     """
     codes = [str(c) for c in (day.get("codes") or [])]
     ys = list(day.get("ys") or [])
@@ -594,7 +659,14 @@ def _pick_gated_top_n(
     if not rows:
         return {"empty": True, "reason": "no_rows"}
     rows.sort(key=lambda t: (-t[2], t[0]))
-    y_thr = float(y_min)
+    # 决定 y 阈值
+    if y_min_pct is not None and 0.0 < float(y_min_pct) < 1.0:
+        all_yhats = np.asarray([r[1] for r in rows], dtype=np.float64)
+        # top pct → 取 (1-pct)*100 分位
+        q = float(1.0 - float(y_min_pct))
+        y_thr = float(np.quantile(all_yhats, q))
+    else:
+        y_thr = float(y_min)
     cap = max(1, int(rank_max))
     k = max(1, int(top_n or DEFAULT_TOP_N))
     ranked = [
@@ -703,6 +775,7 @@ def run_roll_gate(
     y_min: float = DEFAULT_Y_MIN,
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
+    y_min_pct: Optional[float] = None,
     progress_cb: ProgressCb = None,
     persist: bool = True,
     job_id: Optional[str] = None,
@@ -711,6 +784,8 @@ def run_roll_gate(
 
     ``job_id`` 写入进度与 last，供 UI 区分「本轮」与上一轮落盘，避免运行中误读旧结果。
     股票池钉在沪深300，截面 μ/σ 也读这一套，不跟大池。
+
+    y_min_pct: 若给 (0<pct<1)，每天按当天 ŷ 分布算 percentile 阈值替代绝对值 y_min。
     """
     from core.universe.feature_sets import feature_set_scope
 
@@ -722,6 +797,7 @@ def run_roll_gate(
             y_min=y_min,
             rank_max=rank_max,
             top_n=top_n,
+            y_min_pct=y_min_pct,
             progress_cb=progress_cb,
             persist=persist,
             job_id=job_id,
@@ -736,6 +812,7 @@ def _run_roll_gate(
     y_min: float = DEFAULT_Y_MIN,
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
+    y_min_pct: Optional[float] = None,
     progress_cb: ProgressCb = None,
     persist: bool = True,
     job_id: Optional[str] = None,
@@ -975,6 +1052,7 @@ def _run_roll_gate(
                         y_min=y_min,
                         rank_max=rank_max,
                         top_n=top_n,
+                        y_min_pct=y_min_pct,
                     )
                     oo_day_rows.append({**base, **pick})
 
@@ -996,6 +1074,7 @@ def _run_roll_gate(
                         y_min=y_min,
                         rank_max=rank_max,
                         top_n=top_n,
+                        y_min_pct=y_min_pct,
                     )
                     tc_day_rows.append({**base, **pick})
 
