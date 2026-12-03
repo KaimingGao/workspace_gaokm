@@ -190,6 +190,7 @@ class OoRankAdoptOoTests(unittest.TestCase):
             bars_fp=bars_fingerprint(bars),
             horizon=1,
             aoo_core_only=0,
+            aoo_open="drop_const",
         )
         seen = []
 

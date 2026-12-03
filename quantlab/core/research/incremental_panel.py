@@ -573,6 +573,53 @@ def _resolve_lake_bar_series(
     return []
 
 
+def _fixed_window_tail_append_days(
+    code: str,
+    bars: Sequence[dict],
+    meta: Optional[Dict[str, Any]],
+    *,
+    max_new: int = 16,
+) -> Optional[int]:
+    """固定长度滚动窗头部丢 k 根、尾部新增 k 根时返回 ``k``。
+
+    本地仓还原文物化时的旧窗口；只有重叠区逐根价量一致才允许尾窗 merge。
+    """
+    if not code or not isinstance(meta, dict):
+        return None
+    try:
+        n_bars = int(meta.get("n_bars") or 0)
+        max_new_i = max(1, int(max_new))
+    except (TypeError, ValueError):
+        return None
+    seq = [b for b in (bars or []) if isinstance(b, dict)]
+    old_end = str(meta.get("end_date") or "")[:10]
+    if n_bars < 3 or len(seq) != n_bars or len(old_end) < 10:
+        return None
+    if bar_end_date(seq) <= old_end:
+        return None
+    new_days = [bar_end_date([b]) for b in seq]
+    if any(len(day) < 10 for day in new_days):
+        return None
+    k = sum(day > old_end for day in new_days)
+    if k < 1 or k > max_new_i or n_bars - k < 2:
+        return None
+    if new_days[-k - 1] > old_end or any(day <= old_end for day in new_days[-k:]):
+        return None
+    old = _resolve_lake_bar_series(
+        code,
+        str(meta.get("bars_fp") or ""),
+        n_hint=n_bars,
+        min_len=n_bars,
+    )
+    if len(old) != n_bars or bar_end_date(old) != old_end:
+        return None
+    from core.research.panel_fingerprint import bars_fingerprint
+
+    if bars_fingerprint(old[k:]) != bars_fingerprint(seq[:-k]):
+        return None
+    return k
+
+
 def try_slice_shorter_lookback(
     code: str,
     bars: Sequence[dict],
@@ -793,7 +840,11 @@ def try_incremental_merge(
         return None
     if not stored_bars or fresh != stored_fp:
         return None
+    rolling_n: Optional[int] = None
     n_new = tail_append_days(bars, meta, max_new=max_new)
+    if n_new is None:
+        rolling_n = _fixed_window_tail_append_days(code, bars, meta, max_new=max_new)
+        n_new = rolling_n
     mode = "tail"
     keep: List[str] = []
     keep_from = ""
@@ -850,10 +901,19 @@ def try_incremental_merge(
     if nx.ndim != 2 or ny.ndim != 1 or nx.shape[0] != ny.shape[0] or len(ndates) != nx.shape[0]:
         logger.debug("incremental tail shape mismatch code=%s mode=%s", code, mode)
         return None
-    return merge_matrix_rows(
-        old_x,
-        old_y,
-        old_dates,
+    merge_x, merge_y, merge_dates = old_x, old_y, old_dates
+    if rolling_n is not None:
+        # 固定长度 bars 窗每向前滚一根，全量 collect 的头部决策行也过期一根。
+        drop = int(rolling_n)
+        if drop <= 0 or drop >= len(old_dates):
+            return None
+        merge_x = old_x[drop:]
+        merge_y = old_y[drop:]
+        merge_dates = old_dates[drop:]
+    merged = merge_matrix_rows(
+        merge_x,
+        merge_y,
+        merge_dates,
         list(prev.get("names") or []),
         nx,
         ny,
@@ -861,3 +921,4 @@ def try_incremental_merge(
         nnames,
         keep_from=keep_from,
     )
+    return merged

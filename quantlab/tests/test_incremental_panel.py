@@ -321,6 +321,77 @@ class TestIncrementalPanel(unittest.TestCase):
             )
         )
 
+    def test_fixed_length_window_appends_new_day(self) -> None:
+        from unittest.mock import patch
+
+        from core.research.feature_lake import write_stock_panel
+        from core.research.incremental_panel import stem_extra_meta, try_incremental_merge
+        from core.research.lake_bridge import FAMILY_OO
+        from core.research.panel_fingerprint import make_fingerprint
+
+        bars = _bars(40)
+        meta = stem_extra_meta(bars)
+        old_dates = [str(b["date"])[:10] for b in bars[-10:]]
+        stored_fp = make_fingerprint(bars_fp=meta["bars_fp"], horizon=1)
+        write_stock_panel(
+            FAMILY_OO,
+            "000001",
+            dates=old_dates,
+            X=np.asarray([[float(i)] for i in range(len(old_dates))]),
+            names=["f"],
+            fingerprint=stored_fp,
+            y=np.asarray([0.01 * i for i in range(len(old_dates))]),
+            extra_meta=meta,
+        )
+        new_bar = {
+            "date": "2024-03-15",
+            "open": 12.0,
+            "high": 12.2,
+            "low": 11.8,
+            "close": 12.1,
+            "volume": 2_000_000,
+        }
+        # 固定 40 根：新增今日，同时丢掉最老一根。
+        rolled = list(bars[1:]) + [new_bar]
+        seen = []
+
+        def _tail(keep):
+            seen.append(list(keep))
+            return (
+                np.asarray([[90.0 + i] for i in range(len(keep))]),
+                np.asarray([0.9 + i * 0.01 for i in range(len(keep))]),
+                ["f"],
+                list(keep),
+            )
+
+        def _spec(bars_fp: str) -> str:
+            return make_fingerprint(bars_fp=bars_fp, horizon=1)
+
+        with patch(
+            "core.research.incremental_panel._resolve_lake_bar_series",
+            return_value=bars,
+        ) as resolve:
+            merged = try_incremental_merge(
+                "000001",
+                rolled,
+                pad=8,
+                overlap=1,
+                collect_tail=_tail,
+                family=FAMILY_OO,
+                spec_fp=_spec,
+            )
+        self.assertIsNotNone(merged)
+        assert merged is not None
+        X, _y, _names, dates = merged
+        self.assertEqual(seen, [[old_dates[-1], "2024-03-15"]])
+        self.assertEqual(dates, old_dates[1:] + ["2024-03-15"])
+        self.assertEqual(len(dates), len(old_dates))
+        np.testing.assert_allclose(
+            X.ravel(),
+            [float(i) for i in range(1, len(old_dates) - 1)] + [90.0, 91.0],
+        )
+        resolve.assert_called_once()
+
     def test_same_spec_tail_still_merges(self) -> None:
         from core.research.feature_lake import write_stock_panel
         from core.research.incremental_panel import stem_extra_meta, try_incremental_merge
