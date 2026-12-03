@@ -9,7 +9,8 @@
 名次 1 = 排序分最高。有仓日收益 = 入选等权均值；命中 = 等权收益 > 0。
 
 默认 lookback=900、holdout=1、folds=10、y_min=0.1、rank_max=6、top_n=10。
-API / Job wire：``roll-gate``；落盘 ``roll_gate_last.json`` / ``jobs/roll_gate.json``。
+API / Job wire：``roll-gate``；落盘 ``roll_gate_last.json`` / ``jobs/roll_gate.json``；
+成功结果另归档 ``roll_gate_history/``（近 30 次，供 UI 下拉回看）。
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import atexit
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -165,7 +167,163 @@ def persist_last(doc: Dict[str, Any]) -> str:
     except Exception:  # noqa: BLE001
         pass
     _atomic_write(path, payload)
+    archive_run(payload)
     return path
+
+
+HISTORY_LIMIT = 30
+_HISTORY_ID_RE = re.compile(r"^\d{8}T\d{6}(?:-\d+)?$")
+
+
+def history_dir() -> str:
+    """历史结果目录。"""
+    from core.paths import ROLL_GATE_HISTORY_DIR
+
+    return ROLL_GATE_HISTORY_DIR
+
+
+def _history_index_path() -> str:
+    return os.path.join(history_dir(), "index.json")
+
+
+def _history_id(doc: Mapping[str, Any]) -> str:
+    raw = str(
+        doc.get("finished_at") or doc.get("updated_at") or ""
+    ).strip()
+    dt = None
+    if raw:
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            dt = None
+    if dt is None:
+        dt = datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S")
+
+
+def run_meta(doc: Mapping[str, Any], run_id: str) -> Dict[str, Any]:
+    """下拉列表用的轻量元数据（不含逐日明细）。"""
+    params = doc.get("params") if isinstance(doc.get("params"), dict) else {}
+    summary = doc.get("summary") if isinstance(doc.get("summary"), dict) else {}
+    meta: Dict[str, Any] = {
+        "run_id": run_id,
+        "finished_at": doc.get("finished_at") or doc.get("updated_at") or "",
+        "saved_at": datetime.now(timezone.utc).isoformat(),
+    }
+    for key in ("lookback", "holdout", "folds", "ensembles"):
+        if params.get(key) is not None:
+            meta[key] = params[key]
+    for arm in ("oo", "tc"):
+        arm_doc = summary.get(arm) if isinstance(summary.get(arm), dict) else {}
+        for key in ("hit_pct", "pick_hit_pct", "n", "pick_n"):
+            meta[f"{arm}_{key}"] = arm_doc.get(key)
+    return meta
+
+
+def _read_history_index() -> List[Dict[str, Any]]:
+    path = _history_index_path()
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return []
+    runs = doc.get("runs") if isinstance(doc, dict) else doc
+    if not isinstance(runs, list):
+        return []
+    return [r for r in runs if isinstance(r, dict)]
+
+
+def archive_run(doc: Mapping[str, Any]) -> Optional[str]:
+    """成功跑完的结果归档一份到历史，保留最近 ``HISTORY_LIMIT`` 次。"""
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("success") is not True or doc.get("partial") is True:
+        return None
+    if not isinstance(doc.get("folds"), list) or not doc.get("folds"):
+        return None
+    try:
+        root = history_dir()
+        os.makedirs(root, exist_ok=True)
+        run_id = _history_id(doc)
+        base = run_id
+        idx = 2
+        while os.path.isfile(os.path.join(root, f"{run_id}.json")):
+            run_id = f"{base}-{idx}"
+            idx += 1
+        payload: Dict[str, Any] = dict(doc)
+        try:
+            from core.signal.score_display import json_safe
+
+            safe = json_safe(payload)
+            if isinstance(safe, dict):
+                payload = safe
+        except Exception:  # noqa: BLE001
+            pass
+        _atomic_write(os.path.join(root, f"{run_id}.json"), payload)
+        entries = [
+            e for e in _read_history_index()
+            if str(e.get("run_id") or "") != run_id
+        ]
+        entries.insert(0, run_meta(payload, run_id))
+        entries = entries[:HISTORY_LIMIT]
+        keep = {str(e.get("run_id") or "") for e in entries}
+        for name in os.listdir(root):
+            if not name.endswith(".json") or name == "index.json":
+                continue
+            if name[: -len(".json")] in keep:
+                continue
+            try:
+                os.remove(os.path.join(root, name))
+            except OSError:
+                pass
+        _atomic_write(_history_index_path(), {"runs": entries})
+        return run_id
+    except Exception:  # noqa: BLE001
+        logger.debug("roll_gate history archive failed", exc_info=True)
+        return None
+
+
+def list_history(limit: int = HISTORY_LIMIT) -> List[Dict[str, Any]]:
+    """历史执行记录（新→旧），仅返回文件仍在的条目。"""
+    root = history_dir()
+    out: List[Dict[str, Any]] = []
+    for entry in _read_history_index():
+        run_id = str(entry.get("run_id") or "").strip()
+        if not run_id or not _HISTORY_ID_RE.match(run_id):
+            continue
+        if not os.path.isfile(os.path.join(root, f"{run_id}.json")):
+            continue
+        out.append(entry)
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
+def history_path(run_id: str) -> str:
+    rid = str(run_id or "").strip()
+    if not _HISTORY_ID_RE.match(rid):
+        return ""
+    return os.path.join(history_dir(), f"{rid}.json")
+
+
+def load_history(run_id: str) -> Optional[Dict[str, Any]]:
+    """按 run_id 读历史结果；``last`` 读当前 last。"""
+    rid = str(run_id or "").strip()
+    if rid == "last":
+        return load_last()
+    path = history_path(rid)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else None
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
 
 
 def _pool_codes() -> List[str]:
@@ -255,12 +413,14 @@ def _stack_days(
     return np.vstack(xs), np.asarray(ys, dtype=np.float64), names, dates
 
 
-def _rebalance_arms() -> Dict[str, str]:
-    """调仓四头当前臂。滚动验证每折按这套重训，不读已经落盘的权重。"""
+def _rebalance_arms(
+    overrides: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, str]:
+    """调仓四头当前臂；显式覆盖仅用于本次滚动验证，不写全局配置。"""
     from core.research.yhat_hub_arms import HEADS, read_hub_arms
 
-    raw = read_hub_arms()
-    return {h: str(raw.get(h) or "") for h in HEADS}
+    raw = read_hub_arms() if overrides is None else overrides
+    return {h: str(raw.get(h) or "").strip().upper() for h in HEADS}
 
 
 def _return_backend(arm: str) -> str:
@@ -649,7 +809,13 @@ def _pick_gated_top_n(
     ys = list(day.get("ys") or [])
     n = len(codes)
     if n == 0 or len(ys) != n or len(y_preds) != n or len(rank_preds) != n:
-        return {"empty": True, "reason": "bad_day"}
+        return {
+            "empty": True,
+            "reason": "bad_day",
+            "pick_hits": 0,
+            "pick_n": 0,
+            "pick_hit_pct": None,
+        }
     rows: List[Tuple[str, float, float, float]] = []
     for code, p_y, p_rk, y in zip(codes, y_preds, rank_preds, ys):
         try:
@@ -662,7 +828,13 @@ def _pick_gated_top_n(
             continue
         rows.append((code, y_hat, score, lab))
     if not rows:
-        return {"empty": True, "reason": "no_rows"}
+        return {
+            "empty": True,
+            "reason": "no_rows",
+            "pick_hits": 0,
+            "pick_n": 0,
+            "pick_hit_pct": None,
+        }
     rows.sort(key=lambda t: (-t[2], t[0]))
     # 决定 y 阈值
     if y_min_pct is not None and 0.0 < float(y_min_pct) < 1.0:
@@ -692,10 +864,15 @@ def _pick_gated_top_n(
             "rank_score": score,
             "rank": rank,
             "n_picks": 0,
+            "pick_hits": 0,
+            "pick_n": 0,
+            "pick_hit_pct": None,
         }
     picked = passed[:k]
     labs = [lab for _r, _c, _y, _s, lab in picked]
     mean_lab = sum(labs) / len(labs)
+    pick_hits = sum(1 for lab in labs if float(lab) > 1e-12)
+    pick_n = len(labs)
     top_rank, top_code, top_y, top_score, _ = picked[0]
     return {
         "empty": False,
@@ -706,6 +883,9 @@ def _pick_gated_top_n(
         "label": mean_lab,
         "hit": 1 if mean_lab > 1e-12 else 0,
         "n_picks": len(picked),
+        "pick_hits": pick_hits,
+        "pick_n": pick_n,
+        "pick_hit_pct": round(100.0 * pick_hits / pick_n, 2) if pick_n else None,
         "codes": [c for _r, c, _y, _s, _lab in picked],
     }
 
@@ -719,11 +899,16 @@ def _arm_stats(day_rows: Sequence[dict]) -> Dict[str, Any]:
             "n": 0,
             "empty": empty,
             "hit_pct": None,
+            "pick_hits": 0,
+            "pick_n": 0,
+            "pick_hit_pct": None,
             "mean_ret": None,
             "days": list(day_rows),
         }
     hits = sum(int(r.get("hit") or 0) for r in active)
     n = len(active)
+    pick_hits = sum(int(r.get("pick_hits") or 0) for r in active)
+    pick_n = sum(int(r.get("pick_n") or 0) for r in active)
     rets: List[float] = []
     for r in active:
         try:
@@ -738,6 +923,9 @@ def _arm_stats(day_rows: Sequence[dict]) -> Dict[str, Any]:
         "n": n,
         "empty": empty,
         "hit_pct": round(100.0 * hits / n, 2),
+        "pick_hits": pick_hits,
+        "pick_n": pick_n,
+        "pick_hit_pct": round(100.0 * pick_hits / pick_n, 2) if pick_n else None,
         "mean_ret": round(mean_ret, 4) if mean_ret is not None else None,
         "days": list(day_rows),
     }
@@ -745,12 +933,15 @@ def _arm_stats(day_rows: Sequence[dict]) -> Dict[str, Any]:
 
 def _sum_arm(folds: Sequence[dict], key: str) -> Dict[str, Any]:
     hits = n = empty = total_days = 0
+    pick_hits = pick_n = 0
     ret_sum = 0.0
     ret_n = 0
     for fold in folds:
         arm = fold.get(key) if isinstance(fold.get(key), dict) else {}
         hits += int(arm.get("hits") or 0)
         n += int(arm.get("n") or 0)
+        pick_hits += int(arm.get("pick_hits") or 0)
+        pick_n += int(arm.get("pick_n") or 0)
         empty += int(arm.get("empty") or 0)
         total_days += int(arm.get("n") or 0) + int(arm.get("empty") or 0)
         if arm.get("n") and arm.get("mean_ret") is not None:
@@ -767,6 +958,9 @@ def _sum_arm(folds: Sequence[dict], key: str) -> Dict[str, Any]:
         "empty": empty,
         "total_days": total_days,
         "hit_pct": round(100.0 * hits / n, 2) if n else None,
+        "pick_hits": pick_hits,
+        "pick_n": pick_n,
+        "pick_hit_pct": round(100.0 * pick_hits / pick_n, 2) if pick_n else None,
         "mean_ret": round(ret_sum / ret_n, 4) if ret_n else None,
     }
     return out
@@ -782,6 +976,7 @@ def run_roll_gate(
     top_n: int = DEFAULT_TOP_N,
     y_min_pct: Optional[float] = None,
     ensembles: int = DEFAULT_ENSEMBLES,
+    arms: Optional[Mapping[str, str]] = None,
     progress_cb: ProgressCb = None,
     persist: bool = True,
     job_id: Optional[str] = None,
@@ -805,6 +1000,7 @@ def run_roll_gate(
             top_n=top_n,
             y_min_pct=y_min_pct,
             ensembles=ensembles,
+            arms=arms,
             progress_cb=progress_cb,
             persist=persist,
             job_id=job_id,
@@ -821,6 +1017,7 @@ def _run_roll_gate(
     top_n: int = DEFAULT_TOP_N,
     y_min_pct: Optional[float] = None,
     ensembles: int = DEFAULT_ENSEMBLES,
+    arms: Optional[Mapping[str, str]] = None,
     progress_cb: ProgressCb = None,
     persist: bool = True,
     job_id: Optional[str] = None,
@@ -853,7 +1050,7 @@ def _run_roll_gate(
         top_n = int(DEFAULT_TOP_N)
     top_n = max(1, min(100, top_n))
     run_id = str(job_id or "").strip() or None
-    arms = _rebalance_arms()
+    arms = _rebalance_arms(arms)
     bad_arms = unsupported_roll_arms(arms)
     if bad_arms:
         err = "滚动验证只接调仓的 Ridge / LightGBM，当前臂无法拟合：" + ", ".join(bad_arms)
@@ -1242,11 +1439,13 @@ def start_roll_gate_job(
     rank_max: int = DEFAULT_RANK_MAX,
     top_n: int = DEFAULT_TOP_N,
     ensembles: int = DEFAULT_ENSEMBLES,
+    arms: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
     from core.job_progress import roll_gate_job
 
     roll_gate_job.reclaim_if_stale()
     n_folds = max(1, min(30, int(folds if folds is not None else DEFAULT_FOLDS)))
+    arm_snapshot = dict(arms) if arms is not None else None
     job_id, started_or_running = roll_gate_job.try_start(
         kind="roll-gate",
         total=n_folds,
@@ -1290,6 +1489,7 @@ def start_roll_gate_job(
                     "rank_max": int(rank_max),
                     "top_n": int(top_n),
                     "ensembles": int(ensembles),
+                    "arms": arm_snapshot,
                 },
             )
         except (TypeError, ValueError, OSError) as exc:
@@ -1445,6 +1645,7 @@ def start_roll_gate_job(
                 rank_max=rank_max,
                 top_n=top_n,
                 ensembles=ensembles,
+                arms=arm_snapshot,
                 progress_cb=_pcb,
                 persist=True,
                 job_id=job_id,

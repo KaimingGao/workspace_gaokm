@@ -64,6 +64,108 @@ class TestRollGateHardening(unittest.TestCase):
             with mock.patch.object(rg, "last_path", return_value=canon):
                 self.assertIsNone(rg.load_last())
 
+    def test_archive_run_saves_meta_and_rejects_partial(self):
+        from core.research import roll_gate as rg
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rg, "history_dir", return_value=td):
+                doc = {
+                    "success": True,
+                    "partial": False,
+                    "finished_at": "2026-12-03T09:49:12+00:00",
+                    "params": {
+                        "lookback": 900,
+                        "holdout": 3,
+                        "folds": 30,
+                        "ensembles": 1,
+                    },
+                    "summary": {
+                        "oo": {
+                            "hit_pct": 57.5,
+                            "pick_hit_pct": 55.2,
+                            "n": 80,
+                            "pick_n": 200,
+                        }
+                    },
+                    "folds": [{"fold": 1}],
+                }
+                rid = rg.archive_run(doc)
+                self.assertEqual(rid, "20261203T094912")
+                runs = rg.list_history()
+                self.assertEqual(len(runs), 1)
+                self.assertEqual(runs[0]["run_id"], rid)
+                self.assertEqual(runs[0]["lookback"], 900)
+                self.assertEqual(runs[0]["oo_pick_hit_pct"], 55.2)
+                self.assertIsNotNone(rg.load_history(rid))
+                # 路径穿越与非法 id 拒绝
+                self.assertIsNone(rg.load_history("../etc/passwd"))
+                self.assertEqual(rg.history_path("../../x"), "")
+                # 部分结果/失败结果不归档
+                self.assertIsNone(
+                    rg.archive_run({**doc, "partial": True, "finished_at": "2026-12-03T10:00:00+00:00"})
+                )
+                self.assertIsNone(
+                    rg.archive_run({**doc, "success": False, "finished_at": "2026-12-03T10:00:01+00:00"})
+                )
+                self.assertEqual(len(rg.list_history()), 1)
+
+    def test_archive_run_prunes_to_history_limit(self):
+        from core.research import roll_gate as rg
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(rg, "history_dir", return_value=td):
+                for i in range(rg.HISTORY_LIMIT + 2):
+                    rid = rg.archive_run(
+                        {
+                            "success": True,
+                            "partial": False,
+                            "finished_at": f"2026-12-03T09:{i:02d}:00+00:00",
+                            "params": {"lookback": 900, "holdout": 3, "folds": 30},
+                            "summary": {},
+                            "folds": [{"fold": 1}],
+                        }
+                    )
+                    self.assertTrue(rid)
+                runs = rg.list_history()
+                self.assertEqual(len(runs), rg.HISTORY_LIMIT)
+                self.assertEqual(runs[0]["run_id"], "20261203T093100")
+                files = [
+                    n
+                    for n in os.listdir(td)
+                    if n.endswith(".json") and n != "index.json"
+                ]
+                self.assertEqual(len(files), rg.HISTORY_LIMIT)
+                self.assertIsNone(
+                    rg.load_history("20261203T090000")
+                )
+
+    def test_persist_last_archives_only_final_success(self):
+        from core.research import roll_gate as rg
+
+        with tempfile.TemporaryDirectory() as td:
+            last = os.path.join(td, "last.json")
+            hist = os.path.join(td, "history")
+            with mock.patch.object(rg, "last_path", return_value=last), mock.patch.object(
+                rg, "history_dir", return_value=hist
+            ):
+                rg.persist_last(
+                    {
+                        "success": True,
+                        "partial": True,
+                        "folds": [{"fold": 1}],
+                    }
+                )
+                self.assertFalse(os.path.isdir(hist))
+                rg.persist_last(
+                    {
+                        "success": True,
+                        "partial": False,
+                        "finished_at": "2026-12-03T11:00:00+00:00",
+                        "folds": [{"fold": 1}],
+                    }
+                )
+                self.assertEqual(len(rg.list_history()), 1)
+
     def test_start_job_clears_partial(self):
         from core.research import roll_gate as rg
 
@@ -77,12 +179,17 @@ class TestRollGateHardening(unittest.TestCase):
             def get(self):
                 return {"id": "jid99", "status": "running"}
 
+        arms = {"oo": "R", "tc": "L", "oo_rank": "R", "tc_rank": "L"}
         with mock.patch("core.job_progress.roll_gate_job", _Slot()), mock.patch.object(
             rg, "_set_progress"
-        ) as set_prog, mock.patch("threading.Thread") as th:
-            # 不跑 worker，只断言开槽瞬间清掉旧 partial
+        ) as set_prog, mock.patch(
+            "core.research.fit_runner.fit_subprocess_enabled", return_value=True
+        ), mock.patch(
+            "core.research.fit_runner.prepare_fit_job", return_value=object()
+        ) as prepare, mock.patch("threading.Thread") as th:
+            # 不跑 worker，只断言开槽瞬间清掉旧 partial并携带四头快照
             th.return_value.start = lambda: None
-            out = rg.start_roll_gate_job()
+            out = rg.start_roll_gate_job(arms=arms)
             self.assertTrue(out.get("success"))
             self.assertFalse(out.get("reused"))
             cleared = [
@@ -91,33 +198,41 @@ class TestRollGateHardening(unittest.TestCase):
                 if c.kwargs.get("partial") is None and c.kwargs.get("job_id") == "jid99"
             ]
             self.assertTrue(cleared, set_prog.call_args_list)
+            self.assertEqual(prepare.call_args.kwargs["params"]["arms"], arms)
+            self.assertIsNot(prepare.call_args.kwargs["params"]["arms"], arms)
 
     def test_arm_stats_skips_nonfinite_labels(self):
         from core.research.roll_gate import _arm_stats
 
         out = _arm_stats(
             [
-                {"empty": False, "hit": 1, "label": 1.0},
-                {"empty": False, "hit": 0, "label": float("nan")},
-                {"empty": False, "hit": 1, "label": float("inf")},
+                {"empty": False, "hit": 1, "label": 1.0, "pick_hits": 2, "pick_n": 3},
+                {"empty": False, "hit": 0, "label": float("nan"), "pick_hits": 1, "pick_n": 2},
+                {"empty": False, "hit": 1, "label": float("inf"), "pick_hits": 0, "pick_n": 1},
             ]
         )
         self.assertEqual(out["n"], 3)
         self.assertEqual(out["hits"], 2)
         self.assertEqual(out["mean_ret"], 1.0)
+        self.assertEqual(out["pick_hits"], 3)
+        self.assertEqual(out["pick_n"], 6)
+        self.assertEqual(out["pick_hit_pct"], 50.0)
 
     def test_sum_arm_skips_nan_mean(self):
         from core.research.roll_gate import _sum_arm
 
         out = _sum_arm(
             [
-                {"oo": {"hits": 1, "n": 2, "empty": 0, "mean_ret": 1.0}},
-                {"oo": {"hits": 0, "n": 1, "empty": 0, "mean_ret": float("nan")}},
+                {"oo": {"hits": 1, "n": 2, "empty": 0, "mean_ret": 1.0, "pick_hits": 2, "pick_n": 4}},
+                {"oo": {"hits": 0, "n": 1, "empty": 0, "mean_ret": float("nan"), "pick_hits": 1, "pick_n": 3}},
             ],
             "oo",
         )
         self.assertEqual(out["n"], 3)
         self.assertEqual(out["mean_ret"], 1.0)
+        self.assertEqual(out["pick_hits"], 3)
+        self.assertEqual(out["pick_n"], 7)
+        self.assertEqual(out["pick_hit_pct"], round(100.0 * 3 / 7, 2))
 
     def test_pool_codes_are_current_hs300_fixed_pool(self):
         from core.research import roll_gate as rg
@@ -156,6 +271,7 @@ class TestRollGateHardening(unittest.TestCase):
         app = FastAPI()
         app.include_router(router)
         client = TestClient(app)
+        arms = {"oo": "R", "tc": "L", "oo_rank": "R", "tc_rank": "L"}
         with mock.patch(
             "core.research.roll_gate.start_roll_gate_job",
             return_value={"success": True},
@@ -164,19 +280,32 @@ class TestRollGateHardening(unittest.TestCase):
                 "/api/quant/roll-gate", json={"holdout": 4, "folds": 7}
             )
             self.assertEqual(res.status_code, 200, res.text)
-            start.assert_called_once_with(lookback=300, holdout=4, folds=7, ensembles=1)
+            start.assert_called_once_with(
+                lookback=300, holdout=4, folds=7, ensembles=1, arms=None
+            )
 
             start.reset_mock()
             res = client.post("/api/quant/roll-gate")
             self.assertEqual(res.status_code, 200, res.text)
-            start.assert_called_once_with(lookback=300, holdout=1, folds=10, ensembles=1)
+            start.assert_called_once_with(
+                lookback=300, holdout=1, folds=10, ensembles=1, arms=None
+            )
 
             start.reset_mock()
             res = client.post(
                 "/api/quant/roll-gate", json={"holdout": 1, "folds": 10}
             )
             self.assertEqual(res.status_code, 200, res.text)
-            start.assert_called_once_with(lookback=300, holdout=1, folds=10, ensembles=1)
+            start.assert_called_once_with(
+                lookback=300, holdout=1, folds=10, ensembles=1, arms=None
+            )
+
+            start.reset_mock()
+            res = client.post("/api/quant/roll-gate", json={"arms": arms})
+            self.assertEqual(res.status_code, 200, res.text)
+            start.assert_called_once_with(
+                lookback=300, holdout=1, folds=10, ensembles=1, arms=arms
+            )
 
             start.reset_mock()
             for payload in (
@@ -186,6 +315,12 @@ class TestRollGateHardening(unittest.TestCase):
                 {"folds": 31},
                 {"holdout": 1.5},
                 {"folds": 2.5},
+                {"arms": {**arms, "oo": "T"}},
+                {"arms": {**arms, "oo": "r"}},
+                {"arms": {k: v for k, v in arms.items() if k != "tc"}},
+                {"arms": {**arms, "extra": "R"}},
+                {"arms": {}},
+                {"arms": []},
             ):
                 with self.subTest(payload=payload):
                     res = client.post("/api/quant/roll-gate", json=payload)
@@ -301,6 +436,9 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertEqual(hit["rank"], 2)
         self.assertEqual(hit["hit"], 0)
         self.assertEqual(hit["n_picks"], 1)
+        self.assertEqual(hit["pick_hits"], 0)
+        self.assertEqual(hit["pick_n"], 1)
+        self.assertEqual(hit["pick_hit_pct"], 0.0)
 
         blocked = _pick_gated_top_n(
             day,
@@ -312,6 +450,8 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertTrue(blocked["empty"])
         self.assertEqual(blocked["reason"], "y_gate")
         self.assertEqual(blocked["code"], "A")
+        self.assertEqual(blocked["pick_n"], 0)
+        self.assertIsNone(blocked["pick_hit_pct"])
 
     def test_pick_gated_drops_rank_at_or_after_max(self):
         from core.research.roll_gate import DEFAULT_Y_MIN, _pick_gated_top_n
@@ -333,6 +473,9 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertEqual(out["rank"], 1)
         self.assertAlmostEqual(out["label"], (1.0 + 2.0 + 0.4) / 3)
         self.assertEqual(out["hit"], 1)
+        self.assertEqual(out["pick_hits"], 3)
+        self.assertEqual(out["pick_n"], 3)
+        self.assertEqual(out["pick_hit_pct"], 100.0)
 
     def test_arms_follow_rebalance_and_keep_gates(self):
         from core.research.roll_gate import (
@@ -366,6 +509,29 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertEqual(params["oo_rank_backend"], "lambdarank")
         self.assertEqual(params["tc_rank_backend"], "lambdarank")
         self.assertEqual(unsupported_roll_arms({**arms, "oo": "T"}), ["oo=T"])
+
+    def test_roll_arm_overrides_do_not_read_or_write_global(self):
+        from core.research import roll_gate as rg
+
+        global_arms = {"oo": "T", "tc": "R", "oo_rank": "L", "tc_rank": "R"}
+        overrides = {"oo": "R", "tc": "L", "oo_rank": "R", "tc_rank": "L"}
+        with mock.patch(
+            "core.research.yhat_hub_arms.read_hub_arms", return_value=global_arms
+        ) as read, mock.patch(
+            "core.research.yhat_hub_arms.write_hub_arms"
+        ) as write:
+            self.assertEqual(rg._rebalance_arms(overrides), overrides)
+            read.assert_not_called()
+
+            invalid = {**overrides, "oo": "T"}
+            failed = rg._run_roll_gate(arms=invalid, persist=False)
+            self.assertFalse(failed["success"])
+            self.assertEqual(failed["params"]["arms"], invalid)
+            read.assert_not_called()
+
+            self.assertEqual(rg._rebalance_arms(), global_arms)
+            read.assert_called_once_with()
+        write.assert_not_called()
 
     def test_return_head_uses_ridge_when_rebalance_arm_is_r(self):
         from core.research import roll_gate as rg

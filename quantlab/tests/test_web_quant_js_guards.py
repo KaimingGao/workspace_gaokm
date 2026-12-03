@@ -4352,6 +4352,25 @@ class TestWebQuantJsGuards(unittest.TestCase):
             self.assertNotIn("dashboard-section-desc", chunk)
             self.assertNotIn("quant-section-desc", chunk)
         self.assertIn("quant-rg-protocol", panel)
+        self.assertIn('<span class="quant-rg-k">四头臂</span>', panel)
+        for absent_label in ("oo", "τc", "oo_rank", "τc_rank"):
+            self.assertNotIn(f'<span class="quant-rg-k">{absent_label}</span>', panel)
+        for head, element_id in (
+            ("oo", "quant-rg-arm-oo"),
+            ("tc", "quant-rg-arm-tc"),
+            ("oo_rank", "quant-rg-arm-oo-rank"),
+            ("tc_rank", "quant-rg-arm-tc-rank"),
+        ):
+            match = re.search(
+                rf'<select[^>]*id="{element_id}"[^>]*>.*?</select>',
+                panel,
+                re.S,
+            )
+            self.assertIsNotNone(match, element_id)
+            tag = match.group(0)
+            self.assertIn(f'data-rg-arm="{head}"', tag)
+            self.assertNotIn("data-hub-arm-select", tag)
+            self.assertEqual(re.findall(r'<option value="([RLT])"', tag), ["R", "L"])
         for input_id, default, maxv in (
             ("quant-rg-holdout", "1", "10"),
             ("quant-rg-folds", "10", "30"),
@@ -4374,11 +4393,17 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("ŷ&gt;0.5% ∧ rank_score&gt;0.5 · top_n=10", panel)
         self.assertNotIn("ŷ&gt;0.2% ∧ rank_score&gt;0.3", panel)
         self.assertIn('id="quant-rg-ran"', panel)
+        self.assertIn('id="quant-rg-arms-badge"', panel)
         rg_head = panel[panel.find('id="quant-rg-strip"') : panel.find('id="quant-rg-run"')]
         self.assertNotIn("quant-rg-ran", rg_head[: rg_head.find("quant-rg-protocol")])
         self.assertLess(rg_head.find("quant-rg-protocol"), rg_head.find('id="quant-rg-ran"'))
         self.assertIn('id="quant-rg-fold-chart"', panel)
         self.assertIn('id="quant-rg-day-strip"', panel)
+        self.assertIn('id="quant-rg-kpi-oo-pick-hit"', panel)
+        self.assertIn('id="quant-rg-kpi-tc-pick-hit"', panel)
+        self.assertIn('id="quant-rg-meter-pick-oo"', panel)
+        self.assertIn('id="quant-rg-meter-pick-tc"', panel)
+        self.assertIn("按笔命中", panel)
         self.assertIn("quant-rg-days-toolbar", panel)
         self.assertIn("quant-rg-day-wrap", panel)
         rg_js = self._read("web", "static", "js", "quant", "roll_gate_ui.js")
@@ -4389,9 +4414,15 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("y_gate: \"ŷ 门槛\"", rg_js)
         self.assertIn("/api/quant/roll-gate", rg_js)
         self.assertIn("function readRunParams()", rg_js)
+        self.assertIn("const arms = readRollArms()", rg_js)
+        self.assertIn("return { lookback, holdout, folds, ensembles, arms }", rg_js)
+        self.assertIn("function normalizeRollArm(raw)", rg_js)
+        self.assertIn('normalizeRollArm(raw && raw[head]) || "R"', rg_js)
+        self.assertIn("const savedArms = p.arms", rg_js)
         self.assertIn("body: JSON.stringify(params)", rg_js)
         self.assertIn("holdoutEl.disabled = busy", rg_js)
         self.assertIn("foldsEl.disabled = busy", rg_js)
+        self.assertIn("armEls[head].disabled = busy", rg_js)
         self.assertIn("total: params.folds", rg_js)
         self.assertIn("/api/quant/roll-gate/last", rg_js)
         self.assertNotIn("/api/quant/roll-gate-top1", rg_js)
@@ -4414,10 +4445,35 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("paperNum", self._read("web", "static", "js", "quant", "domain_watching.js"))
         self.assertIn("finished_at", rg_js)
         self.assertIn("fmtRanLocal", rg_js)
-        self.assertIn("noteJobClock", rg_js)
-        self.assertIn("started_at", rg_js)
-        self.assertIn("上次执行", rg_js)
+        self.assertIn('id="quant-rg-ran" class="quant-rg-ran"', panel)
+        self.assertIn('id="quant-rg-ran-menu"', panel)
+        self.assertIn('class="quant-rg-ran-menu"', panel)
+        self.assertIn("/api/quant/roll-gate/history", rg_js)
+        self.assertIn("function paintArmsBadge(doc)", rg_js)
+        badge_fn = rg_js[
+            rg_js.find("function paintArmsBadge(doc)") : rg_js.find(
+                "async function loadHubArms()"
+            )
+        ]
+        self.assertIn("readRollArms()", badge_fn)
+        self.assertNotIn("hubArms", badge_fn)
+        self.assertIn("/api/quant/hub/arms", rg_js)
+        self.assertIn("function loadHistory()", rg_js)
+        self.assertIn("function viewHistory(runId)", rg_js)
+        self.assertIn("function syncRunParams(doc)", rg_js)
+        self.assertIn("syncRunParams(data)", rg_js)
+        self.assertIn("function toggleHistoryMenu()", rg_js)
+        self.assertIn("quant-rg-ran-item", rg_js)
+        self.assertIn("pinnedRunId", rg_js)
+        self.assertIn("LB ${params.lookback}", rg_js)
+        self.assertIn("HD ${params.holdout}", rg_js)
+        self.assertIn("EN ${params.ensembles}", rg_js)
         rg_css = self._read("web", "static", "css", "quant.css")
+        self.assertIn("repeat(4, minmax(0, 1fr))", rg_css)
+        self.assertIn(".quant-page .quant-rg-arms-badge-seq", rg_css)
+        self.assertIn(".quant-page .quant-rg-arm-select", rg_css)
+        self.assertIn("fmtPickSub", rg_js)
+        self.assertIn("pick_hit_pct", rg_js)
         hit_css = rg_css[rg_css.find(".quant-page .quant-rg-out--hit") :]
         miss_css = rg_css[rg_css.find(".quant-page .quant-rg-out--miss") :]
         self.assertIn("--quant-up", hit_css[:220])

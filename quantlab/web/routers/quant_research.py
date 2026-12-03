@@ -293,7 +293,13 @@ def quant_roll_gate(
     from core.research.roll_gate import start_roll_gate_job
 
     try:
-        return start_roll_gate_job(lookback=body.lookback, holdout=body.holdout, folds=body.folds, ensembles=body.ensembles)
+        return start_roll_gate_job(
+            lookback=body.lookback,
+            holdout=body.holdout,
+            folds=body.folds,
+            ensembles=body.ensembles,
+            arms=body.arms,
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -379,6 +385,58 @@ def quant_roll_gate_last() -> Dict[str, Any]:
         out["exists"] = True
         out["path"] = path
         return out
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.get("/api/quant/roll-gate/history")
+def quant_roll_gate_history() -> Dict[str, Any]:
+    """滚动验证历史执行记录（近 30 次，新→旧，仅元数据）。"""
+    from core.research.roll_gate import (
+        HISTORY_LIMIT,
+        attach_saved_at,
+        last_path,
+        list_history,
+        load_last,
+        run_meta,
+    )
+
+    try:
+        runs = list_history(limit=HISTORY_LIMIT)
+        if not runs:
+            # 兼容本功能上线前已存在的 last：作为唯一可选记录
+            last = load_last()
+            if last:
+                doc = attach_saved_at(dict(last), last_path())
+                runs = [run_meta(doc, "last")]
+        return {"ok": True, "limit": HISTORY_LIMIT, "runs": runs}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.get("/api/quant/roll-gate/history/{run_id}")
+def quant_roll_gate_history_one(run_id: str) -> Dict[str, Any]:
+    """按 run_id 读取某次历史结果（含逐日明细）；``last`` 表示当前 last。"""
+    from core.research.roll_gate import (
+        attach_saved_at,
+        history_path,
+        last_path,
+        load_history,
+    )
+
+    rid = str(run_id or "").strip()
+    try:
+        doc = load_history(rid)
+        if not doc:
+            raise HTTPException(status_code=404, detail="无此滚动验证历史记录")
+        path = last_path() if rid == "last" else history_path(rid)
+        out = attach_saved_at(dict(doc), path)
+        out["exists"] = True
+        out["path"] = path
+        out["run_id"] = rid
+        return out
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 

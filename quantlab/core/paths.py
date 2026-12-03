@@ -55,6 +55,8 @@ RETURN_SCORE_MODEL_DRAFT_PATH = os.path.join(QUANT_REPORTS_DIR, "last_return_sco
 RETURN_SCORE_MODEL_ACTIVE_PATH = os.path.join(LIVE_DIR, "return_score_model_active.json")
 # 滚动验证 last
 ROLL_GATE_LAST_PATH = os.path.join(LIVE_DIR, "roll_gate_last.json")
+# 滚动验证历史（近 30 次成功执行，index.json + 每次一份结果）
+ROLL_GATE_HISTORY_DIR = os.path.join(LIVE_DIR, "roll_gate_history")
 # 研究套：供历史回测；与 active（执行套）分离，对齐 τ 的 *_research.json
 RETURN_SCORE_MODEL_RESEARCH_PATH = os.path.join(LIVE_DIR, "return_score_model_research.json")
 DAILY_LAST_RUN_PATH = os.path.join(DATA_DIR, "daily_last_run.json")

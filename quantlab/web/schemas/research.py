@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -40,6 +40,17 @@ class RollGateRequest(BaseModel):
     holdout: int = Field(default=1, ge=1, le=10, description="每折 Holdout 交易日，1～10")
     folds: int = Field(default=10, ge=1, le=30, description="连续验证轮数，1～30")
     ensembles: int = Field(default=1, ge=1, le=3, description="Ensemble 独立训练模型数，1～3")
+    arms: Optional[Dict[str, Literal["R", "L"]]] = Field(
+        default=None, description="本次滚验四头臂；缺省读取研究枢纽当前臂"
+    )
+
+    @field_validator("arms")
+    @classmethod
+    def _arms_complete(cls, value):
+        expected = {"oo", "tc", "oo_rank", "tc_rank"}
+        if value is not None and set(value) != expected:
+            raise ValueError("arms 必须且只能包含 oo、tc、oo_rank、tc_rank")
+        return value
 
 
 class CrossSectionRequest(BaseModel):

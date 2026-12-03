@@ -12,21 +12,40 @@ export function installRollGateUi(q) {
   const chip = document.getElementById("quant-rg-chip");
   const msgEl = document.getElementById("quant-rg-msg");
   const ranEl = document.getElementById("quant-rg-ran");
+  const ranMenu = document.getElementById("quant-rg-ran-menu");
   const btn = document.getElementById("quant-rg-run");
   const progressEl = document.getElementById("quant-rg-progress");
   const windowEl = document.getElementById("quant-rg-window");
+  const armsBadgeEl = document.getElementById("quant-rg-arms-badge");
   const foldHost = document.getElementById("quant-rg-fold-table");
   const foldChart = document.getElementById("quant-rg-fold-chart");
   const dayHost = document.getElementById("quant-rg-day-table");
   const dayStrip = document.getElementById("quant-rg-day-strip");
   const daysHint = document.getElementById("quant-rg-days-hint");
   const section = document.getElementById("quant-section-roll-gate");
+  const ARM_HEADS = ["oo", "tc", "oo_rank", "tc_rank"];
   const lookbackEl = document.getElementById("quant-rg-lookback");
   const holdoutEl = document.getElementById("quant-rg-holdout");
   const foldsEl = document.getElementById("quant-rg-folds");
   const ensemblesEl = document.getElementById("quant-rg-ensembles");
+  const armEls = Object.fromEntries(
+    ARM_HEADS.map((head) => [
+      head,
+      document.querySelector(`[data-rg-arm="${head}"]`),
+    ])
+  );
 
-  if (!chip || !msgEl || !btn || !section || !lookbackEl || !holdoutEl || !foldsEl || !ensemblesEl) {
+  if (
+    !chip ||
+    !msgEl ||
+    !btn ||
+    !section ||
+    !lookbackEl ||
+    !holdoutEl ||
+    !foldsEl ||
+    !ensemblesEl ||
+    ARM_HEADS.some((head) => !armEls[head])
+  ) {
     return { refresh: async () => {}, start: async () => {} };
   }
 
@@ -34,15 +53,95 @@ export function installRollGateUi(q) {
   let pollTimer = null;
   let pollGen = 0;
   let lastDoc = null;
+  let hubArms = null;
   let dayArm = "oo";
   let pollFailStreak = 0;
-  /** 任务槽 started_at；结果文件没有完成时刻时，用它显示上次执行。 */
-  let liveStartedIso = "";
+  /** 历史执行记录（新→旧）与固定查看的 run_id；空 = 跟随最新。 */
+  let historyRuns = [];
+  let pinnedRunId = "";
+  let historySeq = 0;
   const POLL_FAIL_LIMIT = 8;
+  const ARM_HEAD_LABEL = {
+    oo: "ŷ_oo",
+    tc: "ŷ_τc",
+    oo_rank: "ŷ_oo_rank",
+    tc_rank: "ŷ_τc_rank",
+  };
+  const ARM_MODEL_LABEL = {
+    oo: { R: "Ridge", L: "LightGBM", T: "Transformer" },
+    tc: { R: "Ridge", L: "LightGBM", T: "Transformer" },
+    oo_rank: { R: "名次 Ridge", L: "LambdaMART", T: "T·LambdaRank" },
+    tc_rank: { R: "名次 Ridge", L: "LambdaMART", T: "T·LambdaRank" },
+  };
+
+  function normalizeRollArm(raw) {
+    const arm = String(raw || "").trim().toUpperCase();
+    return arm === "R" || arm === "L" ? arm : "";
+  }
+
+  function readRollArms() {
+    return Object.fromEntries(
+      ARM_HEADS.map((head) => [head, normalizeRollArm(armEls[head].value)])
+    );
+  }
+
+  function applyDefaultArms(raw) {
+    ARM_HEADS.forEach((head) => {
+      armEls[head].value = normalizeRollArm(raw && raw[head]) || "R";
+    });
+  }
 
   function setStatus(state, shortLabel, detail) {
     setProStatusChip(chip, state, shortLabel);
     msgEl.textContent = detail || shortLabel || "";
+  }
+
+  /** 四头臂徽标：结果显示当次快照，无结果时预览滚验下拉。 */
+  function paintArmsBadge(doc) {
+    if (!armsBadgeEl) return;
+    const fromDoc = doc && doc.params && doc.params.arms;
+    const arms = doc
+      ? fromDoc && typeof fromDoc === "object"
+        ? fromDoc
+        : null
+      : readRollArms();
+    const letters = arms
+      ? ARM_HEADS.map((h) => String(arms[h] || "").trim().toUpperCase())
+      : [];
+    if (!letters.length || !letters.every(Boolean)) {
+      armsBadgeEl.hidden = true;
+      armsBadgeEl.textContent = "";
+      return;
+    }
+    const unsupported = letters.some((a) => a !== "R" && a !== "L");
+    const seq = ARM_HEADS.map((head, i) => {
+      const arm = letters[i];
+      const model = (ARM_MODEL_LABEL[head] || {})[arm] || "未知";
+      const tip = `${ARM_HEAD_LABEL[head]} · Arm·${arm}（${model}）`;
+      return `<span class="quant-rg-arms-badge-arm" data-arm="${escapeHtml(arm)}" title="${escapeHtml(tip)}">${escapeHtml(arm)}</span>`;
+    }).join('<span class="quant-rg-arms-badge-sep" aria-hidden="true">.</span>');
+    armsBadgeEl.hidden = false;
+    armsBadgeEl.classList.toggle("is-warn", unsupported);
+    armsBadgeEl.innerHTML =
+      '<span class="quant-rg-arms-badge-k">四头臂</span>' +
+      `<span class="quant-rg-arms-badge-seq">${seq}</span>` +
+      (unsupported
+        ? '<span class="quant-rg-arms-badge-hint">滚验仅 R / L</span>'
+        : "");
+    armsBadgeEl.title = `顺序：${ARM_HEADS.map((h) => ARM_HEAD_LABEL[h]).join(" · ")}`;
+  }
+
+  async function loadHubArms() {
+    try {
+      const { ok, data } = await apiFetch("/api/quant/hub/arms");
+      if (ok && data && data.arms && typeof data.arms === "object") {
+        hubArms = data.arms;
+        if (!lastDoc) applyDefaultArms(hubArms);
+        paintArmsBadge(lastDoc);
+      }
+    } catch (_) {
+      /* 臂默认值读取失败不阻塞主流程 */
+    }
   }
 
   function ranIso(doc) {
@@ -50,21 +149,7 @@ export function installRollGateUi(q) {
     return String(doc.finished_at || doc.updated_at || doc.saved_at || "").trim();
   }
 
-  function noteJobClock(job) {
-    const st = String(job?.status || "").toLowerCase();
-    const started = Number(job?.started_at);
-    if (
-      (st === "running" || st === "done" || st === "failed" || st === "error") &&
-      Number.isFinite(started) &&
-      started > 1e9
-    ) {
-      liveStartedIso = new Date(started * 1000).toISOString();
-      return;
-    }
-    if (st === "idle" || st === "empty") liveStartedIso = "";
-  }
-
-  /** 上次执行：完成时刻优先，否则最近落盘；本地时区，精确到分。 */
+  /** 时间展示：完成时刻优先，否则最近落盘；本地时区，精确到分。 */
   function fmtRanLocal(iso) {
     const raw = String(iso || "").trim();
     if (!raw) return "";
@@ -76,18 +161,178 @@ export function installRollGateUi(q) {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
-  function paintRan(doc, { keep = false } = {}) {
+  function fmtRanParams(run) {
+    const bits = [];
+    const src = run || {};
+    if (src.lookback != null) bits.push(`LB${src.lookback}`);
+    if (src.holdout != null) bits.push(`HD${src.holdout}`);
+    if (src.folds != null) bits.push(`F${src.folds}`);
+    if (src.ensembles != null) bits.push(`EN${src.ensembles}`);
+    return bits.join("/");
+  }
+
+  function runLabel(run) {
+    const stamp = fmtRanLocal(run && (run.finished_at || run.saved_at));
+    const params = fmtRanParams(run);
+    return `${stamp || "未标时间"}${params ? ` · ${params}` : ""}`;
+  }
+
+  function pickedRunId() {
+    if (pinnedRunId) return pinnedRunId;
+    const iso = ranIso(lastDoc);
+    const hit = iso
+      ? historyRuns.find((r) => String(r.finished_at || "") === iso)
+      : null;
+    return String((hit || historyRuns[0] || {}).run_id || "");
+  }
+
+  function closeHistoryMenu() {
+    if (!ranMenu) return;
+    ranMenu.hidden = true;
+    ranEl?.classList.remove("is-open");
+    ranEl?.setAttribute("aria-expanded", "false");
+  }
+
+  function paintRan(doc) {
     if (!ranEl) return;
-    const iso = ranIso(doc) || liveStartedIso;
-    if (!iso) {
-      if (keep) return;
-      ranEl.textContent = "上次 —";
+    let rid = pinnedRunId;
+    if (!rid) {
+      const iso = doc === undefined ? ranIso(lastDoc) : ranIso(doc);
+      const hit = iso
+        ? historyRuns.find((r) => String(r.finished_at || "") === iso)
+        : null;
+      rid = String((hit || historyRuns[0] || {}).run_id || "");
+    }
+    const run = historyRuns.find((r) => String(r.run_id || "") === rid);
+    if (!run) {
+      ranEl.innerHTML = '<span class="quant-rg-ran-stamp">上次 —</span>';
       ranEl.title = "尚无执行记录";
       return;
     }
-    const text = fmtRanLocal(iso);
-    ranEl.textContent = `上次 ${text}`;
-    ranEl.title = `上次执行 ${text}`;
+    const stamp = fmtRanLocal(run.finished_at || run.saved_at) || "—";
+    const params = fmtRanParams(run);
+    ranEl.innerHTML =
+      `<span class="quant-rg-ran-stamp">${escapeHtml(stamp)}</span>` +
+      (params ? `<span class="quant-rg-ran-meta">${escapeHtml(params)}</span>` : "");
+    ranEl.title = `历史执行：${stamp}${params ? ` · ${params}` : ""}`;
+  }
+
+  function historyChip(label, pct) {
+    if (pct == null || !Number.isFinite(Number(pct))) return "";
+    const tone = Number(pct) >= 50 ? "is-ok" : "is-bad";
+    return `<span class="quant-rg-ran-chip ${tone}">${escapeHtml(label)} ${Number(pct).toFixed(1)}%</span>`;
+  }
+
+  function historyRow(run) {
+    const rid = String(run.run_id || "");
+    const selected = rid === pickedRunId();
+    const stamp = fmtRanLocal(run.finished_at || run.saved_at) || "未标时间";
+    const params = fmtRanParams(run) || "—";
+    const chips = [
+      historyChip("胜", run.oo_hit_pct),
+      historyChip("笔", run.oo_pick_hit_pct),
+    ].join("");
+    return `<div class="quant-rg-ran-item${selected ? " is-current" : ""}" role="option" aria-selected="${selected ? "true" : "false"}" data-run-id="${escapeHtml(rid)}" title="查看该次结果">
+      <span class="quant-rg-ran-item-stamp">${escapeHtml(stamp)}</span>
+      <span class="quant-rg-ran-item-meta">${escapeHtml(params)}</span>
+      <span class="quant-rg-ran-item-chips">${chips}</span>
+      <span class="quant-rg-ran-item-mark" aria-hidden="true"></span>
+    </div>`;
+  }
+
+  function paintHistoryUi() {
+    if (!ranEl) return;
+    if (ranMenu) {
+      ranMenu.innerHTML = historyRuns.length
+        ? historyRuns.map(historyRow).join("")
+        : '<div class="quant-rg-ran-empty">尚无执行记录</div>';
+    }
+    ranEl.disabled = busy || !historyRuns.length;
+    paintRan();
+  }
+
+  async function loadHistory() {
+    const seq = ++historySeq;
+    try {
+      const { ok, data } = await apiFetch("/api/quant/roll-gate/history");
+      if (seq !== historySeq) return;
+      if (ok && data && Array.isArray(data.runs)) historyRuns = data.runs;
+    } catch (_) {
+      /* 历史列表失败不阻塞主流程 */
+    }
+    if (
+      pinnedRunId &&
+      !historyRuns.some((r) => String(r.run_id || "") === pinnedRunId)
+    ) {
+      pinnedRunId = "";
+    }
+    paintHistoryUi();
+  }
+
+  /** 选中/装载某次结果时，把 LB / HD / 轮数 / EN / 四头臂对齐该次配置。 */
+  function syncRunParams(doc) {
+    const p = doc && doc.params ? doc.params : null;
+    if (!p) return;
+    const apply = (el, raw, min, max) => {
+      const n = Number(raw);
+      if (!el || !Number.isInteger(n) || n < min || n > max) return;
+      el.value = String(n);
+    };
+    apply(lookbackEl, p.lookback, 100, 1000);
+    apply(holdoutEl, p.holdout, 1, 10);
+    apply(foldsEl, p.folds, 1, 30);
+    apply(ensemblesEl, p.ensembles, 1, 3);
+    const savedArms = p.arms && typeof p.arms === "object" ? p.arms : null;
+    if (savedArms) {
+      ARM_HEADS.forEach((head) => {
+        const arm = normalizeRollArm(savedArms[head]);
+        if (arm) armEls[head].value = arm;
+      });
+    }
+  }
+
+  async function viewHistory(runId) {
+    const rid = String(runId || "").trim();
+    if (!rid) return;
+    pinnedRunId = rid;
+    closeHistoryMenu();
+    try {
+      const { ok, data, error } = await apiFetch(
+        `/api/quant/roll-gate/history/${encodeURIComponent(rid)}`
+      );
+      if (!ok || !data || data.exists === false) {
+        pinnedRunId = "";
+        paintHistoryUi();
+        setStatus(
+          "warn",
+          "读取失败",
+          String(error || data?.detail || "历史结果不可读")
+        );
+        return;
+      }
+      applyDoc(data);
+      syncRunParams(data);
+      const run = historyRuns.find((r) => String(r.run_id || "") === rid);
+      setStatus(
+        "ok",
+        "历史结果",
+        run ? runLabel(run) : fmtRanLocal(ranIso(data))
+      );
+    } catch (err) {
+      setStatus("warn", "读取失败", String((err && err.message) || err || ""));
+    }
+  }
+
+  function toggleHistoryMenu() {
+    if (!ranMenu || ranEl.disabled) return;
+    if (!ranMenu.hidden) {
+      closeHistoryMenu();
+      return;
+    }
+    paintHistoryUi();
+    ranMenu.hidden = false;
+    ranEl.classList.add("is-open");
+    ranEl.setAttribute("aria-expanded", "true");
   }
 
   function setBusy(on) {
@@ -97,6 +342,10 @@ export function installRollGateUi(q) {
     holdoutEl.disabled = busy;
     foldsEl.disabled = busy;
     ensemblesEl.disabled = busy;
+    ARM_HEADS.forEach((head) => {
+      armEls[head].disabled = busy;
+    });
+    if (ranEl) ranEl.disabled = busy || !historyRuns.length;
     section.classList.toggle("is-busy", busy);
   }
 
@@ -105,6 +354,7 @@ export function installRollGateUi(q) {
     const holdout = Number(holdoutEl.value);
     const folds = Number(foldsEl.value);
     const ensembles = Number(ensemblesEl.value);
+    const arms = readRollArms();
     const validLookback = (n) => Number.isInteger(n) && n >= 100 && n <= 1000;
     const validHoldout = (n) => Number.isInteger(n) && n >= 1 && n <= 10;
     const validFolds = (n) => Number.isInteger(n) && n >= 1 && n <= 30;
@@ -130,7 +380,13 @@ export function installRollGateUi(q) {
       invalidEl.reportValidity();
       return null;
     }
-    return { lookback, holdout, folds, ensembles };
+    const invalidArm = ARM_HEADS.find((head) => !arms[head]);
+    if (invalidArm) {
+      setStatus("error", "参数无效", "四头模型臂需分别选择 R 或 L");
+      armEls[invalidArm].focus();
+      return null;
+    }
+    return { lookback, holdout, folds, ensembles, arms };
   }
 
   function parseRgPhase(message, cur, tot) {
@@ -339,16 +595,43 @@ export function installRollGateUi(q) {
     return `${Number(arm.hit_pct).toFixed(1)}%`;
   }
 
+  function _edgeTxt(pct) {
+    const edge = Number(pct) - 50;
+    return Number.isFinite(edge) ? `${edge >= 0 ? "+" : ""}${edge.toFixed(1)}pp` : "";
+  }
+
   function fmtHitSub(arm) {
     if (!arm) return "vs 50% 基线";
     const n = Number(arm.n) || 0;
     const hits = Number(arm.hits) || 0;
     if (!n) return "无有仓日";
-    const edge = Number(arm.hit_pct) - 50;
-    const edgeTxt = Number.isFinite(edge)
-      ? `${edge >= 0 ? "+" : ""}${edge.toFixed(1)}pp`
-      : "";
+    const edgeTxt = _edgeTxt(arm.hit_pct);
     return `${hits}/${n}${edgeTxt ? ` · ${edgeTxt}` : ""}`;
+  }
+
+  function fmtPickPct(arm) {
+    const pct = arm && arm.pick_hit_pct;
+    if (pct == null || !Number.isFinite(Number(pct))) return "—";
+    return `${Number(pct).toFixed(1)}%`;
+  }
+
+  function fmtPickSub(arm) {
+    const n = Number(arm && arm.pick_n) || 0;
+    const hits = Number(arm && arm.pick_hits) || 0;
+    if (!n) return "无入选笔";
+    const edgeTxt = _edgeTxt(arm.pick_hit_pct);
+    return `${hits}/${n} 笔${edgeTxt ? ` · ${edgeTxt}` : ""}`;
+  }
+
+  function hitTitle(arm) {
+    if (!arm) return "";
+    const n = Number(arm.n) || 0;
+    const hits = Number(arm.hits) || 0;
+    return `有仓胜率 ${hits}/${n}：有仓日等权组合收益>0 的交易日占比`;
+  }
+
+  function pickTitle() {
+    return "按笔命中率：每只入选股票每日计一笔，该股收益>0 记命中；空仓日不计分母";
   }
 
   function fmtEmpty(arm) {
@@ -361,11 +644,11 @@ export function installRollGateUi(q) {
   }
 
   function fmtEmptySub(arm) {
-    if (!arm) return "不计命中分母";
+    if (!arm) return "不计胜率分母";
     const empty = Number(arm.empty) || 0;
     const total =
       Number(arm.total_days) || empty + (Number(arm.n) || 0);
-    if (!total) return "不计命中分母";
+    if (!total) return "不计胜率分母";
     return `${((100 * empty) / total).toFixed(0)}% 决策日空闸`;
   }
 
@@ -405,7 +688,7 @@ export function installRollGateUi(q) {
     if (fill) fill.style.width = `${w}%`;
   }
 
-  function setKpi(id, value, sub, tone, { signed = false } = {}) {
+  function setKpi(id, value, sub, tone, { signed = false, title = "" } = {}) {
     const el = document.getElementById(id);
     if (el) {
       el.textContent = value;
@@ -413,7 +696,10 @@ export function installRollGateUi(q) {
       if (tone) el.classList.add(tone);
     }
     const subEl = document.getElementById(`${id}-sub`);
-    if (subEl && sub != null) subEl.textContent = sub;
+    if (subEl && sub != null) {
+      subEl.textContent = sub;
+      subEl.title = title || "";
+    }
     const card = el?.closest(".quant-kpi-card");
     if (card) {
       card.classList.toggle("is-empty", value === "—" || !value);
@@ -440,6 +726,9 @@ export function installRollGateUi(q) {
     if (win.start && win.end) bits.push(`${win.start} → ${win.end}`);
     if (win.n_test_days != null) bits.push(`${win.n_test_days} 决策日`);
     if (win.n_pool != null) bits.push(`沪深300 ${win.n_pool}`);
+    if (params.lookback != null) bits.push(`LB ${params.lookback}`);
+    if (params.holdout != null) bits.push(`HD ${params.holdout}`);
+    if (params.ensembles != null) bits.push(`EN ${params.ensembles}`);
     bits.push(`折 ${folds.length}/${params.folds || 10}`);
     if (doc.partial) bits.push("部分结果");
     windowEl.hidden = !bits.length;
@@ -457,9 +746,22 @@ export function installRollGateUi(q) {
       "quant-rg-kpi-oo-hit",
       fmtHit(oo),
       fmtHitSub(oo),
-      hitTone(oo?.hit_pct)
+      hitTone(oo?.hit_pct),
+      { title: hitTitle(oo) }
     );
     setMeter("quant-rg-meter-oo", oo?.hit_pct, hitTone(oo?.hit_pct));
+    setKpi(
+      "quant-rg-kpi-oo-pick-hit",
+      fmtPickPct(oo),
+      fmtPickSub(oo),
+      hitTone(oo?.pick_hit_pct),
+      { title: pickTitle() }
+    );
+    setMeter(
+      "quant-rg-meter-pick-oo",
+      oo?.pick_hit_pct,
+      hitTone(oo?.pick_hit_pct)
+    );
     setKpi("quant-rg-kpi-oo-empty", fmtEmpty(oo), fmtEmptySub(oo));
     setKpi(
       "quant-rg-kpi-oo-ret",
@@ -473,9 +775,22 @@ export function installRollGateUi(q) {
       "quant-rg-kpi-tc-hit",
       fmtHit(tc),
       fmtHitSub(tc),
-      hitTone(tc?.hit_pct)
+      hitTone(tc?.hit_pct),
+      { title: hitTitle(tc) }
     );
     setMeter("quant-rg-meter-tc", tc?.hit_pct, hitTone(tc?.hit_pct));
+    setKpi(
+      "quant-rg-kpi-tc-pick-hit",
+      fmtPickPct(tc),
+      fmtPickSub(tc),
+      hitTone(tc?.pick_hit_pct),
+      { title: pickTitle() }
+    );
+    setMeter(
+      "quant-rg-meter-pick-tc",
+      tc?.pick_hit_pct,
+      hitTone(tc?.pick_hit_pct)
+    );
     setKpi("quant-rg-kpi-tc-empty", fmtEmpty(tc), fmtEmptySub(tc));
     setKpi(
       "quant-rg-kpi-tc-ret",
@@ -485,6 +800,7 @@ export function installRollGateUi(q) {
       { signed: true }
     );
     paintWindow(doc);
+    paintArmsBadge(doc);
   }
 
   function hitBar(pct, tone) {
@@ -584,8 +900,8 @@ export function installRollGateUi(q) {
     foldHost.innerHTML = `<table class="quant-weight-table quant-rg-fold-table">
       <thead><tr>
         <th>折</th><th>评测窗</th>
-        <th>oo 命中</th><th>oo 空/闸</th><th>oo 日均</th>
-        <th>τc 命中</th><th>τc 空/闸</th><th>τc 日均</th>
+        <th>oo 胜率</th><th>oo 空/闸</th><th>oo 日均</th>
+        <th>τc 胜率</th><th>τc 空/闸</th><th>τc 日均</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
@@ -608,8 +924,8 @@ export function installRollGateUi(q) {
       const reason = String(row.reason || "empty");
       return { kind: "empty", label: "空闸", reason };
     }
-    if (row.hit) return { kind: "hit", label: "命中", reason: "" };
-    return { kind: "miss", label: "未中", reason: "" };
+    if (row.hit) return { kind: "hit", label: "胜", reason: "" };
+    return { kind: "miss", label: "负", reason: "" };
   }
 
   function dayNote(row) {
@@ -682,11 +998,11 @@ export function installRollGateUi(q) {
         } else if (out.kind === "hit") {
           hit += 1;
           cls = "is-hit";
-          title = `${d.date || ""} · 命中 · ${codeBit}`;
+          title = `${d.date || ""} · 胜 · ${codeBit}`;
         } else {
           miss += 1;
           cls = "is-miss";
-          title = `${d.date || ""} · 未中 · ${codeBit}`;
+          title = `${d.date || ""} · 负 · ${codeBit}`;
         }
         return `<button type="button" class="quant-rg-dot ${cls}" data-day-idx="${i}" title="${escapeHtml(
           title
@@ -695,8 +1011,8 @@ export function installRollGateUi(q) {
       .join("");
     dayStrip.innerHTML = `<div class="quant-rg-dot-row">${cells}</div>
       <div class="quant-rg-dot-legend">
-        <span><i class="quant-rg-dot is-hit"></i>命中 ${hit}</span>
-        <span><i class="quant-rg-dot is-miss"></i>未中 ${miss}</span>
+        <span><i class="quant-rg-dot is-hit"></i>胜 ${hit}</span>
+        <span><i class="quant-rg-dot is-miss"></i>负 ${miss}</span>
         <span><i class="quant-rg-dot is-empty"></i>空闸 ${empty}</span>
       </div>`;
     dayStrip.querySelectorAll(".quant-rg-dot[data-day-idx]").forEach((btn) => {
@@ -710,7 +1026,7 @@ export function installRollGateUi(q) {
       });
     });
     if (daysHint) {
-      daysHint.textContent = `${days.length} 日 · 命中 ${hit} · 空闸 ${empty}`;
+      daysHint.textContent = `${days.length} 日 · 胜 ${hit} · 空闸 ${empty}`;
     }
   }
 
@@ -923,7 +1239,6 @@ export function installRollGateUi(q) {
       pollFailStreak = 0;
       const job = unwrapJobSnap(prog) || prog?.job;
       const status = String(job?.status || prog?.progress?.status || "");
-      noteJobClock(job);
       if (!status) {
         if (busy) {
           pollFailStreak += 1;
@@ -992,9 +1307,12 @@ export function installRollGateUi(q) {
         return;
       }
 
+      pinnedRunId = "";
+      await loadHistory();
       const last = await fetchLast();
       if (last) {
         applyDoc(last);
+        syncRunParams(last);
         const note = last.partial ? "部分结果" : "完成";
         setStatus("ok", last.partial ? "部分完成" : "完成", note);
       } else if (status === "done") {
@@ -1036,10 +1354,10 @@ export function installRollGateUi(q) {
   async function refresh() {
     if (!document.getElementById("quant-section-roll-gate")) return null;
     try {
+      await Promise.all([loadHistory(), loadHubArms()]);
       const prog = await fetchProgress();
       const job = unwrapJobSnap(prog) || prog?.job;
       const status = String(job?.status || "");
-      noteJobClock(job);
       if (status === "running") {
         setBusy(true);
         setStatus("busy", "运行中", String(job?.message || "恢复进度…"));
@@ -1054,9 +1372,14 @@ export function installRollGateUi(q) {
         else paintRan(lastDoc);
         return last && sameRunDoc(last, job) ? last : null;
       }
+      if (pinnedRunId) {
+        // 正在查看历史记录：自动刷新不得覆盖画布
+        return lastDoc;
+      }
       const last = await fetchLast();
       if (last) {
         applyDoc(last);
+        syncRunParams(last);
         setStatus(
           "ok",
           last.partial ? "上次（部分）" : "上次结果",
@@ -1091,6 +1414,7 @@ export function installRollGateUi(q) {
     setBusy(true);
     pollFailStreak = 0;
     lastDoc = null;
+    pinnedRunId = "";
     paintKpis(null);
     paintFoldTable(null);
     paintDayTable(null);
@@ -1143,6 +1467,56 @@ export function installRollGateUi(q) {
   on("quant-rg-run", "click", (e) => {
     e.preventDefault();
     void start();
+  });
+
+  on("quant-rg-ran", "click", (e) => {
+    e.preventDefault();
+    toggleHistoryMenu();
+  });
+
+  on("quant-rg-ran-menu", "click", (e) => {
+    const row = e.target.closest("[data-run-id]");
+    if (!row) return;
+    const rid = String(row.getAttribute("data-run-id") || "").trim();
+    if (rid) void viewHistory(rid);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!ranMenu || ranMenu.hidden) return;
+    const box = document.getElementById("quant-rg-history");
+    if (box && !box.contains(e.target)) closeHistoryMenu();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeHistoryMenu();
+  });
+
+  // 全局臂仅提供无结果时的默认值；滚验下拉只更新待运行预览。
+  document.addEventListener("change", (e) => {
+    const rgSel =
+      e.target && e.target.closest
+        ? e.target.closest("[data-rg-arm]")
+        : null;
+    if (rgSel) {
+      if (!lastDoc) paintArmsBadge(null);
+      return;
+    }
+    const sel =
+      e.target && e.target.closest
+        ? e.target.closest("[data-hub-arm-select]")
+        : null;
+    if (!sel) return;
+    const key = String(sel.getAttribute("data-hub-arm-select") || "");
+    const head = key === "tau" ? "tc" : key;
+    if (!ARM_HEADS.includes(head)) return;
+    hubArms = {
+      ...(hubArms || {}),
+      [head]: String(sel.value || "").toUpperCase(),
+    };
+    if (!lastDoc) {
+      armEls[head].value = normalizeRollArm(hubArms[head]) || "R";
+      paintArmsBadge(null);
+    }
   });
 
   document.querySelectorAll(".quant-rg-day-tab").forEach((tab) => {
