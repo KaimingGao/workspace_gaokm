@@ -168,7 +168,10 @@ class TestReplayArmRole(unittest.TestCase):
             }
 
         def preview(head, vid, *, factory=None):
-            return {"success": True, "version": {"fit_params": {"seq_len": 16}}}
+            return {
+                "success": True,
+                "fit_params": {"seq_len": 16, "seq_feat_set": "seq_full"},
+            }
 
         with patch(
             "core.research.yhat_factory_versions.list_factory_versions",
@@ -184,12 +187,13 @@ class TestReplayArmRole(unittest.TestCase):
             return_value={"backend": "transformer", "factor_names": ["a"]},
         ):
             with scoring_model_role_context("research"):
-                research = {s["head"]: s["run_id"] for s in enabled_replay_specs()}
+                research = {s["head"]: s for s in enabled_replay_specs()}
             with scoring_model_role_context(MODEL_ROLE_LIVE):
                 live = {s["head"]: s["run_id"] for s in enabled_replay_specs()}
-        self.assertEqual(research["oo"], "oo-research")
+        self.assertEqual(research["oo"]["run_id"], "oo-research")
         self.assertEqual(live["tc"], "tc-live")
-        self.assertNotEqual(research["oo_rank"], live["oo_rank"])
+        self.assertNotEqual(research["oo_rank"]["run_id"], live["oo_rank"])
+        self.assertEqual(research["oo"]["fit_params"].get("seq_feat_set"), "seq_full")
 
     def test_each_head_reads_its_chosen_arm(self) -> None:
         from core.research.yhat_factory_backtest import enabled_replay_specs
@@ -205,7 +209,7 @@ class TestReplayArmRole(unittest.TestCase):
             }
 
         def preview(head, vid, *, factory=None):
-            return {"success": True, "version": {"fit_params": {}}}
+            return {"success": True, "fit_params": {}}
 
         arms = {"oo": "R", "tc": "L", "oo_rank": "T", "tc_rank": "R"}
         with patch(

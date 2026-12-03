@@ -342,8 +342,10 @@ class _HeadLock:
         self._fd: Optional[int] = None
         self._depth = 0
 
-    def acquire(self, directory: str, name: str) -> None:
-        self._tlock.acquire()
+    def acquire(self, directory: str, name: str, timeout_sec: float = 60.0) -> None:
+        # 墙钟上限：任何一头被残留进程占锁时，请求要报错而不是永久挂住
+        if not self._tlock.acquire(timeout=timeout_sec):
+            raise TimeoutError(f"等待头锁超时（{name}）")
         try:
             if self._depth == 0:
                 os.makedirs(directory, exist_ok=True)
@@ -353,7 +355,15 @@ class _HeadLock:
                     0o644,
                 )
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    deadline = time.monotonic() + timeout_sec
+                    while True:
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                        except BlockingIOError:
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError(f"等待头锁超时（{name}）")
+                            time.sleep(0.05)
                 except BaseException:
                     os.close(fd)
                     raise

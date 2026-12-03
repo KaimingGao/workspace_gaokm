@@ -2020,7 +2020,7 @@ def enabled_replay_specs() -> List[Dict[str, Any]]:
             if not isinstance(hit, dict) or not hit.get("weights_ref"):
                 continue
             snap = preview_factory_version(head, vid, factory=fac)
-            doc = snap.get("version") if isinstance(snap.get("version"), dict) else {}
+            doc = snap if isinstance(snap, dict) else {}
             meta = _read_json(os.path.join(version_weights_dir(head, vid), "meta.json"))
             if not meta:
                 continue

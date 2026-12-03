@@ -937,7 +937,8 @@ function paintLive(spec, st, label) {
   paintMetrics(spec.ui, null);
   paintFitCurves(box, arm(spec) === "T" ? st?.fit_curve : null);
   const logEl = box.querySelector("[data-recipe-replay-log]");
-  const text = replayLog(st?.log_tail);
+  // 请求还在路上 / 后台尚未登记时给一句提示，避免运行台只剩「拟合中」而看不到任何消息
+  const text = replayLog(st?.log_tail) || "正在拉起拟合任务，等待后台登记…";
   if (!logEl) return;
   logEl.hidden = !text;
   paintConsoleLog(logEl, text);
@@ -1182,8 +1183,16 @@ async function refresh() {
     const st = (data?.heads || []).find((row) => row?.head === spec.api);
     if (st?.fit_running) running = true;
     if (st) applyHead(spec, st);
+    const failed =
+      !!st &&
+      !st.fit_running &&
+      (st.job?.status === "error" || st.last?.action === "holdout_failed");
     void loadVersions(spec, {
-      replay: !st?.fit_running && !pending.has(spec.api) && !viewing.get(spec.api),
+      replay:
+        !st?.fit_running &&
+        !failed &&
+        !pending.has(spec.api) &&
+        !viewing.get(spec.api),
     });
   }
   schedule(running ? 2000 : 12000);
@@ -1197,7 +1206,13 @@ function schedule(ms) {
       schedule(ms);
       return;
     }
-    refresh().catch(() => schedule(12000));
+    // refresh 返回 false 表示这一轮没拿到状态（后端重启/超时），必须继续重试，
+    // 否则页面会永久停在最后一次「拟合中」且不再有任何日志更新
+    refresh()
+      .then((ok) => {
+        if (!ok) schedule(12000);
+      })
+      .catch(() => schedule(12000));
   }, ms);
 }
 
@@ -1217,15 +1232,29 @@ async function startFit(spec, role) {
           ? "hub arm-t live"
           : "hub arm-t research"
         : `hub arm-${arm(spec).toLowerCase()} ${role}`;
-    const res = await apiFetch(factoryUrls(spec).fit, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        head: spec.api,
-        params: recipeParams(spec, role),
-        note,
-      }),
-    });
+    // 启动请求必须有墙钟上限：服务端卡住时不能永远停在「拟合中」且没有任何日志
+    const ctl = new AbortController();
+    let timedOut = false;
+    const abortTimer = window.setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, 60000);
+    let res;
+    try {
+      res = await apiFetch(factoryUrls(spec).fit, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          head: spec.api,
+          params: recipeParams(spec, role),
+          note,
+        }),
+        signal: ctl.signal,
+      });
+    } finally {
+      window.clearTimeout(abortTimer);
+    }
+    if (timedOut) throw new Error("拟合启动超时（60s 无响应），请稍后重试");
     if (!res.ok) throw new Error(res.error || "拟合启动失败");
     await refresh();
     schedule(2000);
