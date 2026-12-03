@@ -34,14 +34,14 @@ class _CrossSectionZscore(BaseModel):
 
 
 class RollGateRequest(BaseModel):
-    """研究枢纽滚动验证参数。"""
+    """回测中心滚动回测参数。"""
 
     lookback: int = Field(default=300, ge=300, le=1000, description="训练回看窗交易日，300～1000")
     holdout: int = Field(default=1, ge=1, le=10, description="每折 Holdout 交易日，1～10")
     folds: int = Field(default=10, ge=1, le=30, description="连续验证轮数，1～30")
     ensembles: int = Field(default=1, ge=1, le=3, description="Ensemble 独立训练模型数，1～3")
     arms: Optional[Dict[str, Literal["R", "L"]]] = Field(
-        default=None, description="本次滚验四头臂；缺省读取研究枢纽当前臂"
+        default=None, description="本次滚动回测四头臂；缺省读取研究枢纽当前臂"
     )
 
     @field_validator("arms")

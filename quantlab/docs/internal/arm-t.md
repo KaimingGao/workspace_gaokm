@@ -179,11 +179,11 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 | 项 | 行为 |
 |--|--|
 | **seed** | 固定 **42** |
-| **epochs** | 默认 **20**；`patience` 默认 **3**。回归：val MSE 连续无提升则停。排序：val NDCG@30 比历史最高差过 **0.01** 才计一次，回撤小于 0.01 留较新一轮并清零。`0`=只选权不早停 |
-| **val** | 训练日历末尾切验证日，默认 **`val_frac=0.10`**，钳在 **5%–10%**；先切 val 再只抽训练日。日历太短则无 val、退回 `save=last` |
-| **保存** | 有 val 时存 `best`：回归看 **val MSE**（越小越好，须再好过 1e-5）。排序看 **val NDCG@30**（越大越好）；回撤小于 **0.01** 改存较新一轮，日志 `tie(ndcg30)`，`bestNDCG30` 仍是历史最高。无 val 时存最后一版 |
-| **eval** | 每个 epoch 在 val 与 Holdout 上各做一次 `no_grad` 测试。选权 / 早停只看上表 val 主指标；Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / 命中 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
-| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，样式对齐仪表盘「净值路径」（细网格、右轴为主、2px 实线、悬停十字线）。训练损失右轴是步均 `avg`，底轴是 step。Holdout 右轴是主指标（回归 MSE / 排序 NDCG@30 / Horizon·T AUC），左轴是命中 `sign_hit`（Horizon·T 为 Brier）；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 val。Holdout 图用竖线标出 val 选出的 epoch，旁注 `best` |
+| **epochs** | 默认 **20**；`patience` 默认 **3**。连续 **train loss** 无改善则早停；`0`=只选权不早停 |
+| **val** | **已下线**：不切验证集，100% 训练样本拟合；选权 & 早停统一看 **train loss**。`val_frac` 参数已移除（CLI 保留为忽略项，仅兼容历史命令回放） |
+| **保存** | 存 `best`：监控 **train loss**（越小越好，须再好过 1e-5）；无改善则留较新一轮 |
+| **eval** | 每个 epoch 在 Holdout 上做一次 `no_grad` 测试；选权 / 早停看 **train loss**。Holdout 打 Rank IC / Pearson ICIR / Rank ICIR / NDCG@30 / 命中 / Top10% y（回归另打 MSE），不反传、不选权重、不改学习率日程 |
+| **曲线** | 步日志默认每 10 步一行，`TRANSFORMER_LOG_EVERY` 可覆盖；每个 epoch 也追加 `{head}_fit.curve.jsonl`（`YHAT_FIT_CURVE`）。运行台卡片下面画两张图，样式对齐仪表盘「净值路径」（细网格、右轴为主、2px 实线、悬停十字线）。训练损失右轴是步均 `avg`，底轴是 step。Holdout 右轴是主指标（回归 MSE / 排序 NDCG@30 / Horizon·T AUC），左轴是命中 `sign_hit`（Horizon·T 为 Brier）；底轴是 epoch。跑完随版本归档。Holdout 曲线只显示；选权依据是 train loss，旁注 `best` |
 | **optimizer** | AdamW，`weight_decay=1e-3`。`bias` 与 LayerNorm 的 `weight` 为 0。初始学习率见下 |
 | **LR** | cosine + warmup；默认暖机 = **总步数的 1/10**（`TRANSFORMER_WARMUP_STEPS` 可覆盖）；`min_ratio=0.01`。沪深300从头训练的峰值是 **1e-4**，暖机后到这个值，再余弦降到 1e-6。大池预训练峰值仍是 **1e-3**。两段连着训时，微调段改用 1e-4。页面没有这个旋钮；草稿里的 1e-3 / 1e-4 随截面换。请求里写明的其它学习率保留 |
 | **grad clip** | 1.0 |
@@ -275,14 +275,13 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 | seq_len / seq_feat_set | 60 / seq_core |
 | d_model / nhead / nlayers | **128 / 4 / 2** |
 | dropout / epochs / patience | 0.1 / 20 / **3** |
-| val_frac | **0.10**（钳 0.05–0.10） |
 | batch_size / lr | **2048** / 沪深300 **1e-4**，大池 **1e-3** |
 | recency_half_life | **0**（等权；>0 为近期衰减半衰期，交易日，上限 1200） |
 | device | cpu |
 | seed | **42** |
 | full_aoo / full_atc | True / True（不进编码器；序列档另看 `seq_feat_set`） |
 
-边界：`d_model≥16`；`nlayers 1–6`；`batch 16–4096`；`epochs 1–40`；`patience 0–40`；`val_frac 0.05–0.10`；`seq_len 5–60`；`d_model % nhead == 0`。
+边界：`d_model≥16`；`nlayers 1–6`；`batch 16–4096`；`epochs 1–40`；`patience 0–40`；`seq_len 5–60`；`d_model % nhead == 0`。
 
 ---
 
@@ -325,7 +324,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 2. **不改写** 研究枢纽里 ŷ_τ30…90 的套槽模型。四头 ŷ 由枢纽选臂后读本厂版本
 3. 采样率已下线，固定全样本；需要控内存时下调 lookback / 池 / `d_model`
 4. 因子 core/full **只作用于 T**
-5. Holdout 上的 epoch 指标 **不选权重**；选权 / 早停只用 train 尾部 validation（回归 MSE / 排序 NDCG@30）
+5. Holdout 上的 epoch 指标 **不选权重**；选权 / 早停只用 **train loss**
 6. 不做多 seed 搜索（seed=42）。页内单臂；双臂只留 CLI `--factory LT`
 7. τc 仅开盘锚；不做其它 τ 网格
 8. 不写套槽模型文件，不做例行调度。本页不挂历史回测。枢纽选中 Arm·T 时，历史回测读本厂已启用的版本。离线收益在回测中心 `/yhat-bt`，成交固定 09:30，版本列表只收研究套。本页不再放离线回测（见 [model-factory-hub.md](model-factory-hub.md) §3.4）
@@ -336,6 +335,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 
 | 日期 | 说明 |
 |--|--|
+| 2026-12-04 | 下线 val 切分：移除 `val_frac`（常量 `ARM_T_VAL_FRAC*` / `split_train_val_indices` / `train_arm_t` 签名 / desk 协议 / 日志回显）。选权 & 早停统一看 train loss；CLI `--val-frac` 保留为忽略项兼容旧命令，旧草稿残留键在归一化时丢弃 |
 | 2026-12-02 | 采样率下线：Arm·T 固定全样本，移除页面/desk 的 `t_sample_pct` 与 CLI `--t-sample-frac` 调用；旧参数键在归一化时丢弃 |
 | 2026-12-02 | 新增 `recency_half_life`（默认 0=等权）：按决策日做指数时间衰减，排序/ListNet 按日、纯 MSE 按行加权；Holdout 评估不加权，旧草稿缺键按 0 处理 |
 | 2026-12-02 | 立方起点跳过截面票数不足的旧薄立方前缀（meta `n_codes` 低于物化覆盖门槛），避免训练窗首日缺立方被误判为内部缺口 |

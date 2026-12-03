@@ -1,6 +1,8 @@
 import { initTheme } from "./js/theme.js";
 import { initAiDrawer } from "./js/ai_drawer.js";
 import { initCommandPalette } from "./js/command_palette.js";
+import { apiFetch } from "./js/api_client.js";
+import { escapeHtml } from "./js/shared.js";
 
 const SESSION_KEY = "quantlab_session_id";
 const page = document.body.dataset.page || "watching";
@@ -136,6 +138,21 @@ async function bootWorkspace() {
     const yhatTfMod = await loadModule("yhat_tf", `./js/yhat_tf.js?v=${V}`);
     if (page === "yhat_bt") {
       if (yhatTfMod) safeInit(page, () => yhatTfMod.initYhatBt());
+      const rollGateMod = await loadModule("roll_gate", `./js/quant/roll_gate_ui.js?v=${V}`);
+      if (rollGateMod) {
+        safeInit("roll_gate", () =>
+          rollGateMod.installRollGateUi({
+            on(id, type, handler) {
+              const el = typeof id === "string" ? document.getElementById(id) : id;
+              if (!el) return null;
+              el.addEventListener(type, handler);
+              return el;
+            },
+            apiFetch,
+            escapeHtml,
+          })
+        );
+      }
     } else {
       const factory = page === "yhat_l" ? "L" : page === "yhat_r" ? "R" : "T";
       if (yhatTfMod) safeInit(page, () => yhatTfMod.initYhatTf(ctx, factory));

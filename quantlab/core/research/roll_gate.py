@@ -1,4 +1,4 @@
-"""滚动验证（研究枢纽）：沪深300 walk-forward。
+"""滚动回测（回测中心）：沪深300 walk-forward。
 
 宇宙 = 当前沪深300成分固定池，贯穿全部训练与评测日期，不用大池（股票分档已下线，不再切 A 档）。
 模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
@@ -34,7 +34,7 @@ _ROLL_OPEN_JOB: Dict[str, Optional[str]] = {"id": None}
 
 
 def _abandon_open_roll_gate() -> None:
-    """进程退出时，未跑完的滚动验证落成失败，避免 last 文件仍像成功。"""
+    """进程退出时，未跑完的滚动回测落成失败，避免 last 文件仍像成功。"""
     job_id = _ROLL_OPEN_JOB.get("id")
     if not job_id:
         return
@@ -43,7 +43,7 @@ def _abandon_open_roll_gate() -> None:
             {
                 "success": False,
                 "partial": True,
-                "error": "进程退出，滚动验证未完成",
+                "error": "进程退出，滚动回测未完成",
                 "job_id": job_id,
             }
         )
@@ -327,7 +327,7 @@ def load_history(run_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _pool_codes() -> List[str]:
-    """滚动验证宇宙：当前沪深300成分，固定贯穿全部历史窗口。"""
+    """滚动回测宇宙：当前沪深300成分，固定贯穿全部历史窗口。"""
     from core.universe.feature_sets import codes_for_feature_set
 
     return codes_for_feature_set("hs300", fetch=False)
@@ -416,7 +416,7 @@ def _stack_days(
 def _rebalance_arms(
     overrides: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, str]:
-    """调仓四头当前臂；显式覆盖仅用于本次滚动验证，不写全局配置。"""
+    """调仓四头当前臂；显式覆盖仅用于本次滚动回测，不写全局配置。"""
     from core.research.yhat_hub_arms import HEADS, read_hub_arms
 
     raw = read_hub_arms() if overrides is None else overrides
@@ -1053,7 +1053,7 @@ def _run_roll_gate(
     arms = _rebalance_arms(arms)
     bad_arms = unsupported_roll_arms(arms)
     if bad_arms:
-        err = "滚动验证只接调仓的 Ridge / LightGBM，当前臂无法拟合：" + ", ".join(bad_arms)
+        err = "滚动回测只接调仓的 Ridge / LightGBM，当前臂无法拟合：" + ", ".join(bad_arms)
         out = {"success": False, "error": err, "params": _result_params(
             lookback=lb,
             holdout=hold_n,
@@ -1500,7 +1500,7 @@ def start_roll_gate_job(
             try:
                 proc = fr.spawn_fit_job(spec)
             except OSError as exc:
-                err = f"无法启动滚动验证子进程：{exc}"
+                err = f"无法启动滚动回测子进程：{exc}"
                 _set_progress(status="failed", message=err, job_id=job_id)
                 roll_gate_job.finish(error=err, job_id=job_id)
                 fr.cleanup_fit_job(spec, keep_log=True)
@@ -1579,7 +1579,7 @@ def start_roll_gate_job(
                     )
                     try:
                         roll_gate_job.update(
-                            message="滚动验证完成", job_id=job_id
+                            message="滚动回测完成", job_id=job_id
                         )
                     except Exception:  # noqa: BLE001
                         pass
@@ -1653,7 +1653,7 @@ def start_roll_gate_job(
             if result.get("success"):
                 try:
                     roll_gate_job.update(
-                        message="滚动验证完成", job_id=job_id
+                        message="滚动回测完成", job_id=job_id
                     )
                 except Exception:  # noqa: BLE001
                     pass

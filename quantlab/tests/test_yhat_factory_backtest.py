@@ -1378,7 +1378,9 @@ class TestMixBacktest(unittest.TestCase):
         self.assertIn("<title>QuantLab · 回测中心</title>", html)
         self.assertNotIn('id="yhat-bt-main"', html)
         self.assertNotIn("main 组合", html)
-        self.assertNotIn("<details", html)
+        # 组合回测本身不折叠；滚动回测从研究枢纽挪入，保留默认收起的 quant-primary-fold
+        self.assertIn('id="quant-section-roll-gate-title" class="dashboard-section-title">滚动回测</h3>', html)
+        self.assertNotIn("<details", html.split('id="quant-section-roll-gate"', 1)[0])
         self.assertNotIn('href="/yhat-bt"', html)
         self.assertIn('href="/yhat-r"', html)
 

@@ -352,7 +352,7 @@ y_oo_fuse = fusion_w_oo·((ŷ_oo+1)/(1+rot)−1) + fusion_w_oc·ŷ_τc  # 某一
 | F3 以后 | 盘中窗以 ŷ_τ 为主 | 未做 |
 | P3 决策 bandit | 只学闸/听谁，不进 score | 未做 |
 
-**研究枢纽 UI（信息架构）**：页头路径为日线 / 分钟线（写入在数据中心）→ ŷ_oo → ŷ_τc → 排序头 → 滚动验证 → ŷ_τ30…90 → 交易执行。ŷ_oo 卡内不再嵌 IC 时序。观察台 / 交易执行表列 y_oo / y_τc / fuse（y_oo_fuse）。训练：`POST /api/quant/tc-lgb`→ `tau_lgb_model.json`。
+**研究枢纽 UI（信息架构）**：页头路径为日线 / 分钟线（写入在数据中心）→ ŷ_oo → ŷ_τc → 排序头 → ŷ_τ30…90 → 交易执行。滚动回测在回测中心（`/yhat-bt`）。ŷ_oo 卡内不再嵌 IC 时序。观察台 / 交易执行表列 y_oo / y_τc / fuse（y_oo_fuse）。训练：`POST /api/quant/tc-lgb`→ `tau_lgb_model.json`。
 
 建模、训练面板、OOS 与字段细节见 [§2.5](#25-双层-predicted_scoreŷ_oo-ŷ_τ)；盘中落地见 [§ Live 出分与旁路](#live-出分与旁路)。
 
@@ -814,7 +814,7 @@ A 改进「估得准」；B 改进「做得对」。北极星乘积两者都要�
 | **物化写穿** | 物化写入时日线新于湖必须重算（`allow_l1_end_lag()=False`），禁止只切交集仍报成功 | [internal/feature-lake-daycube.md](internal/feature-lake-daycube.md) |
 | **舆情标签** | 读 `news.db` 决策窗标签写表列；规则栏已下掉软先验闸；不进 ŷ | [component/risk.md](component/risk.md#舆情与另类数据sentiment-alt-data) |
 | **今日收益** | `当前净值 − session_nav[昨收]`；快照裁剪后仍可对账 | [rebalance-logic.md](rebalance-logic.md) · [quant-ui.md](quant-ui.md) `/follow` |
-| **滚动验证** | 研究枢纽 Walk-forward（沪深300 固定池；模型跟调仓当前臂，每折重训；ŷ>0.1% ∧ 当天名次 `<6` 等权；每折落盘即显示）；Job `roll-gate`；不写模型 | [quant-ui.md](quant-ui.md) `#quant-section-roll-gate` · 结论见 [internal/roll-gate-conclusions.md](internal/roll-gate-conclusions.md) |
+| **滚动回测** | 回测中心 `/yhat-bt` Walk-forward（沪深300 固定池；模型跟调仓当前臂，每折重训；ŷ>0.1% ∧ 当天名次 `<6` 等权；每折落盘即显示）；Job `roll-gate`；不写模型 | [quant-ui.md](quant-ui.md) `#quant-section-roll-gate` · 结论见 [internal/roll-gate-conclusions.md](internal/roll-gate-conclusions.md) |
 
 <a id="13-盘中剩余收益头intraday-residual方案"></a>
 

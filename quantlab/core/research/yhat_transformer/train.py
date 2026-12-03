@@ -27,9 +27,6 @@ from core.research.yhat_transformer.heads import (
     ARM_T_NLAYERS,
     ARM_T_PATIENCE,
     ARM_T_RECENCY_HALF_LIFE,
-    ARM_T_VAL_FRAC,
-    ARM_T_VAL_FRAC_MAX,
-    ARM_T_VAL_FRAC_MIN,
 )
 
 logger = logging.getLogger(__name__)
@@ -677,41 +674,6 @@ def _subsample_whole_groups(
     return kept
 
 
-
-def split_train_val_indices(
-    dates: Sequence[str],
-    train_idx: Sequence[int],
-    *,
-    val_frac: float = ARM_T_VAL_FRAC,
-) -> Tuple[List[int], List[int]]:
-    """按日历从训练集末尾切 val（不动 Holdout）。
-
-    ``val_frac`` 钳在 ``ARM_T_VAL_FRAC_MIN``–``ARM_T_VAL_FRAC_MAX``（默认 5%–10%）。
-    至少 2 个验证日，训练日至少留 3 天；日历太短则整段训练、无 val。
-    """
-    row_days = [str(dates[i])[:10] for i in train_idx]
-    uniq = sorted({d for d in row_days if d})
-    if len(uniq) < 8:
-        return list(train_idx), []
-    frac = min(
-        float(ARM_T_VAL_FRAC_MAX),
-        max(float(ARM_T_VAL_FRAC_MIN), float(val_frac if val_frac else ARM_T_VAL_FRAC)),
-    )
-    n_val = max(2, int(round(len(uniq) * frac)))
-    n_val = min(n_val, len(uniq) - 3)
-    if n_val < 2:
-        return list(train_idx), []
-    val_days = set(uniq[-n_val:])
-    tr: List[int] = []
-    va: List[int] = []
-    for i in train_idx:
-        d = str(dates[i])[:10]
-        (va if d in val_days else tr).append(int(i))
-    if len(tr) < 8:
-        return list(train_idx), []
-    return tr, va
-
-
 def train_arm_t(
     seq_panel: Any,
     train_idx: Sequence[int],
@@ -732,16 +694,13 @@ def train_arm_t(
     rank_listnet_tau: Optional[float] = None,
     task_type: Optional[str] = None,
     holdout_idx: Optional[Sequence[int]] = None,
-    val_idx: Optional[Sequence[int]] = None,
-    val_frac: float = ARM_T_VAL_FRAC,
     patience: int = ARM_T_PATIENCE,
     init_state: Optional[Dict[str, Any]] = None,
     recency_half_life: float = ARM_T_RECENCY_HALF_LIFE,
 ) -> Tuple[Any, Dict[str, Any]]:
     """Arm·T 训练（固定调用方 seed，默认 42）。
 
-    不再切 val（``val_frac`` / ``val_idx`` 保留签名兼容，但实际忽略），
-    100% 训练样本参与拟合。选权 & 早停统一看 **train loss**（越小越好）。
+    不切 val —— 100% 训练样本参与拟合。选权 & 早停统一看 **train loss**（越小越好）。
     ``patience>0`` 时连续 ``patience`` 个 epoch train loss 无改善则早停。
     ``holdout_idx`` 每个 epoch ``no_grad`` 打指标，不反传、不选权重。
     回归：纯 MSE。``listnet_weight`` / ``TRANSFORMER_LISTNET_WEIGHT`` >0
@@ -1361,7 +1320,6 @@ def train_arm_t(
         "save": save_mode,
         "monitor": monitor_name,
         "patience": int(patience_n),
-        "val_frac": None,  # 不再切 val
         "best_epoch": int(best_epoch) if best_epoch else None,
         "stopped_epoch": int(stopped_epoch),
         "best_train_loss": float(best_loss) if math.isfinite(best_loss) else None,
@@ -1434,7 +1392,6 @@ def predict_arm_t(
 
 
 __all__ = [
-    "split_train_val_indices",
     "train_arm_t",
     "predict_arm_t",
 ]

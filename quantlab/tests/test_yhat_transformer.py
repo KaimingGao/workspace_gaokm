@@ -509,26 +509,6 @@ class TestYhatModelSmoke(unittest.TestCase):
         order = [1, 3, 0, 2, 4, 5]
         self.assertFalse(torch.allclose(y, model(x[:, order, :], g), atol=1e-4))
 
-    def test_split_train_val_frac_clamped(self):
-        from core.research.yhat_transformer.train import split_train_val_indices
-
-        dates = []
-        for d in range(40):
-            for _ in range(3):
-                dates.append(f"2024-02-{d + 1:02d}" if d < 28 else f"2024-03-{d - 27:02d}")
-        # 40 个交易日 × 3 行
-        train_idx = list(range(len(dates)))
-        tr, va = split_train_val_indices(dates, train_idx, val_frac=0.01)
-        va_days = {dates[i] for i in va}
-        # 1% 被抬到 5% → round(40*0.05)=2 日
-        self.assertEqual(len(va_days), 2)
-        tr2, va2 = split_train_val_indices(dates, train_idx, val_frac=0.5)
-        va_days2 = {dates[i] for i in va2}
-        # 50% 被压到 10% → 4 日
-        self.assertEqual(len(va_days2), 4)
-        self.assertTrue(set(tr).isdisjoint(va))
-        self.assertEqual(len(tr) + len(va), len(train_idx))
-
     def test_arm_t_train_loss_selects_weights_no_val(self):
         """不再切 val —— 100% 训练样本拟合；选权 & 早停看 train loss。"""
         from core.research.yhat_transformer.seq_dataset import SeqPanel
@@ -581,7 +561,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertFalse(report.get("val_by_epoch"))
         self.assertIsNone(report.get("best_val_mse"))
         self.assertIsNone(report.get("best_val_ndcg30"))
-        self.assertIsNone(report.get("val_frac"))
+        self.assertNotIn("val_frac", report)
         # 新增 best_train_loss 字段
         self.assertIsNotNone(report.get("best_train_loss"))
         self.assertNotIn("arch", report)

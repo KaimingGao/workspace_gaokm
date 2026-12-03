@@ -99,9 +99,6 @@ const { installBarsIntegrityUi } = await import(
 const { installResearchUniverseUi } = await import(
   `./quant/research_universe_ui.js?v=${encodeURIComponent(_QV)}`
 );
-const { installRollGateUi } = await import(
-  `./quant/roll_gate_ui.js?v=${encodeURIComponent(_QV)}`
-);
 const { createFactorIcUi } = await import(
   `./quant/factor_ic_ui.js?v=${encodeURIComponent(_QV)}`
 );
@@ -266,7 +263,6 @@ export function initQuant(ctx) {
   const suggest = installSuggest(q);
   // 先 hydrate 观察池只数，日线/5m Coverage 首刷 await watchingPoolLimitReady
   installResearchUniverseUi(q);
-  installRollGateUi(q);
   q.installMaterializeUi = installMaterializeUi;
   q.installMinuteMaterializeUi = installMinuteMaterializeUi;
   const barsUi = installBarsUi(q);

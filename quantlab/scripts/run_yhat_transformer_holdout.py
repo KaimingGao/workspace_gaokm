@@ -1601,7 +1601,6 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     from core.research.yhat_transformer.heads import (
         ARM_T_PATIENCE,
         ARM_T_RECENCY_HALF_LIFE,
-        ARM_T_VAL_FRAC,
     )
     from core.research.yhat_transformer.train import (
         predict_arm_t,
@@ -1726,7 +1725,6 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
                 or ("rank" if head_id in ("oo_rank", "tc_rank") else "regression")
             ),
             holdout_idx=list(test_idx),
-            val_frac=float(getattr(args, "val_frac", ARM_T_VAL_FRAC) or ARM_T_VAL_FRAC),
             patience=int(
                 getattr(args, "patience", ARM_T_PATIENCE)
                 if getattr(args, "patience", None) is not None
@@ -1776,7 +1774,6 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     m["n_val"] = report.get("n_val")
     m["n_val_days"] = report.get("n_val_days")
     m["patience"] = report.get("patience")
-    m["val_frac"] = report.get("val_frac")
     m["recency_half_life"] = report.get("recency_half_life")
     print(
         f"  ArmT seed={seed} {_arm_done_bits(m)} "
@@ -1808,7 +1805,6 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         "best_val_ndcg30": report.get("best_val_ndcg30"),
         "best_val_rank_ic": report.get("best_val_rank_ic"),
         "patience": report.get("patience"),
-        "val_frac": report.get("val_frac"),
         "recency_half_life": report.get("recency_half_life"),
         "listnet_weight": report.get("listnet_weight"),
         "rank_listnet_weight": report.get("rank_listnet_weight"),
@@ -2100,7 +2096,6 @@ def main() -> int:
         ARM_T_PATIENCE,
         ARM_T_RECENCY_HALF_LIFE,
         ARM_T_SEQ_LEN,
-        ARM_T_VAL_FRAC,
     )
 
     p = argparse.ArgumentParser(
@@ -2139,14 +2134,10 @@ def main() -> int:
         "--patience",
         type=int,
         default=ARM_T_PATIENCE,
-        help="Arm·T val 早停耐心（回归 MSE / 排序 NDCG@30）；0=只选权不早停",
+        help="Arm·T 早停耐心（监控 train loss）；0=只选权不早停",
     )
-    p.add_argument(
-        "--val-frac",
-        type=float,
-        default=ARM_T_VAL_FRAC,
-        help="Arm·T 训练日历末尾 val 占比，钳在 0.05–0.10",
-    )
+    # val 切分已下线（选权/早停看 train loss）；保留参数仅为兼容历史命令回放，解析后忽略。
+    p.add_argument("--val-frac", type=float, default=None, help=argparse.SUPPRESS)
     p.add_argument(
         "--batch-size",
         type=int,
@@ -2395,13 +2386,12 @@ def _run_holdout(args: argparse.Namespace) -> int:
             flush=True,
         )
     else:
-        from core.research.yhat_transformer.heads import ARM_T_PATIENCE, ARM_T_VAL_FRAC
+        from core.research.yhat_transformer.heads import ARM_T_PATIENCE
 
         t_bits = ""
         if factory in ("T", "LT"):
             t_bits = (
-                f" patience={int(getattr(args, 'patience', ARM_T_PATIENCE) or 0)} "
-                f"val_frac={float(getattr(args, 'val_frac', ARM_T_VAL_FRAC) or ARM_T_VAL_FRAC):.3g}"
+                f" patience={int(getattr(args, 'patience', ARM_T_PATIENCE) or 0)}"
             )
             try:
                 half = float(getattr(args, "recency_half_life", 0.0) or 0.0)

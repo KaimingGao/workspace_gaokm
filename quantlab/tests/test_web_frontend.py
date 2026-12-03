@@ -151,7 +151,11 @@ class TestP95P96WebPages(unittest.TestCase):
                 "quant-expr-code",
                 "quant-ols-summary",
                 "quant-ridge-lambda",
+            ),
+            "/yhat-bt": (
+                'data-page="yhat_bt"',
                 "quant-section-roll-gate",
+                "滚动回测",
             ),
             "/watching": ("data-page=\"watching\"", "watching-search-input", "watching-watchlist-table", "观察", "加入纸面", "quant-watching-sync", "watching-build-layer"),
             "/market-prior": ("data-page=\"strategy\"", "strategy-section-overview", "strategy-regime-board"),

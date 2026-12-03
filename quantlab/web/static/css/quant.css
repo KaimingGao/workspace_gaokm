@@ -10251,7 +10251,7 @@ body[data-page="strategy"] .quant-macro-strip-sub {
   }
 }
 
-/* KPI 卡（滚动验证等） */
+/* KPI 卡（滚动回测等） */
 body[data-page="quant"] .quant-page .quant-pro-kpi-card.dashboard-kpi-card,
 body[data-page="quant"] .quant-kpi-card {
   min-height: 78px;
@@ -10566,7 +10566,7 @@ body[data-page="quant"] .quant-head-actions > .quant-desk-note {
   letter-spacing: 0.04em !important;
 }
 
-/* KPI 卡：滚动验证等 */
+/* KPI 卡：滚动回测等 */
 body[data-page="quant"] .quant-page .quant-pro-kpi-card.dashboard-kpi-card,
 body[data-page="quant"] .quant-kpi-card {
   display: flex !important;
@@ -12502,7 +12502,7 @@ button.quant-integrity-cell:hover,
   color: var(--ink);
 }
 
-/* 滚动验证 · walk-forward desk */
+/* 滚动回测 · walk-forward desk */
 .quant-page .quant-rg-body {
   display: flex;
   flex-direction: column;
@@ -13419,7 +13419,7 @@ button.quant-rg-dot:focus-visible {
   color: var(--quant-down, #16a34a);
 }
 
-/* 盖过研究页质量色（好=绿）。滚动验证：高于基线红、低于基线绿 */
+/* 盖过研究页质量色（好=绿）。滚动回测：高于基线红、低于基线绿 */
 body[data-page="quant"] .quant-page .quant-rg-card .quant-rg-kpi.is-good .quant-pro-kpi-value {
   color: var(--quant-up, #dc2626) !important;
 }

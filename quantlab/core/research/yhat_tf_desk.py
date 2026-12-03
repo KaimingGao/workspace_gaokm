@@ -41,9 +41,6 @@ from core.research.yhat_transformer.heads import (
     ARM_T_RECENCY_HALF_LIFE_MAX,
     ARM_T_SEQ_LEN,
     ARM_T_SEQ_MIN,
-    ARM_T_VAL_FRAC,
-    ARM_T_VAL_FRAC_MAX,
-    ARM_T_VAL_FRAC_MIN,
     get_head,
     head_ids,
     iter_heads,
@@ -553,7 +550,6 @@ _PROMOTE_PROTOCOL_KEYS = (
     "batch_size",
     "epochs",
     "patience",
-    "val_frac",
     "lr",
     "loss",
 )
@@ -805,7 +801,6 @@ def default_fit_params(head: str) -> Dict[str, Any]:
         "batch_size": ARM_T_BATCH,
         "epochs": ARM_T_EPOCHS,
         "patience": ARM_T_PATIENCE,
-        "val_frac": ARM_T_VAL_FRAC,
         "lr": ARM_T_POOL_LR,
         # Arm·T 近期样本时间衰减半衰期（交易日）；0=等权。
         "recency_half_life": ARM_T_RECENCY_HALF_LIFE,
@@ -844,7 +839,6 @@ def default_fit_params(head: str) -> Dict[str, Any]:
             base.pop("recency_half_life", None)
             # Arm·T 选权键不进因子厂协议。
             base.pop("patience", None)
-            base.pop("val_frac", None)
         if spec.id == "oo":
             base["lookback"] = 600
         elif spec.id == "tc":
@@ -861,7 +855,6 @@ def default_fit_params(head: str) -> Dict[str, Any]:
                 "batch_size",
                 "epochs",
                 "patience",
-                "val_frac",
                 "lr",
                 "recency_half_life",
                 "seq_feat_set",
@@ -891,7 +884,6 @@ _DESK_PARAM_KEYS = frozenset(
         "batch_size",
         "epochs",
         "patience",
-        "val_frac",
         "lr",
         "recency_half_life",
         "arms",
@@ -999,16 +991,13 @@ def harden_fit_params(head: str, params: Dict[str, Any]) -> tuple[Dict[str, Any]
     _clamp("epochs", ARM_T_EPOCHS, 1, 40, label="epochs")
     if normalize_factory() in ("T", "LT"):
         _clamp("patience", ARM_T_PATIENCE, 0, 40, label="patience")
-        out["val_frac"] = float(
-            f"{_as_bounded_float(out.get('val_frac'), ARM_T_VAL_FRAC, ARM_T_VAL_FRAC_MIN, ARM_T_VAL_FRAC_MAX):.6g}"
-        )
     else:
         out.pop("patience", None)
-        out.pop("val_frac", None)
     out["lr"] = _as_bounded_float(out.get("lr"), ARM_T_POOL_LR, 1e-5, 1e-1)
-    # 采样率已下线：Arm·T 固定全样本。旧盘遗留的键直接丢弃。
+    # 已下线键：旧盘遗留直接丢弃。采样率固定全样本；val 切分已下线（选权/早停看 train loss）。
     out.pop("max_train_rows", None)
     out.pop("t_sample_pct", None)
+    out.pop("val_frac", None)
     # Arm·T 近期时间衰减半衰期（交易日）；0=等权。非 T 厂丢弃。
     if normalize_factory() in ("T", "LT"):
         raw_hl = out.get("recency_half_life", ARM_T_RECENCY_HALF_LIFE)
@@ -1138,7 +1127,6 @@ def harden_fit_params(head: str, params: Dict[str, Any]) -> tuple[Dict[str, Any]
             "batch_size",
             "epochs",
             "patience",
-            "val_frac",
             "lr",
             "recency_half_life",
             "seq_feat_set",
@@ -1305,8 +1293,6 @@ def build_holdout_argv(
                 str(int(p["epochs"])),
                 "--patience",
                 str(int(p.get("patience") if p.get("patience") is not None else ARM_T_PATIENCE)),
-                "--val-frac",
-                f"{float(p.get('val_frac') if p.get('val_frac') is not None else ARM_T_VAL_FRAC):.6g}",
                 "--device",
                 str(p.get("device") or "cpu").strip(),
                 "--seq-feat-set",

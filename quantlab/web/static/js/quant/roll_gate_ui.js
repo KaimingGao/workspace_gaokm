@@ -6,7 +6,7 @@ import {
   jobTimings,
 } from "./cluster_job_ui.js";
 
-/** 研究枢纽 · 滚动验证（沪深300 walk-forward，ŷ>0.1% ∧ 名次<6，不写模型） */
+/** 回测中心 · 滚动回测（沪深300 walk-forward，ŷ>0.1% ∧ 名次<6，不写模型） */
 export function installRollGateUi(q) {
   const { on, apiFetch, escapeHtml } = q;
   const chip = document.getElementById("quant-rg-chip");
@@ -96,7 +96,7 @@ export function installRollGateUi(q) {
     msgEl.textContent = detail || shortLabel || "";
   }
 
-  /** 四头臂徽标：结果显示当次快照，无结果时预览滚验下拉。 */
+  /** 四头臂徽标：结果显示当次快照，无结果时预览滚动回测下拉。 */
   function paintArmsBadge(doc) {
     if (!armsBadgeEl) return;
     const fromDoc = doc && doc.params && doc.params.arms;
@@ -126,7 +126,7 @@ export function installRollGateUi(q) {
       '<span class="quant-rg-arms-badge-k">四头臂</span>' +
       `<span class="quant-rg-arms-badge-seq">${seq}</span>` +
       (unsupported
-        ? '<span class="quant-rg-arms-badge-hint">滚验仅 R / L</span>'
+        ? '<span class="quant-rg-arms-badge-hint">滚动回测仅 R / L</span>'
         : "");
     armsBadgeEl.title = `顺序：${ARM_HEADS.map((h) => ARM_HEAD_LABEL[h]).join(" · ")}`;
   }
@@ -1302,7 +1302,7 @@ export function installRollGateUi(q) {
         setStatus(
           "error",
           "失败",
-          String(job?.error || job?.message || "滚动验证失败")
+          String(job?.error || job?.message || "滚动回测失败")
         );
         return;
       }
@@ -1446,7 +1446,7 @@ export function installRollGateUi(q) {
         return null;
       }
       if (data.reused) {
-        setStatus("busy", "已有任务", "复用运行中的滚动验证");
+        setStatus("busy", "已有任务", "复用运行中的滚动回测");
       } else {
         setStatus("busy", `fold 0/${params.folds}`, "拉沪深300日线…");
       }
@@ -1491,7 +1491,7 @@ export function installRollGateUi(q) {
     if (e.key === "Escape") closeHistoryMenu();
   });
 
-  // 全局臂仅提供无结果时的默认值；滚验下拉只更新待运行预览。
+  // 全局臂仅提供无结果时的默认值；滚动回测下拉只更新待运行预览。
   document.addEventListener("change", (e) => {
     const rgSel =
       e.target && e.target.closest

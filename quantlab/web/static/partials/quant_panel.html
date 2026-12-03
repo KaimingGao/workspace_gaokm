@@ -38,7 +38,7 @@
 
 <div class="quant-body quant-page" data-quant-recipe="transformer">
 
-  <!-- 概览（四头选卡；Horizon 在公式试算下面） -->
+  <!-- 概览（四头选卡；Horizon 在公式试算上面） -->
   <section class="dashboard-section quant-section quant-overview-section" id="quant-section-overview" aria-labelledby="quant-section-overview-title">
     <header class="dashboard-section-head quant-section-head">
       <h3 id="quant-section-overview-title" class="dashboard-section-title">概览</h3>
@@ -614,89 +614,7 @@
     </details>
   </section>
 
-  <!-- 公式试算：手写一行 DSL，看本票时序与截面 Rank IC；默认收起（壳对齐 ŷ_τ90） -->
-  <section class="dashboard-section quant-section" id="quant-section-expr" aria-labelledby="quant-section-expr-title">
-    <details class="quant-primary-fold">
-      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
-        <h3 id="quant-section-expr-title" class="dashboard-section-title">公式试算</h3>
-      </summary>
-      <div class="dashboard-card quant-pro-card">
-        <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools">
-          <div id="quant-expr-summary" class="quant-rem-status quant-card-head-status" aria-live="polite">
-            <span class="quant-pro-status-chip" data-state="idle">待命</span>
-            <span class="quant-rem-status-msg">手写公式，看时序与截面 Rank IC</span>
-          </div>
-          <div class="dashboard-card-tools quant-pro-card-tools" role="group" aria-label="公式试算操作">
-            <details class="quant-help-fold quant-pro-help-fold">
-              <summary class="quant-pro-help-summary"><span class="quant-pro-help-icon" aria-hidden="true">?</span> 语法</summary>
-              <div class="quant-help-body quant-pro-help-body">
-                <p><strong>字段</strong>：<code>$close $open $high $low $volume $vwap</code></p>
-                <p><strong>函数</strong>：<code>Ref Mean Std Max Min Delta ROC Ts_Rank RSV Corr CS_Rank</code></p>
-                <p><strong>示例</strong>：<code>ROC($close, 5)</code> · <code>Mean($close,5)/$close</code> · <code>Ts_Rank($volume,20)</code> · <code>Corr($close,$volume,10)</code></p>
-                <p><strong>读数</strong>：本票 IC 是这一只的时间序列相关。截面 Rank IC 是观察池前 30 只、每个交易日的 Spearman 再取平均。</p>
-              </div>
-            </details>
-            <button type="button" id="quant-expr-run" class="dialog-btn">求值</button>
-          </div>
-        </div>
-        <div class="quant-pro-card-body">
-          <div class="quant-pro-params-inline quant-expr-form">
-            <label class="quant-pro-field">
-              <span class="quant-pro-field-label">标的</span>
-              <select id="quant-expr-code" class="quant-expr-code" aria-label="标的">
-                <option value="600519">贵州茅台 600519</option>
-              </select>
-            </label>
-            <label class="quant-pro-field quant-expr-field-expr">
-              <span class="quant-pro-field-label">表达式</span>
-              <input id="quant-expr-text" type="text" value="ROC($close, 5)" spellcheck="false" autocomplete="off" />
-            </label>
-            <label class="quant-pro-field">
-              <span class="quant-pro-field-label">前瞻日</span>
-              <input id="quant-expr-horizon" type="number" min="1" max="20" value="5" />
-            </label>
-          </div>
-          <div class="quant-expr-examples" role="group" aria-label="示例公式">
-            <button type="button" class="quant-expr-example" data-tone="roc" data-expr="ROC($close, 5)">
-              <span class="quant-expr-example-k">5日收益</span>
-              <span class="quant-expr-example-f">ROC($close, 5)</span>
-            </button>
-            <button type="button" class="quant-expr-example" data-tone="ma" data-expr="Mean($close, 5) / $close">
-              <span class="quant-expr-example-k">MA5 / 收盘</span>
-              <span class="quant-expr-example-f">Mean($close, 5) / $close</span>
-            </button>
-            <button type="button" class="quant-expr-example" data-tone="rank" data-expr="Ts_Rank($volume, 20)">
-              <span class="quant-expr-example-k">量时序排名</span>
-              <span class="quant-expr-example-f">Ts_Rank($volume, 20)</span>
-            </button>
-            <button type="button" class="quant-expr-example" data-tone="corr" data-expr="Corr($close, $volume, 10)">
-              <span class="quant-expr-example-k">价量相关</span>
-              <span class="quant-expr-example-f">Corr($close, $volume, 10)</span>
-            </button>
-            <button type="button" class="quant-expr-example" data-tone="range" data-expr="($high - $low) / $close">
-              <span class="quant-expr-example-k">振幅</span>
-              <span class="quant-expr-example-f">($high - $low) / $close</span>
-            </button>
-          </div>
-          <div id="quant-expr-kpis" class="dashboard-kpi-row quant-expr-kpis" hidden>
-            <div class="dashboard-kpi-row-body" id="quant-expr-kpi-body"></div>
-          </div>
-          <div class="quant-expr-charts">
-            <div class="quant-expr-chart-block">
-              <p class="quant-expr-chart-kicker">本票因子</p>
-              <div id="quant-expr-series-chart" class="dashboard-chart-host quant-expr-chart" data-empty="求值后显示因子曲线" aria-label="本票因子曲线"></div>
-            </div>
-            <div class="quant-expr-chart-block">
-              <p class="quant-expr-chart-kicker">日度截面 Rank IC</p>
-              <div id="quant-expr-ic-chart" class="dashboard-chart-host quant-expr-chart" data-empty="求值后显示日度 Rank IC" aria-label="截面 Rank IC 曲线"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </details>
-  </section>
-
-  <!-- Horizon 概览：ŷ_τ30…90 选卡，放在公式试算下面 -->
+  <!-- Horizon 概览：ŷ_τ30…90 选卡，放在公式试算上面 -->
   <section class="dashboard-section quant-section" id="quant-section-horizon" aria-labelledby="quant-section-horizon-title">
     <header class="dashboard-section-head quant-section-head">
       <h3 id="quant-section-horizon-title" class="dashboard-section-title">Horizon 概览</h3>
@@ -1345,6 +1263,88 @@
         </div>
       </div>
     </div>
+    </details>
+  </section>
+
+  <!-- 公式试算：手写一行 DSL，看本票时序与截面 Rank IC；默认收起（壳对齐 ŷ_τ90，放在 Horizon 区之后） -->
+  <section class="dashboard-section quant-section" id="quant-section-expr" aria-labelledby="quant-section-expr-title">
+    <details class="quant-primary-fold">
+      <summary class="quant-primary-fold-sum dashboard-section-head quant-section-head">
+        <h3 id="quant-section-expr-title" class="dashboard-section-title">公式试算</h3>
+      </summary>
+      <div class="dashboard-card quant-pro-card">
+        <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools">
+          <div id="quant-expr-summary" class="quant-rem-status quant-card-head-status" aria-live="polite">
+            <span class="quant-pro-status-chip" data-state="idle">待命</span>
+            <span class="quant-rem-status-msg">手写公式，看时序与截面 Rank IC</span>
+          </div>
+          <div class="dashboard-card-tools quant-pro-card-tools" role="group" aria-label="公式试算操作">
+            <details class="quant-help-fold quant-pro-help-fold">
+              <summary class="quant-pro-help-summary"><span class="quant-pro-help-icon" aria-hidden="true">?</span> 语法</summary>
+              <div class="quant-help-body quant-pro-help-body">
+                <p><strong>字段</strong>：<code>$close $open $high $low $volume $vwap</code></p>
+                <p><strong>函数</strong>：<code>Ref Mean Std Max Min Delta ROC Ts_Rank RSV Corr CS_Rank</code></p>
+                <p><strong>示例</strong>：<code>ROC($close, 5)</code> · <code>Mean($close,5)/$close</code> · <code>Ts_Rank($volume,20)</code> · <code>Corr($close,$volume,10)</code></p>
+                <p><strong>读数</strong>：本票 IC 是这一只的时间序列相关。截面 Rank IC 是观察池前 30 只、每个交易日的 Spearman 再取平均。</p>
+              </div>
+            </details>
+            <button type="button" id="quant-expr-run" class="dialog-btn">求值</button>
+          </div>
+        </div>
+        <div class="quant-pro-card-body">
+          <div class="quant-pro-params-inline quant-expr-form">
+            <label class="quant-pro-field">
+              <span class="quant-pro-field-label">标的</span>
+              <select id="quant-expr-code" class="quant-expr-code" aria-label="标的">
+                <option value="600519">贵州茅台 600519</option>
+              </select>
+            </label>
+            <label class="quant-pro-field quant-expr-field-expr">
+              <span class="quant-pro-field-label">表达式</span>
+              <input id="quant-expr-text" type="text" value="ROC($close, 5)" spellcheck="false" autocomplete="off" />
+            </label>
+            <label class="quant-pro-field">
+              <span class="quant-pro-field-label">前瞻日</span>
+              <input id="quant-expr-horizon" type="number" min="1" max="20" value="5" />
+            </label>
+          </div>
+          <div class="quant-expr-examples" role="group" aria-label="示例公式">
+            <button type="button" class="quant-expr-example" data-tone="roc" data-expr="ROC($close, 5)">
+              <span class="quant-expr-example-k">5日收益</span>
+              <span class="quant-expr-example-f">ROC($close, 5)</span>
+            </button>
+            <button type="button" class="quant-expr-example" data-tone="ma" data-expr="Mean($close, 5) / $close">
+              <span class="quant-expr-example-k">MA5 / 收盘</span>
+              <span class="quant-expr-example-f">Mean($close, 5) / $close</span>
+            </button>
+            <button type="button" class="quant-expr-example" data-tone="rank" data-expr="Ts_Rank($volume, 20)">
+              <span class="quant-expr-example-k">量时序排名</span>
+              <span class="quant-expr-example-f">Ts_Rank($volume, 20)</span>
+            </button>
+            <button type="button" class="quant-expr-example" data-tone="corr" data-expr="Corr($close, $volume, 10)">
+              <span class="quant-expr-example-k">价量相关</span>
+              <span class="quant-expr-example-f">Corr($close, $volume, 10)</span>
+            </button>
+            <button type="button" class="quant-expr-example" data-tone="range" data-expr="($high - $low) / $close">
+              <span class="quant-expr-example-k">振幅</span>
+              <span class="quant-expr-example-f">($high - $low) / $close</span>
+            </button>
+          </div>
+          <div id="quant-expr-kpis" class="dashboard-kpi-row quant-expr-kpis" hidden>
+            <div class="dashboard-kpi-row-body" id="quant-expr-kpi-body"></div>
+          </div>
+          <div class="quant-expr-charts">
+            <div class="quant-expr-chart-block">
+              <p class="quant-expr-chart-kicker">本票因子</p>
+              <div id="quant-expr-series-chart" class="dashboard-chart-host quant-expr-chart" data-empty="求值后显示因子曲线" aria-label="本票因子曲线"></div>
+            </div>
+            <div class="quant-expr-chart-block">
+              <p class="quant-expr-chart-kicker">日度截面 Rank IC</p>
+              <div id="quant-expr-ic-chart" class="dashboard-chart-host quant-expr-chart" data-empty="求值后显示日度 Rank IC" aria-label="截面 Rank IC 曲线"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </details>
   </section>
 

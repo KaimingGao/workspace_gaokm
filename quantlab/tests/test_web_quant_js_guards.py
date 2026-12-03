@@ -4251,11 +4251,8 @@ class TestWebQuantJsGuards(unittest.TestCase):
 
     def test_hub_shadow_and_bypass_heads_are_folded(self):
         panel = self._read("web", "static", "partials", "quant_panel.html")
-        # 滚动验证 / 公式试算：无 secondary 外壳 + quant-primary-fold（默认收起）
-        for sid in (
-            "quant-section-roll-gate",
-            "quant-section-expr",
-        ):
+        # 公式试算：无 secondary 外壳 + quant-primary-fold（默认收起）
+        for sid in ("quant-section-expr",):
             self.assertRegex(
                 panel,
                 rf'<section class="dashboard-section quant-section" id="{sid}"',
@@ -4313,14 +4310,13 @@ class TestWebQuantJsGuards(unittest.TestCase):
             "quant-section-tau",
             "quant-section-oo-rank",
             "quant-section-tc-rank",
-            "quant-section-roll-gate",
-            "quant-section-expr",
             "quant-section-horizon",
             "quant-section-t30",
             "quant-section-t45",
             "quant-section-t60",
             "quant-section-t75",
             "quant-section-t90",
+            "quant-section-expr",
         ]
         idxs = [panel.find(f'id="{sid}"') for sid in order]
         self.assertTrue(all(i >= 0 for i in idxs), idxs)
@@ -4329,32 +4325,52 @@ class TestWebQuantJsGuards(unittest.TestCase):
             'id="quant-section-horizon-title" class="dashboard-section-title">Horizon 概览</h3>',
             panel,
         )
-        self.assertIn('href="#quant-section-roll-gate">滚动验证</a>', panel)
-        self.assertIn(
-            'id="quant-section-roll-gate-title" class="dashboard-section-title">滚动验证</h3>',
-            panel,
+        self.assertNotIn('href="#quant-section-roll-gate">滚动验证</a>', panel)
+        self.assertNotIn('id="quant-section-roll-gate"', panel)
+        # 滚动回测：从研究枢纽挪到回测中心，标题改名
+        bt_panel = self._read("web", "static", "partials", "yhat_bt_panel.html")
+        self.assertRegex(
+            bt_panel,
+            r'<section class="dashboard-section quant-section" id="quant-section-roll-gate"',
         )
+        self.assertRegex(
+            bt_panel,
+            r'id="quant-section-roll-gate"[^>]*>\s*<details class="quant-primary-fold">',
+        )
+        self.assertNotRegex(
+            bt_panel,
+            r'id="quant-section-roll-gate"[^>]*>\s*<details class="quant-primary-fold" open>',
+        )
+        self.assertLess(
+            bt_panel.find('id="yhat-factory-backtest"'),
+            bt_panel.find('id="quant-section-roll-gate"'),
+        )
+        self.assertIn(
+            'id="quant-section-roll-gate-title" class="dashboard-section-title">滚动回测</h3>',
+            bt_panel,
+        )
+        self.assertNotIn("滚动验证", bt_panel)
         self.assertNotIn("闸门 Top1 滚动验证", panel)
         self.assertNotIn('id="quant-section-experiments"', panel)
         self.assertNotIn(">实验记录</h3>", panel)
-        # 滚动验证 / 公式试算：标题旁无小字副标题
-        for sid, title in (
-            ("quant-section-roll-gate", "滚动验证"),
-            ("quant-section-expr", "公式试算"),
+        # 滚动回测 / 公式试算：标题旁无小字副标题
+        for host, sid, title in (
+            (bt_panel, "quant-section-roll-gate", "滚动回测"),
+            (panel, "quant-section-expr", "公式试算"),
         ):
-            i = panel.find(f'id="{sid}"')
+            i = host.find(f'id="{sid}"')
             self.assertGreaterEqual(i, 0, sid)
-            chunk = panel[i : i + 900]
+            chunk = host[i : i + 900]
             self.assertIn(
                 f'class="dashboard-section-title">{title}</h3>',
                 chunk,
             )
             self.assertNotIn("dashboard-section-desc", chunk)
             self.assertNotIn("quant-section-desc", chunk)
-        self.assertIn("quant-rg-protocol", panel)
-        self.assertIn('<span class="quant-rg-k">四头臂</span>', panel)
+        self.assertIn("quant-rg-protocol", bt_panel)
+        self.assertIn('<span class="quant-rg-k">四头臂</span>', bt_panel)
         for absent_label in ("oo", "τc", "oo_rank", "τc_rank"):
-            self.assertNotIn(f'<span class="quant-rg-k">{absent_label}</span>', panel)
+            self.assertNotIn(f'<span class="quant-rg-k">{absent_label}</span>', bt_panel)
         for head, element_id in (
             ("oo", "quant-rg-arm-oo"),
             ("tc", "quant-rg-arm-tc"),
@@ -4363,7 +4379,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         ):
             match = re.search(
                 rf'<select[^>]*id="{element_id}"[^>]*>.*?</select>',
-                panel,
+                bt_panel,
                 re.S,
             )
             self.assertIsNotNone(match, element_id)
@@ -4375,7 +4391,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
             ("quant-rg-holdout", "1", "10"),
             ("quant-rg-folds", "10", "30"),
         ):
-            match = re.search(rf'<input[^>]*id="{input_id}"[^>]*>', panel)
+            match = re.search(rf'<input[^>]*id="{input_id}"[^>]*>', bt_panel)
             self.assertIsNotNone(match, input_id)
             tag = match.group(0)
             self.assertIn('type="number"', tag)
@@ -4383,29 +4399,29 @@ class TestWebQuantJsGuards(unittest.TestCase):
             self.assertIn(f'max="{maxv}"', tag)
             self.assertIn('step="1"', tag)
             self.assertIn(f'value="{default}"', tag)
-        self.assertIn(">沪深300</span>", panel)
-        self.assertIn("宇宙 = <strong>当前沪深300成分固定池</strong>", panel)
-        self.assertNotIn("宇宙 = <strong>观察池</strong>", panel)
-        self.assertNotIn("quant-section-research-universe", panel)
-        self.assertNotIn(">全池</span>", panel[panel.find('id="quant-section-roll-gate"') : panel.find('id="quant-rg-run"')])
-        self.assertIn('id="quant-rg-run" class="dialog-btn primary"', panel)
-        self.assertIn("ŷ&gt;0.1% ∧ rank&lt;6", panel)
-        self.assertNotIn("ŷ&gt;0.5% ∧ rank_score&gt;0.5 · top_n=10", panel)
-        self.assertNotIn("ŷ&gt;0.2% ∧ rank_score&gt;0.3", panel)
-        self.assertIn('id="quant-rg-ran"', panel)
-        self.assertIn('id="quant-rg-arms-badge"', panel)
-        rg_head = panel[panel.find('id="quant-rg-strip"') : panel.find('id="quant-rg-run"')]
+        self.assertIn(">沪深300</span>", bt_panel)
+        self.assertIn("宇宙 = <strong>当前沪深300成分固定池</strong>", bt_panel)
+        self.assertNotIn("宇宙 = <strong>观察池</strong>", bt_panel)
+        self.assertNotIn("quant-section-research-universe", bt_panel)
+        self.assertNotIn(">全池</span>", bt_panel[bt_panel.find('id="quant-section-roll-gate"') : bt_panel.find('id="quant-rg-run"')])
+        self.assertIn('id="quant-rg-run" class="dialog-btn primary"', bt_panel)
+        self.assertIn("ŷ&gt;0.1% ∧ rank&lt;6", bt_panel)
+        self.assertNotIn("ŷ&gt;0.5% ∧ rank_score&gt;0.5 · top_n=10", bt_panel)
+        self.assertNotIn("ŷ&gt;0.2% ∧ rank_score&gt;0.3", bt_panel)
+        self.assertIn('id="quant-rg-ran"', bt_panel)
+        self.assertIn('id="quant-rg-arms-badge"', bt_panel)
+        rg_head = bt_panel[bt_panel.find('id="quant-rg-strip"') : bt_panel.find('id="quant-rg-run"')]
         self.assertNotIn("quant-rg-ran", rg_head[: rg_head.find("quant-rg-protocol")])
         self.assertLess(rg_head.find("quant-rg-protocol"), rg_head.find('id="quant-rg-ran"'))
-        self.assertIn('id="quant-rg-fold-chart"', panel)
-        self.assertIn('id="quant-rg-day-strip"', panel)
-        self.assertIn('id="quant-rg-kpi-oo-pick-hit"', panel)
-        self.assertIn('id="quant-rg-kpi-tc-pick-hit"', panel)
-        self.assertIn('id="quant-rg-meter-pick-oo"', panel)
-        self.assertIn('id="quant-rg-meter-pick-tc"', panel)
-        self.assertIn("按笔命中", panel)
-        self.assertIn("quant-rg-days-toolbar", panel)
-        self.assertIn("quant-rg-day-wrap", panel)
+        self.assertIn('id="quant-rg-fold-chart"', bt_panel)
+        self.assertIn('id="quant-rg-day-strip"', bt_panel)
+        self.assertIn('id="quant-rg-kpi-oo-pick-hit"', bt_panel)
+        self.assertIn('id="quant-rg-kpi-tc-pick-hit"', bt_panel)
+        self.assertIn('id="quant-rg-meter-pick-oo"', bt_panel)
+        self.assertIn('id="quant-rg-meter-pick-tc"', bt_panel)
+        self.assertIn("按笔命中", bt_panel)
+        self.assertIn("quant-rg-days-toolbar", bt_panel)
+        self.assertIn("quant-rg-day-wrap", bt_panel)
         rg_js = self._read("web", "static", "js", "quant", "roll_gate_ui.js")
         self.assertIn(">折</th><th>日期</th><th>结果</th>", rg_js)
         self.assertIn('<th title="Y 预估值">ŷ</th><th title="Rank 预估值">Rank</th>', rg_js)
@@ -4445,9 +4461,9 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("paperNum", self._read("web", "static", "js", "quant", "domain_watching.js"))
         self.assertIn("finished_at", rg_js)
         self.assertIn("fmtRanLocal", rg_js)
-        self.assertIn('id="quant-rg-ran" class="quant-rg-ran"', panel)
-        self.assertIn('id="quant-rg-ran-menu"', panel)
-        self.assertIn('class="quant-rg-ran-menu"', panel)
+        self.assertIn('id="quant-rg-ran" class="quant-rg-ran"', bt_panel)
+        self.assertIn('id="quant-rg-ran-menu"', bt_panel)
+        self.assertIn('class="quant-rg-ran-menu"', bt_panel)
         self.assertIn("/api/quant/roll-gate/history", rg_js)
         self.assertIn("function paintArmsBadge(doc)", rg_js)
         badge_fn = rg_js[
@@ -4492,11 +4508,15 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("formatApiDetail", self._read("web", "static", "js", "api_client.js"))
         self.assertNotIn("setTimeout(() => ctrl.abort(), 30000)", self._read("web", "static", "js", "quant", "domain_backtest.js"))
         quant_js = self._read("web", "static", "js", "quant.js")
-        self.assertIn("installRollGateUi", quant_js)
-        self.assertIn("roll_gate_ui.js", quant_js)
+        self.assertNotIn("installRollGateUi", quant_js)
+        self.assertNotIn("roll_gate_ui.js", quant_js)
         self.assertNotIn("q.researchUniverse", quant_js)
         self.assertNotIn("q.rollGateUi", quant_js)
-        self.assertIn("oo：<code>ŷ_oo", panel)
+        app_js = self._read("web", "static", "app.js")
+        self.assertIn("installRollGateUi", app_js)
+        self.assertIn("roll_gate_ui.js", app_js)
+        self.assertIn('page === "yhat_bt"', app_js)
+        self.assertIn("oo：<code>ŷ_oo", bt_panel)
 
     def test_t90_coef_table_title_is_not_tau_c(self):
         ic = self._read("web", "static", "js", "quant", "factor_ic_ui.js")

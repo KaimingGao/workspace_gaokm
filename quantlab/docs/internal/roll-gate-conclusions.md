@@ -1,11 +1,11 @@
-# 滚动验证（roll-gate）测试结论
+# 滚动回测（roll-gate）测试结论
 
-研究枢纽「滚动验证」（Walk-forward，`Job roll-gate`，`#quant-section-roll-gate`）
+回测中心「滚动回测」（原研究枢纽「滚动验证」，Walk-forward，`Job roll-gate`，`#quant-section-roll-gate`）
 的运行结论与方法学取舍汇总。机制速览见 [quant-ui.md](../quant-ui.md) 与
 [quant.md · Live 出分与旁路](../quant.md#live-出分与旁路)；实现见
 [core/research/roll_gate.py](../../core/research/roll_gate.py)。
 
-> 定位：滚动验证是研究枢纽的「同一套选股规则在历史上是否仍有效」的 walk-forward
+> 定位：滚动回测是回测中心的「同一套选股规则在历史上是否仍有效」的 walk-forward
 > 探针——**不写模型、不进 live、不替代拟合**。所有参数与正则化调整仅作用于
 > roll-gate 沙箱，对 live 模型与历史回测零影响。
 

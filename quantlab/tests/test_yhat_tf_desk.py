@@ -274,7 +274,6 @@ class TestYhatTfHardenParams(unittest.TestCase):
             ARM_T_NLAYERS,
             ARM_T_PATIENCE,
             ARM_T_SEQ_LEN,
-            ARM_T_VAL_FRAC,
         )
 
         oo_t = default_fit_params("oo")
@@ -284,7 +283,7 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertEqual(oo_t["nlayers"], ARM_T_NLAYERS)
         self.assertEqual(oo_t["epochs"], ARM_T_EPOCHS)
         self.assertEqual(oo_t["patience"], ARM_T_PATIENCE)
-        self.assertAlmostEqual(float(oo_t["val_frac"]), ARM_T_VAL_FRAC)
+        self.assertNotIn("val_frac", oo_t)
         self.assertEqual(oo_t["batch_size"], ARM_T_BATCH)
         self.assertEqual(oo_t["seq_len"], ARM_T_SEQ_LEN)
         self.assertEqual(oo_t["lr"], 1e-4)
@@ -320,7 +319,7 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertEqual(argv_t[argv_t.index("--batch-size") + 1], str(ARM_T_BATCH))
         self.assertEqual(argv_t[argv_t.index("--epochs") + 1], str(ARM_T_EPOCHS))
         self.assertEqual(argv_t[argv_t.index("--patience") + 1], str(ARM_T_PATIENCE))
-        self.assertEqual(argv_t[argv_t.index("--val-frac") + 1], f"{ARM_T_VAL_FRAC:.6g}")
+        self.assertNotIn("--val-frac", argv_t)
         self.assertEqual(argv_t[argv_t.index("--seq-len") + 1], str(ARM_T_SEQ_LEN))
         self.assertEqual(argv_t[argv_t.index("--nlayers") + 1], str(ARM_T_NLAYERS))
         import inspect
@@ -333,7 +332,7 @@ class TestYhatTfHardenParams(unittest.TestCase):
         self.assertEqual(sig.parameters["epochs"].default, ARM_T_EPOCHS)
         self.assertEqual(sig.parameters["batch_size"].default, ARM_T_BATCH)
         self.assertEqual(sig.parameters["patience"].default, ARM_T_PATIENCE)
-        self.assertEqual(sig.parameters["val_frac"].default, ARM_T_VAL_FRAC)
+        self.assertNotIn("val_frac", sig.parameters)
 
     def test_arm_t_both_pools_chain_finetune(self):
         from core.research.yhat_tf_desk import build_holdout_argv, factory_scope
@@ -1601,7 +1600,6 @@ class TestYhatTfDesk(unittest.TestCase):
                     ARM_T_BATCH_MAX,
                     ARM_T_BATCH_MIN,
                     ARM_T_PATIENCE,
-                    ARM_T_VAL_FRAC,
                 )
 
                 # batch 跟训练入口同一对边界；factor_pack 跟 T 列宽；模型超参进 CLI
@@ -1630,7 +1628,6 @@ class TestYhatTfDesk(unittest.TestCase):
                         "mlp_hidden": 128,
                         "dropout": 0.2,
                         "patience": 6,
-                        "val_frac": 0.08,
                         "nhead": 8,
                         "d_model": 64,
                         "lr": 5e-4,
@@ -1641,7 +1638,7 @@ class TestYhatTfDesk(unittest.TestCase):
                 self.assertEqual(p_full["nhead"], 8)
                 self.assertEqual(p_full["dropout"], 0.2)
                 self.assertEqual(p_full["patience"], 6)
-                self.assertAlmostEqual(float(p_full["val_frac"]), 0.08)
+                self.assertNotIn("val_frac", p_full)
                 p_def, _ = harden_fit_params(
                     "oo", {"d_model": 128, "full_aoo": True}
                 )
@@ -1650,14 +1647,14 @@ class TestYhatTfDesk(unittest.TestCase):
                 self.assertEqual(p_def["dropout"], 0.1)
                 self.assertEqual(p_def["lr"], 1e-3)
                 self.assertEqual(p_def["patience"], ARM_T_PATIENCE)
-                self.assertAlmostEqual(float(p_def["val_frac"]), ARM_T_VAL_FRAC)
+                self.assertNotIn("val_frac", p_def)
                 from core.research.yhat_tf_desk import build_holdout_cli
 
                 cli = build_holdout_cli("oo", p_full)
                 self.assertNotIn("--mlp-hidden", cli)
                 self.assertIn("--dropout 0.2", cli)
                 self.assertIn("--patience 6", cli)
-                self.assertIn("--val-frac 0.08", cli)
+                self.assertNotIn("--val-frac", cli)
                 self.assertIn("--nhead 8", cli)
                 self.assertIn("--lr 0.0005", cli)
                 self.assertEqual(

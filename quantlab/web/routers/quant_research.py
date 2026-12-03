@@ -286,7 +286,7 @@ def quant_model_versions_purge_incomplete(
 def quant_roll_gate(
     body: RollGateRequest = Body(default_factory=RollGateRequest),
 ) -> Dict[str, Any]:
-    """滚动验证：沪深300 walk-forward，Lookback 100–1000、Holdout 1–10、验证轮数 1–30；后台 Job。
+    """滚动回测：沪深300 walk-forward，Lookback 100–1000、Holdout 1–10、验证轮数 1–30；后台 Job。
 
     轮询 ``GET /api/jobs/roll-gate?progress=1``；折表读 ``GET /api/quant/roll-gate/last``。
     """
@@ -306,7 +306,7 @@ def quant_roll_gate(
 
 @router.get("/api/quant/roll-gate/progress")
 def quant_roll_gate_progress() -> Dict[str, Any]:
-    """滚动验证进度（内存快照 + Job 槽）。"""
+    """滚动回测进度（内存快照 + Job 槽）。"""
     from core.job_progress import roll_gate_job
     from core.research.roll_gate import progress_snapshot
 
@@ -368,7 +368,7 @@ def quant_roll_gate_progress() -> Dict[str, Any]:
 
 @router.get("/api/quant/roll-gate/last")
 def quant_roll_gate_last() -> Dict[str, Any]:
-    """读取上次滚动验证结果（含逐日明细）。"""
+    """读取上次滚动回测结果（含逐日明细）。"""
     from core.research.roll_gate import attach_saved_at, last_path, load_last
 
     try:
@@ -379,7 +379,7 @@ def quant_roll_gate_last() -> Dict[str, Any]:
                 "success": False,
                 "exists": False,
                 "path": path,
-                "note": "尚无滚动验证结果；请点「滚动验证」",
+                "note": "尚无滚动回测结果；请点「滚动回测」",
             }
         out = attach_saved_at(dict(last), path)
         out["exists"] = True
@@ -391,7 +391,7 @@ def quant_roll_gate_last() -> Dict[str, Any]:
 
 @router.get("/api/quant/roll-gate/history")
 def quant_roll_gate_history() -> Dict[str, Any]:
-    """滚动验证历史执行记录（近 30 次，新→旧，仅元数据）。"""
+    """滚动回测历史执行记录（近 30 次，新→旧，仅元数据）。"""
     from core.research.roll_gate import (
         HISTORY_LIMIT,
         attach_saved_at,
@@ -428,7 +428,7 @@ def quant_roll_gate_history_one(run_id: str) -> Dict[str, Any]:
     try:
         doc = load_history(rid)
         if not doc:
-            raise HTTPException(status_code=404, detail="无此滚动验证历史记录")
+            raise HTTPException(status_code=404, detail="无此滚动回测历史记录")
         path = last_path() if rid == "last" else history_path(rid)
         out = attach_saved_at(dict(doc), path)
         out["exists"] = True
