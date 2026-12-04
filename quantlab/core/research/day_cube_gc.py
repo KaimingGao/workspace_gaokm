@@ -1,7 +1,8 @@
 """L2 DayCube 回收：过期日期作废，冷宇宙与旧 schema 目录删除。
 
 保留集是观察池读取名单与拟合名单的 ``universe_hash``。任一侧读取抛错，或两边都不足 2 只时，不回收冷目录。
-日期作废扫当前 schema 下每个宇宙的每个钟，不打开立方。``QUANTLAB_DAY_CUBE_GC=0`` 或
+日期作废默认扫当前 schema 下每个宇宙的每个钟；带票上下文时只扫包含该票的宇宙
+（一票复权不应把无关宇宙整窗作废）。``QUANTLAB_DAY_CUBE_GC=0`` 或
 ``QUANTLAB_DAY_CUBE=0`` 时两个动作都不做。
 """
 
@@ -124,6 +125,56 @@ def _normalize_dates(dates: Sequence[str] | Set[str] | None) -> Set[str]:
         if _DAY.fullmatch(head):
             out.add(head)
     return out
+
+
+def universe_hash_index(
+    codes: Sequence[str],
+) -> Optional[Dict[str, Set[str]]]:
+    """当前 schema 下「票 → 含它的宇宙 hash」。
+
+    某哈希目录缺 ``universe.json`` 时无法判定名单，按「含全部待作废代码」
+    处理，宁可多删不可漏删。schema 根或目录列表读不出时返回 ``None``，
+    调用方按全部宇宙作废。
+    """
+    wanted = {str(c or "").strip() for c in (codes or []) if str(c or "").strip()}
+    index: Dict[str, Set[str]] = {code: set() for code in wanted}
+    if not wanted:
+        return index
+    schema_root = os.path.join(_cube_root(), _schema_name())
+    if not os.path.isdir(schema_root) or os.path.islink(schema_root):
+        return None
+    try:
+        names = list(os.listdir(schema_root))
+    except OSError:
+        logger.warning("day cube universe index listdir failed", exc_info=True)
+        return None
+    from core.research.day_cube import _read_json
+
+    for uh in names:
+        uh_path = _child_dir(schema_root, uh)
+        if uh_path is None:
+            continue
+        note = _read_json(os.path.join(uh_path, "universe.json"))
+        listed = note.get("codes") if isinstance(note, dict) else None
+        if not isinstance(listed, list) or not listed:
+            for code in wanted:
+                index[code].add(uh)
+            continue
+        present = {str(c or "").strip() for c in listed}
+        for code in wanted & present:
+            index[code].add(uh)
+    return index
+
+
+def universe_hashes_for_codes(codes: Sequence[str]) -> Optional[Set[str]]:
+    """含任一给定票的宇宙 hash 并集；无法判定返回 ``None``。"""
+    index = universe_hash_index(codes)
+    if index is None:
+        return None
+    union: Set[str] = set()
+    for hashes in index.values():
+        union.update(hashes)
+    return union
 
 
 def _contained(root: str, path: str) -> bool:
@@ -358,11 +409,13 @@ def drop_dates(
     dates: Sequence[str] | Set[str] | None,
     *,
     clocks: Sequence[str] | None = None,
+    universe_hashes: Optional[Sequence[str]] = None,
 ) -> Dict[str, int]:
     """删当前 schema 下这些日期的立方。
 
     ``clocks`` 缺省时同一天在每个宇宙、每个钟各删一次。给定时只删这些钟
     （目录名与 ``_safe_clock`` 对齐，``09:30`` 视为 open）。
+    ``universe_hashes`` 给定时只删这些宇宙；空集表示没有宇宙受影响，不删。
     日期很多时先 ``listdir`` 再删，避免对不存在路径发起海量 syscall。
     """
     if not gc_enabled():
@@ -373,11 +426,18 @@ def drop_dates(
     allowed = _clock_names(clocks)
     if allowed is not None and not allowed:
         return {"dates_dropped": 0, "files_removed": 0}
+    scope: Optional[Set[str]] = None
+    if universe_hashes is not None:
+        scope = {str(h or "").strip() for h in universe_hashes if str(h or "").strip()}
+        if not scope:
+            return {"dates_dropped": 0, "files_removed": 0}
     schema_root = os.path.join(_cube_root(), _schema_name())
     removed_days: Set[str] = set()
     files = 0
     use_index = len(wanted) >= 32
     for clock_dir in _clock_dirs(schema_root):
+        if scope is not None and os.path.basename(os.path.dirname(clock_dir)) not in scope:
+            continue
         if allowed is not None and os.path.basename(clock_dir) not in allowed:
             continue
         present: Optional[Set[str]] = None
@@ -406,20 +466,32 @@ def drop_dates(
     )
 
 
-def drop_all_dates(*, clocks: Sequence[str] | None = None) -> Dict[str, int]:
+def drop_all_dates(
+    *,
+    clocks: Sequence[str] | None = None,
+    universe_hashes: Optional[Sequence[str]] = None,
+) -> Dict[str, int]:
     """当前 schema 下全部日期作废。L1 日期读不出来时用。
 
     ``clocks`` 给定时只作废这些钟，其它钟的立方和进程内缓存留着。
+    ``universe_hashes`` 给定时只作废这些宇宙；空集表示没有宇宙受影响。
     """
     if not gc_enabled():
         return {"dates_dropped": 0, "files_removed": 0}
     allowed = _clock_names(clocks)
     if allowed is not None and not allowed:
         return {"dates_dropped": 0, "files_removed": 0}
+    scope: Optional[Set[str]] = None
+    if universe_hashes is not None:
+        scope = {str(h or "").strip() for h in universe_hashes if str(h or "").strip()}
+        if not scope:
+            return {"dates_dropped": 0, "files_removed": 0}
     schema_root = os.path.join(_cube_root(), _schema_name())
     removed_days: Set[str] = set()
     files = 0
     for clock_dir in _clock_dirs(schema_root):
+        if scope is not None and os.path.basename(os.path.dirname(clock_dir)) not in scope:
+            continue
         if allowed is not None and os.path.basename(clock_dir) not in allowed:
             continue
         try:
@@ -570,42 +642,73 @@ def _current_batch() -> Optional[Dict[str, Any]]:
     return _BATCH.get()
 
 
-def note_stale_dates(dates: Sequence[str] | Set[str] | None) -> Dict[str, Any]:
+def note_stale_dates(
+    dates: Sequence[str] | Set[str] | None,
+    *,
+    universe_hashes: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
     """批次优先；否则进程池 defer 只攒；否则立即删。
 
     父进程有 ``l2_invalidation_batch`` 时即使曾 enable defer 也进批次
     （apply_deferred_stale 在父进程调用）。
+
+    ``universe_hashes`` 给定时只作废这些宇宙的立方（某票只影响包含它的
+    横截面），空集表示没有宇宙受影响。defer 桶不带宇宙信息，仍按全局攒。
     """
     if not gc_enabled():
         return {"enabled": False, "dates_dropped": 0, "files_removed": 0}
     cleaned = _normalize_dates(dates)
     if not cleaned:
         return {"dates_dropped": 0, "files_removed": 0}
+    scope: Optional[Set[str]] = None
+    if universe_hashes is not None:
+        scope = {str(h or "").strip() for h in universe_hashes if str(h or "").strip()}
+        if not scope:
+            return {"dates_dropped": 0, "files_removed": 0}
     with _LOCK:
         bucket = _current_batch()
         if bucket is not None:
-            bucket["dates"].update(cleaned)
+            if scope is None:
+                bucket["dates"].update(cleaned)
+            else:
+                scoped = bucket.setdefault("scoped", {})
+                for uh in scope:
+                    scoped.setdefault(uh, set()).update(cleaned)
             return {"batched": True, "dates": len(cleaned)}
         if _STALE_DEFER:
             _DEFERRED_STALE.update(cleaned)
             return {"deferred": True, "dates": len(cleaned)}
-    return drop_dates(cleaned)
+    return drop_dates(cleaned, universe_hashes=scope)
 
 
-def note_all_dates() -> Dict[str, Any]:
-    """L1 有 meta 但日期读失败：当前 schema 的立方全部作废。"""
+def note_all_dates(
+    *,
+    universe_hashes: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """L1 有 meta 但日期读失败：当前 schema 的立方全部作废。
+
+    ``universe_hashes`` 给定时只作废这些宇宙；空集不删。
+    """
     if not gc_enabled():
         return {"enabled": False, "dates_dropped": 0, "files_removed": 0}
+    scope: Optional[Set[str]] = None
+    if universe_hashes is not None:
+        scope = {str(h or "").strip() for h in universe_hashes if str(h or "").strip()}
+        if not scope:
+            return {"dates_dropped": 0, "files_removed": 0}
     with _LOCK:
         bucket = _current_batch()
         if bucket is not None:
-            bucket["all_dates"] = True
+            if scope is None:
+                bucket["all_dates"] = True
+            else:
+                bucket.setdefault("all_scoped", set()).update(scope)
             return {"batched": True, "all_dates": True}
         if _STALE_DEFER:
             global _DEFERRED_ALL
             _DEFERRED_ALL = True
             return {"deferred": True, "all_dates": True}
-    return drop_all_dates()
+    return drop_all_dates(universe_hashes=scope)
 
 
 def apply_deferred_stale(payload: Optional[Dict[str, Any]]) -> None:
@@ -652,15 +755,35 @@ def attach_deferred_to_exc(exc: BaseException, deferred: Optional[Dict[str, Any]
 def _flush_bucket(bucket: Dict[str, Any]) -> Dict[str, int]:
     with _LOCK:
         all_dates = bool(bucket.get("all_dates"))
+        all_scoped = set(bucket.get("all_scoped") or ())
         dates = set(bucket.get("dates") or ())
+        scoped = {
+            str(uh): set(days or ())
+            for uh, days in (bucket.get("scoped") or {}).items()
+        }
         clocks = bucket.get("clocks")
         bucket["dates"] = set()
+        bucket["scoped"] = {}
+        bucket["all_scoped"] = set()
         bucket["all_dates"] = False
     if not gc_enabled():
         return {"dates_dropped": 0, "files_removed": 0}
+    stats = {"dates_dropped": 0, "files_removed": 0}
+
+    def _merge(part: Dict[str, int]) -> None:
+        stats["dates_dropped"] += int((part or {}).get("dates_dropped") or 0)
+        stats["files_removed"] += int((part or {}).get("files_removed") or 0)
+
     if all_dates:
-        return drop_all_dates(clocks=clocks)
-    return drop_dates(dates, clocks=clocks)
+        _merge(drop_all_dates(clocks=clocks))
+    for uh in all_scoped:
+        _merge(drop_all_dates(clocks=clocks, universe_hashes={uh}))
+    if dates:
+        _merge(drop_dates(dates, clocks=clocks))
+    for uh, days in scoped.items():
+        if days:
+            _merge(drop_dates(days, clocks=clocks, universe_hashes={uh}))
+    return stats
 
 
 @contextmanager
@@ -684,6 +807,9 @@ def l2_invalidation_batch(
     disable_stale_defer()
     bucket: Dict[str, Any] = {
         "dates": set(),
+        # 按宇宙 hash 收窄的作废日；某票只影响包含它的横截面。
+        "scoped": {},
+        "all_scoped": set(),
         "all_dates": False,
         "dates_dropped": 0,
         "files_removed": 0,

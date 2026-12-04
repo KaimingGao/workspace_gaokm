@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 import numpy as np
 
@@ -229,14 +229,21 @@ def invalidate_l1_for_code(
     *,
     families: Optional[Sequence[str]] = None,
     since: Optional[str] = None,
+    universe_hashes: Optional[Sequence[str]] = None,
 ) -> None:
     """bars topup / 复权改写后使该票 L1 miss，并作废这些日期的 L2。
 
     ``since`` 给定时只作废该交易日及之后的 L2（历史被改写时用），
     之前的立方价量未变，保留可避免整窗重建。L1 文件仍整票删除。
+    ``universe_hashes`` 给定时只作废这些宇宙的立方；缺省按该票实际
+    出现在哪些宇宙名单里自动收窄，避免一票复权把无关宇宙整窗作废。
     """
     from core.research import feature_lake as lake
-    from core.research.day_cube_gc import note_all_dates, note_stale_dates
+    from core.research.day_cube_gc import (
+        note_all_dates,
+        note_stale_dates,
+        universe_hash_index,
+    )
 
     try:
         if families is not None:
@@ -259,10 +266,16 @@ def invalidate_l1_for_code(
             logger.debug("l1 invalidate file failed code=%s family=%s", code, fam, exc_info=True)
     if not had_shard:
         return
+    scope: Optional[Set[str]]
+    if universe_hashes is None:
+        index = universe_hash_index([code])
+        scope = None if index is None else index.get(code, set())
+    else:
+        scope = {str(h or "").strip() for h in universe_hashes if str(h or "").strip()}
     try:
         if unreadable and not dates:
             logger.debug("l1 dates unreadable code=%s; dropping current-schema cubes", code)
-            note_all_dates()
+            note_all_dates(universe_hashes=scope)
             return
         if unreadable:
             logger.debug(
@@ -274,7 +287,7 @@ def invalidate_l1_for_code(
         if dates and since_day:
             dates = {d for d in dates if str(d)[:10] >= since_day}
         if dates:
-            note_stale_dates(dates)
+            note_stale_dates(dates, universe_hashes=scope)
     except Exception:  # noqa: BLE001
         logger.debug("l2 note after l1 invalidate failed code=%s", code, exc_info=True)
 
@@ -288,21 +301,30 @@ def invalidate_l1_many(
 
     ``since_by_code``：按票指定 L2 作废起点（第一个被改写的交易日），
     未给出的票仍作废全部历史日期。
+    作废只落在含该票的宇宙：名单索引一次建好，避免整套无关宇宙整窗重建。
     """
-    from core.research.day_cube_gc import l2_invalidation_batch, prune_cold
+    from core.research.day_cube_gc import (
+        l2_invalidation_batch,
+        prune_cold,
+        universe_hash_index,
+    )
 
     since_map = {
         str(k or "").strip(): str(v or "")[:10]
         for k, v in (since_by_code or {}).items()
         if str(k or "").strip() and str(v or "").strip()
     }
+    clean_codes = [str(c or "").strip() for c in (codes or []) if str(c or "").strip()]
+    index = universe_hash_index(clean_codes)
     n = 0
     with l2_invalidation_batch() as bucket:
-        for raw in codes or []:
-            c = str(raw or "").strip()
-            if not c:
-                continue
-            invalidate_l1_for_code(c, since=since_map.get(c))
+        for c in clean_codes:
+            scope = None if index is None else index.get(c, set())
+            invalidate_l1_for_code(
+                c,
+                since=since_map.get(c),
+                universe_hashes=scope,
+            )
             n += 1
     try:
         prune = prune_cold()

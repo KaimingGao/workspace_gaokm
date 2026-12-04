@@ -125,7 +125,7 @@ class TestDayCubeGc(unittest.TestCase):
         invalidate_l1_for_code("000001", families=["oo"])
         self.assertTrue(self._on_disk("2024-07-04", ["000001", "000002"], "open"))
 
-    def test_unreadable_l1_dates_drop_all_current_schema(self) -> None:
+    def test_unreadable_l1_dates_drop_matching_universe_only(self) -> None:
         from core.research.feature_lake import _paths, write_stock_panel
         from core.research.lake_bridge import invalidate_l1_for_code
 
@@ -138,11 +138,17 @@ class TestDayCubeGc(unittest.TestCase):
             fingerprint="fp",
         )
         os.unlink(_paths("oo", "000001")["npz"])
-        self._save("2024-08-01", ["000001", "000002"], "open")
-        self._save("2024-08-02", ["000009", "000010"], "tau_1400")
+        codes = ["000001", "000002"]
+        other = ["000009", "000010"]
+        self._save("2024-08-01", codes, "open")
+        self._save("2024-08-02", codes, "tau_1400")
+        self._save("2024-08-03", other, "open")
         invalidate_l1_for_code("000001", families=["oo"])
-        self.assertFalse(self._on_disk("2024-08-01", ["000001", "000002"], "open"))
-        self.assertFalse(self._on_disk("2024-08-02", ["000009", "000010"], "tau_1400"))
+        # 含该票的宇宙：该钟全部日期作废
+        self.assertFalse(self._on_disk("2024-08-01", codes, "open"))
+        self.assertFalse(self._on_disk("2024-08-02", codes, "tau_1400"))
+        # 不含该票的宇宙不受影响
+        self.assertTrue(self._on_disk("2024-08-03", other, "open"))
 
     def test_tail_rewrite_drops_only_changed_dates(self) -> None:
         from core.research.feature_lake import write_stock_panel
