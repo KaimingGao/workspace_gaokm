@@ -89,6 +89,22 @@ export function installRollGateUi(q) {
     ARM_HEADS.forEach((head) => {
       armEls[head].value = normalizeRollArm(raw && raw[head]) || "R";
     });
+    syncArmSegButtons();
+  }
+
+  /** 把隐藏 select 的取值同步到可视分段按钮的 aria-pressed。 */
+  function syncArmSegButtons() {
+    ARM_HEADS.forEach((head) => {
+      const sel = armEls[head];
+      if (!sel) return;
+      const val = normalizeRollArm(sel.value) || "R";
+      const seg = sel.closest(".quant-rg-arm-seg");
+      if (!seg) return;
+      seg.querySelectorAll(".quant-rg-arm-seg-btn").forEach((btn) => {
+        const on = btn.getAttribute("data-val") === val;
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    });
   }
 
   function setStatus(state, shortLabel, detail) {
@@ -288,6 +304,7 @@ export function installRollGateUi(q) {
         const arm = normalizeRollArm(savedArms[head]);
         if (arm) armEls[head].value = arm;
       });
+      syncArmSegButtons();
     }
   }
 
@@ -1491,6 +1508,22 @@ export function installRollGateUi(q) {
     if (e.key === "Escape") closeHistoryMenu();
   });
 
+  // 四头臂分段按钮：点击切换隐藏 select 并派发 change，保持徽标预览同步。
+  section.addEventListener("click", (e) => {
+    const btn =
+      e.target && e.target.closest
+        ? e.target.closest(".quant-rg-arm-seg-btn")
+        : null;
+    if (!btn) return;
+    const head = String(btn.getAttribute("data-arm") || "");
+    const val = String(btn.getAttribute("data-val") || "");
+    const sel = armEls[head];
+    if (!sel || !val || sel.value === val) return;
+    sel.value = val;
+    syncArmSegButtons();
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
   // 全局臂仅提供无结果时的默认值；滚动回测下拉只更新待运行预览。
   document.addEventListener("change", (e) => {
     const rgSel =
@@ -1515,6 +1548,7 @@ export function installRollGateUi(q) {
     };
     if (!lastDoc) {
       armEls[head].value = normalizeRollArm(hubArms[head]) || "R";
+      syncArmSegButtons();
       paintArmsBadge(null);
     }
   });
@@ -1533,6 +1567,7 @@ export function installRollGateUi(q) {
     });
   });
 
+  syncArmSegButtons();
   void refresh();
 
   return { refresh, start };

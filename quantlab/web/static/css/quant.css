@@ -12512,6 +12512,9 @@ button.quant-integrity-cell:hover,
 .quant-page .quant-rg-tools {
   align-items: center;
   gap: 0.45rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
 }
 
 .quant-page .quant-rg-history {
@@ -12829,10 +12832,10 @@ button.quant-integrity-cell:hover,
 
 .quant-page .quant-rg-protocol {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.2rem 0.35rem;
-  max-width: none;
+  max-width: 100%;
   padding: 0.2rem 0.5rem;
   white-space: nowrap;
   border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
@@ -12857,8 +12860,7 @@ button.quant-integrity-cell:hover,
   gap: 0.25rem;
 }
 
-.quant-page .quant-rg-input,
-.quant-page .quant-rg-arm-select {
+.quant-page .quant-rg-input {
   box-sizing: border-box;
   width: 2.65rem;
   height: 1.55rem;
@@ -12872,8 +12874,82 @@ button.quant-integrity-cell:hover,
   text-align: center;
 }
 
+/* 四头臂：四组 R/L 分段按钮（隐藏原生 select 只做状态/兼容，可视控件为按钮） */
+.quant-page .quant-rg-arms-picks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.18rem;
+}
+
+.quant-page .quant-rg-arm-seg {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+/* 隐藏原生 select：保留给 JS / 测试 / 无障碍取值，不占布局 */
 .quant-page .quant-rg-arm-select {
-  width: 2.2rem;
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.quant-page .quant-rg-arm-seg-btn {
+  appearance: none;
+  box-sizing: border-box;
+  min-width: 1.55rem;
+  height: 1.45rem;
+  margin: 0;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45rem;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.quant-page .quant-rg-arm-seg-btn + .quant-rg-arm-seg-btn {
+  border-left: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
+
+.quant-page .quant-rg-arm-seg-btn:hover {
+  background: color-mix(in srgb, var(--accent, #2563eb) 10%, var(--surface));
+  color: var(--ink);
+}
+
+.quant-page .quant-rg-arm-seg-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #2563eb) 45%, transparent);
+  outline-offset: -2px;
+}
+
+.quant-page .quant-rg-arm-seg-btn[aria-pressed="true"] {
+  background: var(--accent, #2563eb);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.quant-page .quant-rg-arm-seg-btn[aria-pressed="true"] + .quant-rg-arm-seg-btn {
+  border-left-color: color-mix(in srgb, var(--accent, #2563eb) 60%, transparent);
 }
 
 .quant-page .quant-rg-input:focus,
