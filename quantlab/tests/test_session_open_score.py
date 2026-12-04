@@ -50,6 +50,23 @@ class TestSessionOpenScoreAttach(unittest.TestCase):
         out = _panel_plus_session_open(panel, "2026-11-23", _Cube())
         self.assertIs(out, panel)
 
+    def test_panel_zero_fills_nan_y_on_existing_day(self) -> None:
+        """日线已含会话日时前瞻 y 常为 NaN；Arm·T 序列会丢掉非有限标签。"""
+        panel = FactorPanel(
+            X=np.array([[0.2], [0.4], [1.5]], dtype=np.float32),
+            y=np.array([0.1, 0.2, np.nan], dtype=np.float32),
+            dates=["2026-11-20", "2026-11-21", "2026-11-23"],
+            codes=["000001", "000001", "000001"],
+            feature_names=["z_oo_volume_price"],
+        )
+        out = _panel_plus_session_open(panel, "2026-11-23", _Cube())
+        self.assertIsNot(out, panel)
+        self.assertEqual(list(out.dates), list(panel.dates))
+        self.assertAlmostEqual(float(out.y[0]), 0.1, places=5)
+        self.assertAlmostEqual(float(out.y[1]), 0.2, places=5)
+        self.assertEqual(float(out.y[2]), 0.0)
+        self.assertTrue(np.isnan(float(panel.y[2])))
+
     def test_bars_get_open_from_cube_gap(self) -> None:
         bars = {
             "000001": [

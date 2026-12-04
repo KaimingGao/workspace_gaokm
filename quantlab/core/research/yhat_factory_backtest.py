@@ -2157,10 +2157,13 @@ def _bars_plus_session_open(
 
 
 def _panel_plus_session_open(panel: Any, day: str, cube: Any) -> Any:
-    """把会话日立方的 raw 接到因子面板末尾。已有这一天则原样返回。
+    """把会话日立方的 raw 接到因子面板末尾；已有该日则只保证 y 有限。
 
     面板缓存停在最近一根日线。live 的 only_day 对不上，四头预估窗口是空的，
     成交明细里的模型分就被清掉。这里补上立方行，y 记 0，只为让推理留下这一天。
+
+    日线已含会话日时面板常带着 NaN 前瞻收益；``sequence_from_factor_panel``
+    会丢掉非有限 y，Arm·T 的 only_day 仍空。已有该日则把非有限 y 改成 0。
     """
     from core.research.yhat_transformer.factor_panel import FactorPanel
 
@@ -2169,7 +2172,29 @@ def _panel_plus_session_open(panel: Any, day: str, cube: Any) -> Any:
         return panel
     dates = [str(d)[:10] for d in (getattr(panel, "dates", None) or [])]
     if day_s in dates:
-        return panel
+        y = np.asarray(panel.y, dtype=np.float32)
+        day_idx = [i for i, d in enumerate(dates) if d == day_s]
+        if not day_idx:
+            return panel
+        bad = ~np.isfinite(y[day_idx])
+        if not bool(np.any(bad)):
+            return panel
+        y_out = np.array(y, dtype=np.float32, copy=True)
+        for i, is_bad in zip(day_idx, bad.tolist()):
+            if is_bad:
+                y_out[i] = np.float32(0.0)
+        logger.info(
+            "session open y zero-filled day=%s n=%s",
+            day_s,
+            int(np.count_nonzero(bad)),
+        )
+        return FactorPanel(
+            X=np.asarray(panel.X, dtype=np.float32),
+            y=y_out,
+            dates=list(getattr(panel, "dates", None) or []),
+            codes=list(getattr(panel, "codes", None) or []),
+            feature_names=list(getattr(panel, "feature_names", None) or []),
+        )
     feat = [str(n) for n in (getattr(panel, "feature_names", None) or [])]
     cube_names = [str(n) for n in (getattr(cube, "names", None) or [])]
     raw = np.asarray(getattr(cube, "X_raw", None))

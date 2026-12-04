@@ -400,6 +400,38 @@ class TestRankLabels(unittest.TestCase):
         self.assertNotIn("n_relevance_buckets", fit)
         self.assertNotIn("label_gain_mode", fit)
 
+    @unittest.skipUnless(_has_lightgbm(), "lightgbm 未安装")
+    def test_fit_lambdarank_twice_is_bit_identical(self):
+        """多线程下两次拟合须 bit 一致，否则滚动回测同窗会对不齐。"""
+        from core.research.oo_rank_lambdarank import (
+            _predict_oo_rank_matrix,
+            fit_lambdarank,
+        )
+
+        days = _synth_days(12, 20, seed=7)
+        kw = dict(
+            n_estimators=12,
+            max_depth=3,
+            min_child_samples=2,
+            subsample=0.8,
+            colsample_bytree=0.8,
+        )
+        with _patch_rank_l2_as_batch(), patch(
+            "core.research.oo_rank_lambdarank.lambdarank_num_threads",
+            return_value=4,
+        ):
+            a = fit_lambdarank(days, **kw)
+            b = fit_lambdarank(days, **kw)
+            self.assertTrue(a.get("success"), a)
+            self.assertTrue(b.get("success"), b)
+            self.assertEqual(a.get("booster_b64"), b.get("booster_b64"))
+            for day in days[-3:]:
+                pa = np.asarray(_predict_oo_rank_matrix(a, day), dtype=np.float64)
+                pb = np.asarray(_predict_oo_rank_matrix(b, day), dtype=np.float64)
+                self.assertEqual(pa.shape, pb.shape)
+                self.assertTrue(np.isfinite(pa).all(), day.get("date"))
+                self.assertTrue(np.array_equal(pa, pb), day.get("date"))
+
     def test_z_clip_and_robust_defaults(self):
         from core.research.oo_rank_lambdarank import (
             LAMBDARANK_L2,

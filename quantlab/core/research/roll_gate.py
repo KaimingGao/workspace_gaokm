@@ -1082,7 +1082,10 @@ def _run_roll_gate(
         arms=arms,
         ensembles=ensembles,
     )
-    need = lb + hold_n * n_folds + 40
+    # 垫窗须 ≥ alpha_oo 热身（62）；原先 +40 会让「必须重算」的票首日随 folds 滑动
+    from core.signal.factors.alpha_oo import ALPHA_OO_PANEL_WINDOW
+
+    need = lb + hold_n * n_folds + int(ALPHA_OO_PANEL_WINDOW)
 
     def _emit(cur: int, tot: int, msg: str) -> None:
         patch: Dict[str, Any] = {

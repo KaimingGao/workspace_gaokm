@@ -79,6 +79,24 @@ def resolve_lgb_num_threads(preferred: Optional[int] = None) -> int:
     return max(1, min(8, int(os.cpu_count() or 1)))
 
 
+def lgb_reproducible_train_params(seed: int = 42) -> Dict[str, Any]:
+    """多线程下仍可复现的 LightGBM 训练开关。
+
+    仅 ``seed`` 不够：直方图并行会让同数据两次 ``lgb.train`` 分叉。
+    ``deterministic`` + ``force_row_wise`` 与各采样种子一起钉死。
+    滚动回测同窗对比（F10 vs F20）依赖此口径。
+    """
+    s = int(seed)
+    return {
+        "seed": s,
+        "bagging_seed": s,
+        "feature_fraction_seed": s,
+        "data_random_seed": s,
+        "deterministic": True,
+        "force_row_wise": True,
+    }
+
+
 def lgb_best_iteration_collapsed(best_iter: Any) -> bool:
     if best_iter is None:
         return False
@@ -531,8 +549,8 @@ def _fit_lightgbm(
             ),
         ),
         "verbose": -1,
-        "seed": 42,
         "num_threads": threads,
+        **lgb_reproducible_train_params(42),
     }
     train_kw: Dict[str, Any] = {}
     if callbacks:

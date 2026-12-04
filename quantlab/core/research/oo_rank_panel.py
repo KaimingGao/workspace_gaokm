@@ -177,6 +177,22 @@ def _can_adopt_oo_panel(
     return (int(eff_mh), int(eff_mw)) == (int(oo_mh), int(oo_mw))
 
 
+def _oo_lake_fingerprint(bars_fp: str, horizon_days: int) -> str:
+    """ŷ_oo L1 指纹：与 ``oo_model_compact`` / 物化写入同一口径。
+
+    短窗切片与精确加载必须共用本函数；漏 ``aoo_open`` 会拒读湖、按当前
+    bars 重算，滚动回测折数一变（need 变长）训练日就跟着滑。
+    """
+    from core.research.panel_fingerprint import make_fingerprint
+
+    return make_fingerprint(
+        bars_fp=str(bars_fp or ""),
+        horizon=int(horizon_days),
+        aoo_core_only=0,
+        aoo_open="drop_const",
+    )
+
+
 def _load_oo_panel_for_rank(
     code: str,
     bars: Sequence[dict],
@@ -188,14 +204,9 @@ def _load_oo_panel_for_rank(
     与默认 assemble / 湖一致。
     """
     from core.research.lake_bridge import FAMILY_OO, load_training_matrix
-    from core.research.panel_fingerprint import bars_fingerprint, make_fingerprint
+    from core.research.panel_fingerprint import bars_fingerprint
 
-    oo_fp = make_fingerprint(
-        bars_fp=bars_fingerprint(bars),
-        horizon=int(horizon_days),
-        aoo_core_only=0,
-        aoo_open="drop_const",
-    )
+    oo_fp = _oo_lake_fingerprint(bars_fingerprint(bars), horizon_days)
     return load_training_matrix(FAMILY_OO, code, oo_fp)
 
 
@@ -392,20 +403,12 @@ def _oo_rank_stock_job(
             fundamentals=fundamentals,
         ):
             from core.research.lake_bridge import FAMILY_OO
-            from core.research.panel_fingerprint import make_fingerprint
-
-            def _oo_spec(bars_fp: str) -> str:
-                return make_fingerprint(
-                    bars_fp=bars_fp,
-                    horizon=horizon_i,
-                    aoo_core_only=0,
-                )
 
             sliced = try_slice_shorter_lookback(
                 code_s,
                 bars_l,
                 family=FAMILY_OO,
-                spec_fp=_oo_spec,
+                spec_fp=lambda bars_fp: _oo_lake_fingerprint(bars_fp, horizon_i),
                 names=want_names,
                 allow_end_lag=end_lag,
             )

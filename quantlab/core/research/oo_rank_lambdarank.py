@@ -1215,6 +1215,8 @@ def fit_lambdarank(
     y_max = int(y.max()) if y.size else 0
     n_labels = y_max + 1
     label_gain = [float(i) for i in range(n_labels)]
+    from core.research.horizon_lgb import lgb_reproducible_train_params
+
     params: Dict[str, Any] = {
         "objective": "lambdarank",
         "metric": ["ndcg"],
@@ -1226,9 +1228,10 @@ def fit_lambdarank(
         "colsample_bytree": min(1.0, max(0.4, float(colsample_bytree))),
         "min_data_in_leaf": int(min_child_samples),
         "lambda_l2": lam,
-        "seed": 42,
         "num_threads": lambdarank_num_threads(),
         "verbose": -1,
+        # 多线程直方图原先只设 seed，同窗滚动回测（F10 vs F20）oo_rank 会对不齐
+        **lgb_reproducible_train_params(42),
     }
     if trunc > 0:
         params["lambdarank_truncation_level"] = int(trunc)

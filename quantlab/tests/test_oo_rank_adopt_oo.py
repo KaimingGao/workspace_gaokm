@@ -164,12 +164,80 @@ class OoRankAdoptOoTests(unittest.TestCase):
             )
         )
 
+    def test_oo_lake_fingerprint_requires_aoo_open(self) -> None:
+        """短窗切片漏 aoo_open 会拒读湖，折数一变就重算跑偏。"""
+        from core.research.oo_rank_panel import _oo_lake_fingerprint
+        from core.research.panel_fingerprint import make_fingerprint
+
+        bars_fp = "deadbeef"
+        self.assertEqual(
+            _oo_lake_fingerprint(bars_fp, 1),
+            make_fingerprint(
+                bars_fp=bars_fp,
+                horizon=1,
+                aoo_core_only=0,
+                aoo_open="drop_const",
+            ),
+        )
+        self.assertNotEqual(
+            _oo_lake_fingerprint(bars_fp, 1),
+            make_fingerprint(bars_fp=bars_fp, horizon=1, aoo_core_only=0),
+        )
+
+    def test_stock_job_slices_oo_when_exact_adopt_misses(self) -> None:
+        """oo_rank 缺失且短窗指纹对不上时，须按含 aoo_open 的口径切 oo 湖，禁止重算。"""
+        from core.research.oo_rank_panel import _oo_lake_fingerprint, _oo_rank_stock_job
+        from core.research.panel_fingerprint import bars_fingerprint
+
+        bars = _bars(80)
+        lake_bars = _bars(100)
+        x = np.ones((5, 2), dtype=np.float64)
+        y = np.linspace(0.1, 0.5, 5)
+        names = ["z_oo_a", "raw_aoo_b"]
+        # 湖更长：短窗是真后缀时切片返回重叠决策日
+        dates = [f"2024-02-{i:02d}" for i in range(1, 6)]
+        lake_fp = _oo_lake_fingerprint(bars_fingerprint(lake_bars), 1)
+        slice_specs = []
+
+        def _load(family, code, fp, **_kwargs):
+            return None  # 精确命中全失败 → 走切片
+
+        def _slice(code, bars_arg, *, family, spec_fp, names=None, **_kw):
+            if family != "oo":
+                return None
+            got = spec_fp(bars_fingerprint(lake_bars))
+            slice_specs.append(got)
+            self.assertEqual(got, lake_fp)
+            return x, y, names, dates
+
+        with mock.patch(
+            "core.research.lake_bridge.load_training_matrix", side_effect=_load
+        ), mock.patch(
+            "core.research.incremental_panel.try_slice_shorter_lookback",
+            side_effect=_slice,
+        ), mock.patch(
+            "core.research.oo_panel.collect_oo_panel",
+            side_effect=AssertionError("must slice oo lake, not recompute"),
+        ), mock.patch(
+            "core.research.materialize.consumer.allow_l1_end_lag",
+            return_value=True,
+        ):
+            out = _oo_rank_stock_job(_job(bars))
+
+        self.assertIsNotNone(out)
+        code, got_x, got_y, got_names, got_dates = out
+        self.assertEqual(code, "000001")
+        self.assertEqual(got_dates, dates)
+        self.assertTrue(np.allclose(got_x, x))
+        self.assertEqual(slice_specs, [lake_fp])
+
     def test_stock_job_copies_oo_matrix(self) -> None:
         from core.research.oo_rank_panel import (
+            _oo_lake_fingerprint,
             _oo_rank_panel_fingerprint,
             _oo_rank_stock_job,
         )
-        from core.research.panel_fingerprint import bars_fingerprint, make_fingerprint
+        from core.research.panel_fingerprint import bars_fingerprint
 
         bars = _bars()
         x = np.ones((3, 2), dtype=np.float64)
@@ -186,12 +254,7 @@ class OoRankAdoptOoTests(unittest.TestCase):
             index_bars=None,
             config=None,
         )
-        oo_fp = make_fingerprint(
-            bars_fp=bars_fingerprint(bars),
-            horizon=1,
-            aoo_core_only=0,
-            aoo_open="drop_const",
-        )
+        oo_fp = _oo_lake_fingerprint(bars_fingerprint(bars), 1)
         seen = []
 
         def _load(family, code, fp, **_kwargs):
