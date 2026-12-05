@@ -12509,12 +12509,33 @@ button.quant-integrity-cell:hover,
   gap: 0.9rem;
 }
 
+.quant-page .quant-rg-card > .quant-pro-card-head.quant-card-head--tools {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+/* 左段状态：与右侧四头臂配置同行 */
+.quant-page .quant-rg-card > .quant-pro-card-head > .quant-rg-status {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 0.35rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.quant-page .quant-rg-card > .quant-pro-card-head > .quant-rg-status .quant-desk-status-msg {
+  white-space: nowrap;
+}
+
 .quant-page .quant-rg-tools {
   align-items: center;
   gap: 0.45rem;
   flex-wrap: wrap;
   justify-content: flex-end;
   max-width: 100%;
+  margin-left: auto;
 }
 
 .quant-page .quant-rg-history {
@@ -12822,14 +12843,6 @@ button.quant-integrity-cell:hover,
   }
 }
 
-.quant-page .quant-rg-progress-msg {
-  margin-top: 0.35rem;
-  font-size: var(--sys-fs-micro);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  color: var(--ink-2);
-  word-break: break-word;
-}
-
 .quant-page .quant-rg-protocol {
   display: inline-flex;
   flex-wrap: wrap;
@@ -13061,7 +13074,7 @@ button.quant-integrity-cell:hover,
 
 .quant-page .quant-rg-arms {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 0.75rem;
 }
 
@@ -13097,7 +13110,7 @@ button.quant-integrity-cell:hover,
 
 .quant-page .quant-rg-arm-kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .quant-page .quant-rg-kpi {
@@ -13171,11 +13184,16 @@ button.quant-integrity-cell:hover,
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  margin-bottom: 0.65rem;
   padding: 0.55rem 0.65rem;
   border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   border-radius: var(--sys-r-tier4);
   background: color-mix(in srgb, var(--bg) 40%, var(--surface));
+}
+
+/* 滚动回测：折图与逐日轨迹的块间距由 .quant-rg-body 的 gap 统一提供，
+   去掉 .quant-integrity 额外的 margin-top，避免双重间距留下空白。 */
+.quant-page .quant-rg-body .quant-rg-days {
+  margin-top: 0;
 }
 
 .quant-page .quant-rg-fold-row {
@@ -13202,7 +13220,7 @@ button.quant-integrity-cell:hover,
 
 .quant-page .quant-rg-fold-barline {
   display: grid;
-  grid-template-columns: 1.6rem minmax(0, 1fr) 3.2rem;
+  grid-template-columns: 3.2rem minmax(0, 1fr) 3.2rem;
   gap: 0.4rem;
   align-items: center;
 }
@@ -13217,26 +13235,6 @@ button.quant-integrity-cell:hover,
   font-size: var(--sys-fs-micro);
   font-variant-numeric: tabular-nums;
   text-align: right;
-}
-
-.quant-page .quant-rg-hitcell {
-  min-width: 7.5rem;
-}
-
-.quant-page .quant-rg-hitcell-txt {
-  font-size: var(--sys-fs-body);
-  font-variant-numeric: tabular-nums;
-}
-
-.quant-page .quant-rg-fold-table .quant-rg-fold-idx {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.quant-page .quant-rg-fold-table .quant-rg-fold-win {
-  font-size: var(--sys-fs-body);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .quant-page .quant-rg-days-toolbar {
@@ -13408,17 +13406,12 @@ button.quant-rg-dot:focus-visible {
 }
 
 .quant-page .quant-rg-day-table .quant-rg-day-y,
-.quant-page .quant-rg-day-table .quant-rg-day-rank,
-.quant-page .quant-rg-day-table .quant-rg-day-ret {
+.quant-page .quant-rg-day-table .quant-rg-day-rank {
   width: 4.8rem;
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--sys-fs-caption);
-}
-
-.quant-page .quant-rg-day-table .quant-rg-day-note {
-  min-width: 4rem;
 }
 
 .quant-page .quant-rg-day-table tbody tr.is-hit td:first-child {
@@ -13475,21 +13468,13 @@ button.quant-rg-dot:focus-visible {
   font-weight: 500;
 }
 
-.quant-page .quant-rg-note {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--sys-fs-micro);
-  color: var(--ink-3);
-}
-
 .quant-page .quant-rg-card .quant-pro-kpi-value.is-ok,
-.quant-page .quant-rg-fold-table .is-ok,
 .quant-page .quant-rg-fold-pct.is-ok,
 .quant-page .quant-rg-card .is-ok {
   color: var(--quant-up, #dc2626);
 }
 
 .quant-page .quant-rg-card .quant-pro-kpi-value.is-danger,
-.quant-page .quant-rg-fold-table .is-danger,
 .quant-page .quant-rg-fold-pct.is-danger,
 .quant-page .quant-rg-card .is-danger {
   color: var(--quant-down, #16a34a);
@@ -13505,13 +13490,11 @@ body[data-page="quant"] .quant-page .quant-rg-card .quant-rg-kpi.is-bad .quant-p
 }
 
 .quant-page .quant-rg-card .quant-pro-kpi-value.is-up,
-.quant-page .quant-rg-fold-table .is-up,
 .quant-page .quant-rg-card .is-up {
   color: var(--quant-up, #dc2626);
 }
 
 .quant-page .quant-rg-card .quant-pro-kpi-value.is-down,
-.quant-page .quant-rg-fold-table .is-down,
 .quant-page .quant-rg-card .is-down {
   color: var(--quant-down, #16a34a);
 }
@@ -13522,7 +13505,13 @@ body[data-page="quant"] .quant-page .quant-rg-card .quant-rg-kpi.is-bad .quant-p
   font-size: 0.85em;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
+  .quant-page .quant-rg-arms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
   .quant-page .quant-rg-arms {
     grid-template-columns: 1fr;
   }

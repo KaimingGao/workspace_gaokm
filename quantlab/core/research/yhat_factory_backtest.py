@@ -2765,7 +2765,7 @@ def _default_rules() -> Dict[str, Any]:
         "w_oo": 0.6,
         "w_tc": 0.4,
         "fuse_enter": 0.001,
-        "fuse_strong": 0.001,
+        "fuse_strong": 0.005,
         "oo_rank_max": 6,
         "oo_rank_strong_max": 12,
         "y_oo_gt0": False,

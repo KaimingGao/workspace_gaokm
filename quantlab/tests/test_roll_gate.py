@@ -386,7 +386,7 @@ class TestRollGateHardening(unittest.TestCase):
         ), mock.patch(
             "core.research.oo_rank_lambdarank._predict_oo_rank_matrix",
             side_effect=lambda _model, day: [0.0] * len(day["codes"]),
-        ), mock.patch.object(rg, "_pick_gated_top_n", side_effect=_pick):
+        ), mock.patch.object(rg, "_pick_head_top_n", side_effect=_pick):
             out = rg._run_roll_gate(
                 lookback=300, holdout=1, folds=1, persist=False
             )
@@ -398,117 +398,145 @@ class TestRollGateHardening(unittest.TestCase):
         self.assertEqual(out["window"]["end"], eval_date)
         self.assertEqual(out["window"]["n_test_days"], 1)
         self.assertEqual(build.call_count, 2)
-        self.assertEqual(len(seen_codes), 2)
+        # 四头各自选股：oo / oo_rank（open 日）+ τc / τc_rank（τc 日）= 4 次
+        self.assertEqual(len(seen_codes), 4)
         expected = (eval_date, tuple(codes))
-        self.assertEqual(seen_codes, [expected, expected])
+        self.assertEqual(seen_codes, [expected, expected, expected, expected])
         self.assertEqual(out["folds"][0]["tc_n_features"], 1)
         self.assertEqual(out["folds"][0]["tc_n_raw_atc"], 1)
+        # 折结果与 summary 均含四头
+        for head in ("oo", "tc", "oo_rank", "tc_rank"):
+            self.assertIn(head, out["folds"][0])
+            self.assertIn(head, out["summary"])
 
-    def test_defaults_y_and_rank_max(self):
+    def test_head_top_n_hardcoded(self):
         from core.research.roll_gate import (
             DEFAULT_LOOKBACK,
-            DEFAULT_RANK_MAX,
-            DEFAULT_Y_MIN,
+            HEAD_TOP_N,
         )
 
         self.assertEqual(DEFAULT_LOOKBACK, 300)
-        self.assertEqual(DEFAULT_Y_MIN, 0.1)
-        self.assertEqual(DEFAULT_RANK_MAX, 6)
+        # 选股协议写死：每头取前 6
+        self.assertEqual(HEAD_TOP_N, 6)
 
-    def test_pick_gated_requires_y_above_min_inside_rank(self):
-        from core.research.roll_gate import DEFAULT_RANK_MAX, DEFAULT_Y_MIN, _pick_gated_top_n
+    def test_pick_return_head_takes_top6_without_y_gate(self):
+        from core.research.roll_gate import _pick_head_top_n
 
-        day = {
-            "codes": ["A", "B"],
-            "ys": [1.0, -0.5],
-        }
-        # 名次 1 的 ŷ=0.05 未过 0.1；名次 2 的 ŷ 过线也不入选（只在名次<6 里看 ŷ，两只都看）
-        # B ŷ=0.8 > 0.1 且名次 2 < 6 → 有仓，label=-0.5
-        hit = _pick_gated_top_n(
+        day = {"codes": ["A", "B"], "ys": [1.0, -0.5]}
+        # 回归头按 ŷ 降序取前 6，不再过 ŷ_* > 0 闸：B(0.8) 第一，A(-0.05) 负 ŷ 也入选
+        hit = _pick_head_top_n(
             day,
-            y_preds=[0.05, 0.8],
+            y_preds=[-0.05, 0.8],
             rank_preds=[0.9, 0.1],
-            y_min=DEFAULT_Y_MIN,
-            rank_max=DEFAULT_RANK_MAX,
+            mode="return",
         )
         self.assertFalse(hit["empty"])
         self.assertEqual(hit["code"], "B")
-        self.assertEqual(hit["rank"], 2)
-        self.assertEqual(hit["hit"], 0)
-        self.assertEqual(hit["n_picks"], 1)
-        self.assertEqual(hit["pick_hits"], 0)
-        self.assertEqual(hit["pick_n"], 1)
-        self.assertEqual(hit["pick_hit_pct"], 0.0)
+        self.assertEqual(hit["rank"], 1)  # 按 ŷ 排序，B 排第 1
+        self.assertEqual(hit["codes"], ["B", "A"])
+        self.assertEqual(hit["n_picks"], 2)
+        self.assertEqual(hit["pick_n"], 2)
+        self.assertEqual(hit["pick_hits"], 1)  # A 的 lab=1.0>0，B 的 lab=-0.5 不计
+        self.assertEqual(hit["pick_hit_pct"], 50.0)
+        self.assertEqual(hit["hit"], 1)  # 等权均值 (-0.5+1.0)/2=0.25>0
 
-        blocked = _pick_gated_top_n(
+        # 全负 ŷ 也不再触发 y_gate 空结果，按 ŷ 降序取前 6
+        out = _pick_head_top_n(
             day,
-            y_preds=[0.05, 0.08],
+            y_preds=[-0.05, -0.08],
             rank_preds=[0.9, 0.1],
-            y_min=DEFAULT_Y_MIN,
-            rank_max=DEFAULT_RANK_MAX,
+            mode="return",
         )
-        self.assertTrue(blocked["empty"])
-        self.assertEqual(blocked["reason"], "y_gate")
-        self.assertEqual(blocked["code"], "A")
-        self.assertEqual(blocked["pick_n"], 0)
-        self.assertIsNone(blocked["pick_hit_pct"])
+        self.assertFalse(out["empty"])
+        self.assertEqual(out["code"], "A")  # ŷ 最高 A(-0.05)
+        self.assertEqual(out["n_picks"], 2)
 
-    def test_pick_gated_drops_rank_at_or_after_max(self):
-        from core.research.roll_gate import DEFAULT_Y_MIN, _pick_gated_top_n
+    def test_pick_rank_head_takes_top6_without_y_gate(self):
+        from core.research.roll_gate import _pick_head_top_n
 
         codes = ["A", "B", "C", "D", "E", "F", "G"]
         day = {"codes": codes, "ys": [1.0, 2.0, 0.4, -1.0, 0.2, 9.0, 8.0]}
-        # 排序分 A>B>C>D>E>F>G。名次 6、7 的 F/G 即使 ŷ 很高也不入选。
-        # 名次 1–5 里 ŷ>0.1 的是 A、B、C（D/E 未过闸）。
-        out = _pick_gated_top_n(
+        # 排序头按排序分降序取前 6，不过 y 闸：A>B>C>D>E>F
+        out = _pick_head_top_n(
             day,
             y_preds=[1.0, 0.8, 0.6, 0.05, 0.08, 5.0, 4.0],
             rank_preds=[0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3],
-            y_min=DEFAULT_Y_MIN,
-            rank_max=6,
+            mode="rank",
         )
         self.assertFalse(out["empty"])
-        self.assertEqual(out["codes"], ["A", "B", "C"])
-        self.assertEqual(out["n_picks"], 3)
+        self.assertEqual(out["codes"], ["A", "B", "C", "D", "E", "F"])
+        self.assertEqual(out["n_picks"], 6)
         self.assertEqual(out["rank"], 1)
-        self.assertAlmostEqual(out["label"], (1.0 + 2.0 + 0.4) / 3)
-        self.assertEqual(out["hit"], 1)
-        self.assertEqual(out["pick_hits"], 3)
-        self.assertEqual(out["pick_n"], 3)
-        self.assertEqual(out["pick_hit_pct"], 100.0)
+        self.assertAlmostEqual(out["label"], (1.0 + 2.0 + 0.4 - 1.0 + 0.2 + 9.0) / 6)
+        # 排序头无 y 闸：ŷ 为负的 D 仍入选，但 label 为负 → 不算 pick 命中
+        self.assertEqual(out["pick_hits"], 5)
+        self.assertEqual(out["pick_n"], 6)
+        self.assertEqual(out["pick_hit_pct"], round(100.0 * 5 / 6, 2))
 
-    def test_arms_follow_rebalance_and_keep_gates(self):
+    def test_pick_return_head_takes_at_most_top6(self):
+        from core.research.roll_gate import _pick_head_top_n
+
+        codes = [f"S{i}" for i in range(10)]
+        # 全部 ŷ > 0，按 ŷ 降序取前 6
+        day = {"codes": codes, "ys": [float(i) for i in range(10)]}
+        out = _pick_head_top_n(
+            day,
+            y_preds=[float(i) for i in range(10)],
+            rank_preds=[0.0] * 10,
+            mode="return",
+        )
+        self.assertEqual(out["n_picks"], 6)
+        self.assertEqual(out["codes"], ["S9", "S8", "S7", "S6", "S5", "S4"])
+
+    def test_arms_follow_rebalance_and_hardcoded_protocol(self):
         from core.research.roll_gate import (
             DEFAULT_FOLDS,
             DEFAULT_HOLDOUT,
-            DEFAULT_RANK_MAX,
-            DEFAULT_Y_MIN,
+            HEAD_TOP_N,
             _result_params,
             unsupported_roll_arms,
         )
 
         self.assertEqual(DEFAULT_HOLDOUT, 1)
         self.assertEqual(DEFAULT_FOLDS, 10)
-        self.assertEqual(DEFAULT_Y_MIN, 0.1)
-        self.assertEqual(DEFAULT_RANK_MAX, 6)
+        self.assertEqual(HEAD_TOP_N, 6)
         arms = {"oo": "R", "tc": "R", "oo_rank": "L", "tc_rank": "L"}
         self.assertEqual(unsupported_roll_arms(arms), [])
         params = _result_params(
             lookback=900,
             holdout=10,
             folds=3,
-            y_min=DEFAULT_Y_MIN,
-            rank_max=DEFAULT_RANK_MAX,
-            top_n=10,
             arms=arms,
         )
-        self.assertEqual(params["y_min"], 0.1)
-        self.assertEqual(params["rank_max"], 6)
+        # y_min / rank_max / top_n 不再是可配参数；协议写死后仅留说明字段
+        self.assertNotIn("y_min", params)
+        self.assertNotIn("rank_max", params)
+        self.assertNotIn("top_n", params)
+        self.assertEqual(params["head_top_n"], 6)
+        self.assertNotIn("reg_y_min", params)
         self.assertEqual(params["oo_backend"], "ridge")
         self.assertEqual(params["tc_backend"], "ridge")
         self.assertEqual(params["oo_rank_backend"], "lambdarank")
         self.assertEqual(params["tc_rank_backend"], "lambdarank")
         self.assertEqual(unsupported_roll_arms({**arms, "oo": "T"}), ["oo=T"])
+
+    def test_run_meta_indexes_all_four_heads(self):
+        from core.research.roll_gate import run_meta
+
+        doc = {
+            "summary": {
+                "oo": {"hit_pct": 55.0, "pick_hit_pct": 52.0, "n": 10, "pick_n": 60},
+                "tc": {"hit_pct": 51.0, "pick_hit_pct": 50.0, "n": 10, "pick_n": 60},
+                "oo_rank": {"hit_pct": 58.0, "pick_hit_pct": 56.0, "n": 10, "pick_n": 60},
+                "tc_rank": {"hit_pct": 57.0, "pick_hit_pct": 55.0, "n": 10, "pick_n": 60},
+            }
+        }
+        meta = run_meta(doc, "rid")
+        for head in ("oo", "tc", "oo_rank", "tc_rank"):
+            self.assertIn(f"{head}_hit_pct", meta)
+            self.assertIn(f"{head}_pick_hit_pct", meta)
+            self.assertIn(f"{head}_n", meta)
+            self.assertIn(f"{head}_pick_n", meta)
 
     def test_roll_arm_overrides_do_not_read_or_write_global(self):
         from core.research import roll_gate as rg

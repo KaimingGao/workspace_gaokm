@@ -62,7 +62,7 @@ class PaperReplayBacktestRequest(BaseModel):
         default=None,
         ge=0.0,
         le=10.0,
-        description="y_oo_fuse 强手门槛（净收益；回测单一手数时与入场同）",
+        description="y_oo_fuse 强手门槛（净收益，默认 0.005=0.5%；须高于入场，否则双档塌缩）",
     )
     y_oo_gt0: bool = Field(
         default=False,
@@ -135,8 +135,10 @@ class PaperReplayBacktestRequest(BaseModel):
         if self.fuse_enter is None:
             self.fuse_enter = 0.001
         if self.fuse_strong is None:
-            self.fuse_strong = 0.001
+            self.fuse_strong = 0.005
         self.fuse_enter = float(self.fuse_enter)
         self.fuse_strong = float(self.fuse_strong)
+        if self.fuse_strong < self.fuse_enter:
+            self.fuse_strong = self.fuse_enter
         return self
 

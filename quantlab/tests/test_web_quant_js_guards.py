@@ -1925,6 +1925,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("Math.max(30, Math.min(500, Math.round(n)))", bt_js)
         self.assertIn("fusePctToScore", bt_js)
         self.assertIn("FUSE_PCT_DEFAULT = 0.1", bt_js)
+        self.assertIn("FUSE_STRONG_PCT_DEFAULT = 0.5", bt_js)
         self.assertIn("pct / 100", bt_js)
         self.assertIn("fuse_enter", bt_js)
         self.assertIn("fuse_strong", bt_js)
@@ -4405,9 +4406,10 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("quant-section-research-universe", bt_panel)
         self.assertNotIn(">全池</span>", bt_panel[bt_panel.find('id="quant-section-roll-gate"') : bt_panel.find('id="quant-rg-run"')])
         self.assertIn('id="quant-rg-run" class="dialog-btn primary"', bt_panel)
-        self.assertIn("ŷ&gt;0.1% ∧ rank&lt;6", bt_panel)
+        self.assertIn("top 6", bt_panel)
         self.assertNotIn("ŷ&gt;0.5% ∧ rank_score&gt;0.5 · top_n=10", bt_panel)
         self.assertNotIn("ŷ&gt;0.2% ∧ rank_score&gt;0.3", bt_panel)
+        self.assertNotIn("ŷ&gt;0.1% ∧ rank&lt;6", bt_panel)
         self.assertIn('id="quant-rg-ran"', bt_panel)
         self.assertIn('id="quant-rg-arms-badge"', bt_panel)
         rg_head = bt_panel[bt_panel.find('id="quant-rg-strip"') : bt_panel.find('id="quant-rg-run"')]
@@ -4419,6 +4421,14 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn('id="quant-rg-kpi-tc-pick-hit"', bt_panel)
         self.assertIn('id="quant-rg-meter-pick-oo"', bt_panel)
         self.assertIn('id="quant-rg-meter-pick-tc"', bt_panel)
+        # 四头独立评测：排序头 oo_rank / τc_rank 的 KPI 卡必须存在
+        self.assertIn('id="quant-rg-kpi-oo-rank-pick-hit"', bt_panel)
+        self.assertIn('id="quant-rg-kpi-tc-rank-pick-hit"', bt_panel)
+        self.assertIn('id="quant-rg-meter-pick-oo-rank"', bt_panel)
+        self.assertIn('id="quant-rg-meter-pick-tc-rank"', bt_panel)
+        # 逐日 tab 扩到四头
+        self.assertIn('data-arm="oo_rank"', bt_panel)
+        self.assertIn('data-arm="tc_rank"', bt_panel)
         self.assertIn("按笔命中", bt_panel)
         self.assertIn("quant-rg-days-toolbar", bt_panel)
         self.assertIn("quant-rg-day-wrap", bt_panel)
@@ -4426,8 +4436,6 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn(">折</th><th>日期</th><th>结果</th>", rg_js)
         self.assertIn('<th title="Y 预估值">ŷ</th><th title="Rank 预估值">Rank</th>', rg_js)
         self.assertIn("quant-rg-out quant-rg-out--${out.kind}", rg_js)
-        self.assertIn("DAY_REASON_LABEL", rg_js)
-        self.assertIn("y_gate: \"ŷ 门槛\"", rg_js)
         self.assertIn("/api/quant/roll-gate", rg_js)
         self.assertIn("function readRunParams()", rg_js)
         self.assertIn("const arms = readRollArms()", rg_js)
@@ -4445,9 +4453,10 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("沪深300 walk-forward", rg_js)
         self.assertNotIn("观察池 walk-forward", rg_js)
         self.assertIn(
-            "Walk-forward · ŷ>0.1% ∧ rank<6",
+            "Walk-forward · 四头各自取 top6",
             rg_js,
         )
+        self.assertNotIn("ŷ>0.1% ∧ rank<6", rg_js)
         self.assertNotIn("rank_score>0.3", rg_js)
         self.assertIn("拉沪深300日线", rg_js)
         self.assertNotIn("拉观察池日线", rg_js)
@@ -4485,7 +4494,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("HD ${params.holdout}", rg_js)
         self.assertIn("EN ${params.ensembles}", rg_js)
         rg_css = self._read("web", "static", "css", "quant.css")
-        self.assertIn("repeat(4, minmax(0, 1fr))", rg_css)
+        self.assertIn("repeat(2, minmax(0, 1fr))", rg_css)
         self.assertIn(".quant-page .quant-rg-arms-badge-seq", rg_css)
         self.assertIn(".quant-page .quant-rg-arm-select", rg_css)
         self.assertIn("fmtPickSub", rg_js)
@@ -4516,7 +4525,8 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn("installRollGateUi", app_js)
         self.assertIn("roll_gate_ui.js", app_js)
         self.assertIn('page === "yhat_bt"', app_js)
-        self.assertIn("oo：<code>ŷ_oo", bt_panel)
+        self.assertIn("回归头按 <code>ŷ_*</code>", bt_panel)
+        self.assertIn("排序头按排序分取前 <strong>6</strong>", bt_panel)
 
     def test_t90_coef_table_title_is_not_tau_c(self):
         ic = self._read("web", "static", "js", "quant", "factor_ic_ui.js")

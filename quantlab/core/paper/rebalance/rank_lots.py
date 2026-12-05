@@ -40,7 +40,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 logger = logging.getLogger(__name__)
 
 DEFAULT_FUSE_ENTER = 0.001
-DEFAULT_FUSE_STRONG = 0.001
+# 须高于 fuse_enter，否则入场即强档，lot_base / oo_rank_max 不可达
+DEFAULT_FUSE_STRONG = 0.005
 DEFAULT_CASH_FLOOR = 0.0
 DEFAULT_HOLDINGS_MV_CAP = 150_000.0
 DEFAULT_INITIAL_CASH = 1_000_000.0

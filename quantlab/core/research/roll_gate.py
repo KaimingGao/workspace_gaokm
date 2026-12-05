@@ -4,11 +4,14 @@
 模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
 ``fit_oo_ridge_matrix``，ŷ_τc 同 ``fit_keepall_ridge_matrix``），Arm·L 用 LightGBM。
 排序头 Arm·L 用 LambdaMART，Arm·R 用日内稠密名次的 Ridge。每折在 fit_end 前重训。
-门槛不跟 fuse：OO 看 ŷ_oo>y_min 且 oo 当天名次 < rank_max；τc 看 ŷ_τc>y_min
-且 τc 当天名次 < rank_max（开盘钟）。按名次最多取 top_n。
-名次 1 = 排序分最高。有仓日收益 = 入选等权均值；命中 = 等权收益 > 0。
 
-默认 lookback=900、holdout=1、folds=10、y_min=0.1、rank_max=6、top_n=10。
+四头各自独立评测，互不联合过闸：
+- 回归头 ``oo`` / ``tc``：按 ``ŷ_*`` 降序，取前 6 等权；
+- 排序头 ``oo_rank`` / ``tc_rank``：按排序分降序，取前 6 等权。
+名次 1 = 该头排序信号最高。有仓日收益 = 入选等权均值；命中 = 等权收益 > 0。
+
+选股宽度写死（``HEAD_TOP_N=6``），不可配置。
+默认 lookback=300、holdout=1、folds=10。
 API / Job wire：``roll-gate``；落盘 ``roll_gate_last.json`` / ``jobs/roll_gate.json``；
 成功结果另归档 ``roll_gate_history/``（近 30 次，供 UI 下拉回看）。
 """
@@ -57,9 +60,9 @@ atexit.register(_abandon_open_roll_gate)
 DEFAULT_LOOKBACK = 300
 DEFAULT_HOLDOUT = 1
 DEFAULT_FOLDS = 10
-DEFAULT_Y_MIN = 0.1  # 百分点：回归头 ŷ > 0.1%
-DEFAULT_RANK_MAX = 6  # 当天名次，1=最高；须 < 6
-DEFAULT_TOP_N = 10  # 过闸后按名次最多取 N；名次<6 时至多 5 只
+
+# ---- 四头独立选股协议（写死，不可配置）----
+HEAD_TOP_N = 6  # 每个头按各自排序信号取前 N 等权
 
 # ---- roll_gate-only regularization params (no live impact) ----
 ROLL_GATE_RIDGE_LAMBDA = 10.0  # stronger Ridge in short LB
@@ -215,7 +218,7 @@ def run_meta(doc: Mapping[str, Any], run_id: str) -> Dict[str, Any]:
     for key in ("lookback", "holdout", "folds", "ensembles"):
         if params.get(key) is not None:
             meta[key] = params[key]
-    for arm in ("oo", "tc"):
+    for arm in ("oo", "tc", "oo_rank", "tc_rank"):
         arm_doc = summary.get(arm) if isinstance(summary.get(arm), dict) else {}
         for key in ("hit_pct", "pick_hit_pct", "n", "pick_n"):
             meta[f"{arm}_{key}"] = arm_doc.get(key)
@@ -458,9 +461,6 @@ def _result_params(
     lookback: int,
     holdout: int,
     folds: int,
-    y_min: float,
-    rank_max: int,
-    top_n: int,
     arms: Mapping[str, str],
     ensembles: int = DEFAULT_ENSEMBLES,
 ) -> Dict[str, Any]:
@@ -468,12 +468,11 @@ def _result_params(
         "lookback": lookback,
         "holdout": holdout,
         "folds": folds,
-        "y_min": y_min,
-        "rank_max": rank_max,
-        "top_n": top_n,
         "ensembles": ensembles,
         "universe": "hs300",
         "embargo": 1,
+        # 选股协议写死：每头取前 6
+        "head_top_n": HEAD_TOP_N,
         "arms": {h: arms.get(h) for h in ("oo", "tc", "oo_rank", "tc_rank")},
         "oo_backend": _return_backend(arms.get("oo") or ""),
         "tc_backend": _return_backend(arms.get("tc") or ""),
@@ -790,20 +789,20 @@ def _fit_rank_model(
     }
 
 
-def _pick_gated_top_n(
+def _pick_head_top_n(
     day: dict,
     *,
     y_preds: Sequence[Any],
     rank_preds: Sequence[Any],
-    y_min: float,
-    rank_max: int = DEFAULT_RANK_MAX,
-    top_n: int = DEFAULT_TOP_N,
-    y_min_pct: Optional[float] = None,
+    mode: str,
+    top_n: int = HEAD_TOP_N,
 ) -> Dict[str, Any]:
-    """ŷ gate 后 + 当天名次 < rank_max，按名次最多取 top_n；等权，否则空闸。
+    """单头独立选股：按各自排序信号取前 ``top_n`` 等权。
 
-    y_min_pct: 若给 (0<pct<1)，每天按当天 ŷ 分布算 percentile 阈值替代绝对值 y_min。
-               例 pct=0.2 → 只取当天 ŷ top 20%。不传则走 y_min 绝对值。
+    ``mode="return"``（回归头 oo / tc）：排序信号 = ``ŷ_*``。
+    ``mode="rank"``（排序头 oo_rank / tc_rank）：排序信号 = 排序分。
+    名次 1 = 该头排序信号最高。返回结构与前端逐日表兼容：``y_hat`` 始终带回归 ŷ、
+    ``rank_score`` 始终带排序分，``rank`` 为该头排序信号下的名次。
     """
     codes = [str(c) for c in (day.get("codes") or [])]
     ys = list(day.get("ys") or [])
@@ -835,39 +834,16 @@ def _pick_gated_top_n(
             "pick_n": 0,
             "pick_hit_pct": None,
         }
-    rows.sort(key=lambda t: (-t[2], t[0]))
-    # 决定 y 阈值
-    if y_min_pct is not None and 0.0 < float(y_min_pct) < 1.0:
-        all_yhats = np.asarray([r[1] for r in rows], dtype=np.float64)
-        # top pct → 取 (1-pct)*100 分位
-        q = float(1.0 - float(y_min_pct))
-        y_thr = float(np.quantile(all_yhats, q))
-    else:
-        y_thr = float(y_min)
-    cap = max(1, int(rank_max))
-    k = max(1, int(top_n or DEFAULT_TOP_N))
+    is_return = mode == "return"
+    # 回归头按 ŷ 降序，排序头按排序分降序
+    sort_key = (lambda t: (-t[1], t[0])) if is_return else (lambda t: (-t[2], t[0]))
+    rows.sort(key=sort_key)
+    k = max(1, int(top_n or HEAD_TOP_N))
     ranked = [
         (i, code, y_hat, score, lab)
         for i, (code, y_hat, score, lab) in enumerate(rows, start=1)
     ]
-    passed = [
-        item for item in ranked if item[0] < cap and item[2] > y_thr
-    ]
-    if not passed:
-        rank, code, y_hat, score, _lab = ranked[0]
-        reason = "rank" if rank >= cap else "y_gate"
-        return {
-            "empty": True,
-            "reason": reason,
-            "code": code,
-            "y_hat": y_hat,
-            "rank_score": score,
-            "rank": rank,
-            "n_picks": 0,
-            "pick_hits": 0,
-            "pick_n": 0,
-            "pick_hit_pct": None,
-        }
+    passed = ranked
     picked = passed[:k]
     labs = [lab for _r, _c, _y, _s, lab in picked]
     mean_lab = sum(labs) / len(labs)
@@ -971,10 +947,6 @@ def run_roll_gate(
     lookback: int = DEFAULT_LOOKBACK,
     holdout: int = DEFAULT_HOLDOUT,
     folds: int = DEFAULT_FOLDS,
-    y_min: float = DEFAULT_Y_MIN,
-    rank_max: int = DEFAULT_RANK_MAX,
-    top_n: int = DEFAULT_TOP_N,
-    y_min_pct: Optional[float] = None,
     ensembles: int = DEFAULT_ENSEMBLES,
     arms: Optional[Mapping[str, str]] = None,
     progress_cb: ProgressCb = None,
@@ -986,7 +958,7 @@ def run_roll_gate(
     ``job_id`` 写入进度与 last，供 UI 区分「本轮」与上一轮落盘，避免运行中误读旧结果。
     股票池钉在沪深300，截面 μ/σ 也读这一套，不跟大池。
 
-    y_min_pct: 若给 (0<pct<1)，每天按当天 ŷ 分布算 percentile 阈值替代绝对值 y_min。
+    选股协议写死：四头各自取前 6（见 ``HEAD_TOP_N``）。
     """
     from core.universe.feature_sets import feature_set_scope
 
@@ -995,10 +967,6 @@ def run_roll_gate(
             lookback=lookback,
             holdout=holdout,
             folds=folds,
-            y_min=y_min,
-            rank_max=rank_max,
-            top_n=top_n,
-            y_min_pct=y_min_pct,
             ensembles=ensembles,
             arms=arms,
             progress_cb=progress_cb,
@@ -1012,10 +980,6 @@ def _run_roll_gate(
     lookback: int = DEFAULT_LOOKBACK,
     holdout: int = DEFAULT_HOLDOUT,
     folds: int = DEFAULT_FOLDS,
-    y_min: float = DEFAULT_Y_MIN,
-    rank_max: int = DEFAULT_RANK_MAX,
-    top_n: int = DEFAULT_TOP_N,
-    y_min_pct: Optional[float] = None,
     ensembles: int = DEFAULT_ENSEMBLES,
     arms: Optional[Mapping[str, str]] = None,
     progress_cb: ProgressCb = None,
@@ -1033,22 +997,6 @@ def _run_roll_gate(
     lb = max(300, min(int(BARS_DAILY_LOOKBACK), int(lookback or DEFAULT_LOOKBACK)))
     hold_n = max(1, min(10, int(holdout if holdout is not None else DEFAULT_HOLDOUT)))
     n_folds = max(1, min(30, int(folds if folds is not None else DEFAULT_FOLDS)))
-    try:
-        y_min = float(y_min if y_min is not None else DEFAULT_Y_MIN)
-    except (TypeError, ValueError):
-        y_min = float(DEFAULT_Y_MIN)
-    if y_min != y_min:  # NaN
-        y_min = float(DEFAULT_Y_MIN)
-    try:
-        rank_max = int(rank_max if rank_max is not None else DEFAULT_RANK_MAX)
-    except (TypeError, ValueError):
-        rank_max = int(DEFAULT_RANK_MAX)
-    rank_max = max(2, min(300, rank_max))
-    try:
-        top_n = int(top_n if top_n is not None else DEFAULT_TOP_N)
-    except (TypeError, ValueError):
-        top_n = int(DEFAULT_TOP_N)
-    top_n = max(1, min(100, top_n))
     run_id = str(job_id or "").strip() or None
     arms = _rebalance_arms(arms)
     bad_arms = unsupported_roll_arms(arms)
@@ -1058,9 +1006,6 @@ def _run_roll_gate(
             lookback=lb,
             holdout=hold_n,
             folds=n_folds,
-            y_min=y_min,
-            rank_max=rank_max,
-            top_n=top_n,
             arms=arms,
         )}
         if run_id:
@@ -1076,9 +1021,6 @@ def _run_roll_gate(
         lookback=lb,
         holdout=hold_n,
         folds=n_folds,
-        y_min=y_min,
-        rank_max=rank_max,
-        top_n=top_n,
         arms=arms,
         ensembles=ensembles,
     )
@@ -1248,6 +1190,8 @@ def _run_roll_gate(
                     "error": "fit_failed",
                     "oo": _arm_stats([]),
                     "tc": _arm_stats([]),
+                    "oo_rank": _arm_stats([]),
+                    "tc_rank": _arm_stats([]),
                 }
             )
             continue
@@ -1278,54 +1222,60 @@ def _run_roll_gate(
 
         _emit_sub("打分")
         oo_day_rows: List[dict] = []
+        oo_rank_day_rows: List[dict] = []
         tc_day_rows: List[dict] = []
+        tc_rank_day_rows: List[dict] = []
         for date in seg:
             od = oo_by.get(date)
             td = tc_fold_by.get(date)
             base = {"date": date, "fold": fi + 1}
             if od is None:
                 oo_day_rows.append({**base, "empty": True, "reason": "no_day"})
+                oo_rank_day_rows.append({**base, "empty": True, "reason": "no_day"})
             else:
                 xx = od.get("X")
                 names = list(od.get("names") or [])
                 n = int(xx.shape[0]) if isinstance(xx, np.ndarray) else 0
                 if n <= 0:
                     oo_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+                    oo_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                 else:
                     y_preds = _ensemble_predict_return((oo_models, oo_ws), head_arg="oo", x_arg=xx, names_arg=names, date_arg=date)
                     rk_preds = _ensemble_predict_rank((oo_rks, oo_rk_ws), day_arg=od)
-                    pick = _pick_gated_top_n(
-                        od,
-                        y_preds=y_preds,
-                        rank_preds=rk_preds,
-                        y_min=y_min,
-                        rank_max=rank_max,
-                        top_n=top_n,
-                        y_min_pct=y_min_pct,
-                    )
-                    oo_day_rows.append({**base, **pick})
+                    # oo 回归头：按 ŷ 排序、ŷ>0 取前 6
+                    oo_day_rows.append({
+                        **base,
+                        **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
+                    })
+                    # oo_rank 排序头：按排序分取前 6，不过 y 闸
+                    oo_rank_day_rows.append({
+                        **base,
+                        **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),
+                    })
 
             if td is None:
                 tc_day_rows.append({**base, "empty": True, "reason": "no_day"})
+                tc_rank_day_rows.append({**base, "empty": True, "reason": "no_day"})
             else:
                 xx = td.get("X")
                 names = list(td.get("names") or [])
                 n = int(xx.shape[0]) if isinstance(xx, np.ndarray) else 0
                 if n <= 0:
                     tc_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+                    tc_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                 else:
                     y_preds = _ensemble_predict_return((tc_models, tc_ws), head_arg="tc", x_arg=xx, names_arg=names, date_arg=date)
                     rk_preds = _ensemble_predict_rank((tc_rks, tc_rk_ws), day_arg=td)
-                    pick = _pick_gated_top_n(
-                        td,
-                        y_preds=y_preds,
-                        rank_preds=rk_preds,
-                        y_min=y_min,
-                        rank_max=rank_max,
-                        top_n=top_n,
-                        y_min_pct=y_min_pct,
-                    )
-                    tc_day_rows.append({**base, **pick})
+                    # τc 回归头：按 ŷ 排序、ŷ>0 取前 6
+                    tc_day_rows.append({
+                        **base,
+                        **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
+                    })
+                    # τc_rank 排序头：按排序分取前 6，不过 y 闸
+                    tc_rank_day_rows.append({
+                        **base,
+                        **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),
+                    })
 
         fold_pack = {
             "fold": fi + 1,
@@ -1340,6 +1290,8 @@ def _run_roll_gate(
             "elapsed_s": round(time.time() - t0, 1),
             "oo": _arm_stats(oo_day_rows),
             "tc": _arm_stats(tc_day_rows),
+            "oo_rank": _arm_stats(oo_rank_day_rows),
+            "tc_rank": _arm_stats(tc_rank_day_rows),
         }
         fold_rows.append(fold_pack)
         partial: Dict[str, Any] = {
@@ -1357,6 +1309,8 @@ def _run_roll_gate(
             "summary": {
                 "oo": _sum_arm(fold_rows, "oo"),
                 "tc": _sum_arm(fold_rows, "tc"),
+                "oo_rank": _sum_arm(fold_rows, "oo_rank"),
+                "tc_rank": _sum_arm(fold_rows, "tc_rank"),
             },
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -1388,6 +1342,8 @@ def _run_roll_gate(
             "summary": {
                 "oo": _sum_arm(fold_rows, "oo"),
                 "tc": _sum_arm(fold_rows, "tc"),
+                "oo_rank": _sum_arm(fold_rows, "oo_rank"),
+                "tc_rank": _sum_arm(fold_rows, "tc_rank"),
             },
         }
         if run_id:
@@ -1403,6 +1359,8 @@ def _run_roll_gate(
     summary = {
         "oo": _sum_arm(fold_rows, "oo"),
         "tc": _sum_arm(fold_rows, "tc"),
+        "oo_rank": _sum_arm(fold_rows, "oo_rank"),
+        "tc_rank": _sum_arm(fold_rows, "tc_rank"),
     }
     doc: Dict[str, Any] = {
         "success": True,
@@ -1438,9 +1396,6 @@ def start_roll_gate_job(
     lookback: int = DEFAULT_LOOKBACK,
     holdout: int = DEFAULT_HOLDOUT,
     folds: int = DEFAULT_FOLDS,
-    y_min: float = DEFAULT_Y_MIN,
-    rank_max: int = DEFAULT_RANK_MAX,
-    top_n: int = DEFAULT_TOP_N,
     ensembles: int = DEFAULT_ENSEMBLES,
     arms: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
@@ -1488,9 +1443,6 @@ def start_roll_gate_job(
                     "lookback": int(lookback),
                     "holdout": int(holdout),
                     "folds": int(folds),
-                    "y_min": float(y_min),
-                    "rank_max": int(rank_max),
-                    "top_n": int(top_n),
                     "ensembles": int(ensembles),
                     "arms": arm_snapshot,
                 },
@@ -1644,9 +1596,6 @@ def start_roll_gate_job(
                 lookback=lookback,
                 holdout=holdout,
                 folds=folds,
-                y_min=y_min,
-                rank_max=rank_max,
-                top_n=top_n,
                 ensembles=ensembles,
                 arms=arm_snapshot,
                 progress_cb=_pcb,

@@ -301,6 +301,8 @@ function coerceFuseThreshold(raw, fallback) {
 }
 
 const FUSE_PCT_DEFAULT = 0.1;
+/** 强档默认 0.5%；须高于入场，否则金额/名次双档塌缩 */
+const FUSE_STRONG_PCT_DEFAULT = 0.5;
 
 function clampLotAmount(raw, fallback) {
   let v = fallback;
@@ -361,9 +363,12 @@ export function fillPathMatrixForm(root, execution) {
   };
   const enterScore = pm.fuse_enter;
   const strongScore =
-    pm.fuse_strong != null ? pm.fuse_strong : enterScore;
+    pm.fuse_strong != null ? pm.fuse_strong : FUSE_STRONG_PCT_DEFAULT / 100;
   set("pm_fuse_enter", fuseScoreToPct(enterScore));
-  set("pm_fuse_strong", fuseScoreToPct(strongScore));
+  set(
+    "pm_fuse_strong",
+    fuseScoreToPct(strongScore, FUSE_STRONG_PCT_DEFAULT),
+  );
   // y_*>0：只看 ŷ_oo / ŷ_τc；旧 y_τc_gt0 并入
   set(
     "pm_y_oo_gt0",
@@ -438,7 +443,8 @@ export function collectPathMatrixForm(root) {
     numFirst(["pm_fuse_enter"], FUSE_PCT_DEFAULT)
   );
   let strong = fusePctToScore(
-    numFirst(["pm_fuse_strong"], FUSE_PCT_DEFAULT)
+    numFirst(["pm_fuse_strong"], FUSE_STRONG_PCT_DEFAULT),
+    FUSE_STRONG_PCT_DEFAULT,
   );
   if (strong < enter) strong = enter;
   const chk = (name, fallback = true) => {

@@ -116,7 +116,7 @@ class TestT3WeightMode(unittest.TestCase):
         self.assertFalse(hasattr(body, "fusion_w_trade"))
         self.assertFalse(hasattr(body, "fusion_w_nowcast"))
         self.assertEqual(body.fuse_enter, 0.001)
-        self.assertEqual(body.fuse_strong, 0.001)
+        self.assertEqual(body.fuse_strong, 0.005)
         self.assertEqual(body.fill_clock, "09:30")
         self.assertEqual(body.lot_base_amount, 10000)
         self.assertEqual(body.lot_strong_amount, 20000)

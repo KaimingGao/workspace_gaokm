@@ -358,6 +358,20 @@ def quant_roll_gate_progress() -> Dict[str, Any]:
                     }
                     if isinstance(f.get("tc"), dict)
                     else f.get("tc"),
+                    "oo_rank": {
+                        k: v
+                        for k, v in (f.get("oo_rank") or {}).items()
+                        if k != "days"
+                    }
+                    if isinstance(f.get("oo_rank"), dict)
+                    else f.get("oo_rank"),
+                    "tc_rank": {
+                        k: v
+                        for k, v in (f.get("tc_rank") or {}).items()
+                        if k != "days"
+                    }
+                    if isinstance(f.get("tc_rank"), dict)
+                    else f.get("tc_rank"),
                 }
                 for f in (partial.get("folds") or [])
                 if isinstance(f, dict)

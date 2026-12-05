@@ -6,7 +6,7 @@ import {
   jobTimings,
 } from "./cluster_job_ui.js";
 
-/** 回测中心 · 滚动回测（沪深300 walk-forward，ŷ>0.1% ∧ 名次<6，不写模型） */
+/** 回测中心 · 滚动回测（沪深300 walk-forward，四头各自取 top6，不写模型） */
 export function installRollGateUi(q) {
   const { on, apiFetch, escapeHtml } = q;
   const chip = document.getElementById("quant-rg-chip");
@@ -17,13 +17,20 @@ export function installRollGateUi(q) {
   const progressEl = document.getElementById("quant-rg-progress");
   const windowEl = document.getElementById("quant-rg-window");
   const armsBadgeEl = document.getElementById("quant-rg-arms-badge");
-  const foldHost = document.getElementById("quant-rg-fold-table");
   const foldChart = document.getElementById("quant-rg-fold-chart");
+  const foldBlock = foldChart && foldChart.closest(".quant-rg-fold-block");
   const dayHost = document.getElementById("quant-rg-day-table");
   const dayStrip = document.getElementById("quant-rg-day-strip");
   const daysHint = document.getElementById("quant-rg-days-hint");
   const section = document.getElementById("quant-section-roll-gate");
   const ARM_HEADS = ["oo", "tc", "oo_rank", "tc_rank"];
+  // 四头独立评测：key=summary/fold 字段名，id=DOM id 前缀，label=展示名
+  const KPI_HEADS = [
+    { key: "oo", id: "oo", label: "oo" },
+    { key: "tc", id: "tc", label: "τc" },
+    { key: "oo_rank", id: "oo-rank", label: "oo_rank" },
+    { key: "tc_rank", id: "tc-rank", label: "τc_rank" },
+  ];
   const lookbackEl = document.getElementById("quant-rg-lookback");
   const holdoutEl = document.getElementById("quant-rg-holdout");
   const foldsEl = document.getElementById("quant-rg-folds");
@@ -108,8 +115,11 @@ export function installRollGateUi(q) {
   }
 
   function setStatus(state, shortLabel, detail) {
-    setProStatusChip(chip, state, shortLabel);
-    msgEl.textContent = detail || shortLabel || "";
+    const label = String(shortLabel || "").trim();
+    setProStatusChip(chip, state, label);
+    // 无文案时整颗 chip 隐藏，避免 busy 的 ::before 闪点残留
+    if (chip) chip.hidden = !label;
+    msgEl.textContent = state === "busy" ? "" : detail || label || "";
   }
 
   /** 四头臂徽标：结果显示当次快照，无结果时预览滚动回测下拉。 */
@@ -429,7 +439,11 @@ export function installRollGateUi(q) {
         step: 5,
       };
     }
-    if (/拟合|fit|lambdarank|ridge|lightgbm|lgb/i.test(msg)) {
+    // 后端子步多为「fold N/M [i/k] τc LambdaMART 段1/1」，无「拟合」字样；
+    // LambdaMART 不含 lambdarank/lgb 子串，必须单独识别，否则会把整段 job.message 当 label。
+    if (
+      /拟合|fit|lambdarank|lambdamart|ridge|lightgbm|lgb|名次/i.test(msg)
+    ) {
       let label = "拟合";
       let step = 1;
       if (/OO\s*LightGBM|oo\s*lightgbm|OO\s*LGB|oo\s*lgb/i.test(msg)) {
@@ -572,12 +586,18 @@ export function installRollGateUi(q) {
     }
 
     const hint =
+      phase.stage === "prep" ? "准备阶段：拉沪深300日线并建面板" : "";
+    // 进度头只保留 F 芯片 + 短阶段名；不回显「fold N/M [i/k] …」整段 job.message
+    const headLabel =
       phase.stage === "fit"
-        ? "单折按调仓当前臂重训四头；心跳在刷新即未卡死"
-        : phase.stage === "prep"
-          ? "准备阶段：拉沪深300日线并建面板"
-          : "";
-    const detail = msg && msg !== phase.label ? msg : "";
+        ? "拟合"
+        : phase.stage === "score"
+          ? "打分"
+          : phase.stage === "prep" || phase.stage === "queue"
+            ? phase.label
+            : phase.stage === "done"
+              ? "完成"
+              : "";
     progressEl.hidden = false;
     progressEl.classList.toggle("is-prep", cur <= 0 || phase.stage === "prep");
     progressEl.classList.toggle("is-fit", phase.stage === "fit");
@@ -585,7 +605,7 @@ export function installRollGateUi(q) {
     progressEl.innerHTML = `
       <div class="quant-bars-progress-head quant-rg-progress-head">
         <span class="quant-bars-progress-phase">${escapeHtml(phase.chip)}</span>
-        <span class="quant-rg-progress-label">${escapeHtml(phase.label)}${
+        <span class="quant-rg-progress-label">${escapeHtml(headLabel)}${
           longFit ? '<span class="quant-rg-pulse" aria-hidden="true"></span>' : ""
         }</span>
         <span class="quant-bars-progress-pct">${pct.toFixed(0)}%</span>
@@ -598,11 +618,6 @@ export function installRollGateUi(q) {
       ${
         hint
           ? `<div class="quant-bars-progress-hint quant-rg-progress-hint">${escapeHtml(hint)}</div>`
-          : ""
-      }
-      ${
-        detail
-          ? `<div class="quant-bars-progress-msg quant-rg-progress-msg">${escapeHtml(detail)}</div>`
           : ""
       }`;
   }
@@ -651,42 +666,9 @@ export function installRollGateUi(q) {
     return "按笔命中率：每只入选股票每日计一笔，该股收益>0 记命中；空仓日不计分母";
   }
 
-  function fmtEmpty(arm) {
-    if (!arm) return "—";
-    const empty = Number(arm.empty) || 0;
-    const total =
-      Number(arm.total_days) || empty + (Number(arm.n) || 0);
-    if (!total) return "—";
-    return `${empty}/${total}`;
-  }
-
-  function fmtEmptySub(arm) {
-    if (!arm) return "不计胜率分母";
-    const empty = Number(arm.empty) || 0;
-    const total =
-      Number(arm.total_days) || empty + (Number(arm.n) || 0);
-    if (!total) return "不计胜率分母";
-    return `${((100 * empty) / total).toFixed(0)}% 决策日空闸`;
-  }
-
-  function fmtRet(arm) {
-    if (!arm || arm.mean_ret == null) return "—";
-    const v = Number(arm.mean_ret);
-    if (!Number.isFinite(v)) return "—";
-    const sign = v > 0 ? "+" : "";
-    return `${sign}${v.toFixed(3)}%`;
-  }
-
   function hitTone(pct) {
     if (pct == null || !Number.isFinite(Number(pct))) return "";
     return Number(pct) >= 50 ? "is-ok" : "is-danger";
-  }
-
-  function retTone(v) {
-    if (v == null || !Number.isFinite(Number(v))) return "";
-    if (Number(v) > 1e-12) return "is-up";
-    if (Number(v) < -1e-12) return "is-down";
-    return "";
   }
 
   function setMeter(id, pct, tone) {
@@ -756,66 +738,30 @@ export function installRollGateUi(q) {
 
   function paintKpis(doc) {
     const sum = doc && doc.summary ? doc.summary : null;
-    const oo = sum && sum.oo ? sum.oo : null;
-    const tc = sum && sum.tc ? sum.tc : null;
-
-    setKpi(
-      "quant-rg-kpi-oo-hit",
-      fmtHit(oo),
-      fmtHitSub(oo),
-      hitTone(oo?.hit_pct),
-      { title: hitTitle(oo) }
-    );
-    setMeter("quant-rg-meter-oo", oo?.hit_pct, hitTone(oo?.hit_pct));
-    setKpi(
-      "quant-rg-kpi-oo-pick-hit",
-      fmtPickPct(oo),
-      fmtPickSub(oo),
-      hitTone(oo?.pick_hit_pct),
-      { title: pickTitle() }
-    );
-    setMeter(
-      "quant-rg-meter-pick-oo",
-      oo?.pick_hit_pct,
-      hitTone(oo?.pick_hit_pct)
-    );
-    setKpi("quant-rg-kpi-oo-empty", fmtEmpty(oo), fmtEmptySub(oo));
-    setKpi(
-      "quant-rg-kpi-oo-ret",
-      fmtRet(oo),
-      "open→open",
-      retTone(oo?.mean_ret),
-      { signed: true }
-    );
-
-    setKpi(
-      "quant-rg-kpi-tc-hit",
-      fmtHit(tc),
-      fmtHitSub(tc),
-      hitTone(tc?.hit_pct),
-      { title: hitTitle(tc) }
-    );
-    setMeter("quant-rg-meter-tc", tc?.hit_pct, hitTone(tc?.hit_pct));
-    setKpi(
-      "quant-rg-kpi-tc-pick-hit",
-      fmtPickPct(tc),
-      fmtPickSub(tc),
-      hitTone(tc?.pick_hit_pct),
-      { title: pickTitle() }
-    );
-    setMeter(
-      "quant-rg-meter-pick-tc",
-      tc?.pick_hit_pct,
-      hitTone(tc?.pick_hit_pct)
-    );
-    setKpi("quant-rg-kpi-tc-empty", fmtEmpty(tc), fmtEmptySub(tc));
-    setKpi(
-      "quant-rg-kpi-tc-ret",
-      fmtRet(tc),
-      "τ→close",
-      retTone(tc?.mean_ret),
-      { signed: true }
-    );
+    for (const head of KPI_HEADS) {
+      const arm = sum && sum[head.key] ? sum[head.key] : null;
+      const id = head.id;
+      setKpi(
+        `quant-rg-kpi-${id}-hit`,
+        fmtHit(arm),
+        fmtHitSub(arm),
+        hitTone(arm?.hit_pct),
+        { title: hitTitle(arm) }
+      );
+      setMeter(`quant-rg-meter-${id}`, arm?.hit_pct, hitTone(arm?.hit_pct));
+      setKpi(
+        `quant-rg-kpi-${id}-pick-hit`,
+        fmtPickPct(arm),
+        fmtPickSub(arm),
+        hitTone(arm?.pick_hit_pct),
+        { title: pickTitle() }
+      );
+      setMeter(
+        `quant-rg-meter-pick-${id}`,
+        arm?.pick_hit_pct,
+        hitTone(arm?.pick_hit_pct)
+      );
+    }
     paintWindow(doc);
     paintArmsBadge(doc);
   }
@@ -828,112 +774,42 @@ export function installRollGateUi(q) {
     return `<span class="quant-rg-hitbar ${tone || ""}"><span class="quant-rg-hitbar-fill" style="width:${w}%"></span><span class="quant-rg-hitbar-base" title="50%"></span></span>`;
   }
 
-  function armCell(arm, key) {
-    if (!arm) return "—";
-    if (key === "hit") {
-      if (arm.hit_pct == null || !arm.n) return "—";
-      const tone = hitTone(arm.hit_pct);
-      return `<div class="quant-rg-hitcell">${hitBar(arm.hit_pct, tone)}<div class="quant-rg-hitcell-txt"><span class="${tone}">${escapeHtml(
-        fmtHit(arm)
-      )}</span> <span class="muted">${escapeHtml(fmtHitSub(arm))}</span></div></div>`;
-    }
-    if (key === "empty") return escapeHtml(fmtEmpty(arm));
-    if (key === "ret") {
-      const tone = retTone(arm.mean_ret);
-      return `<span class="${tone}">${escapeHtml(fmtRet(arm))}</span>`;
-    }
-    return "—";
-  }
-
   function paintFoldChart(doc) {
     if (!foldChart) return;
     const folds = Array.isArray(doc?.folds) ? doc.folds : [];
     if (!folds.length) {
       foldChart.innerHTML = "";
       foldChart.hidden = true;
+      if (foldBlock) foldBlock.hidden = true;
       return;
     }
+    if (foldBlock) foldBlock.hidden = false;
     foldChart.hidden = false;
     const rows = folds
       .map((f) => {
-        const oo = f.oo && typeof f.oo === "object" ? f.oo : null;
-        const tc = f.tc && typeof f.tc === "object" ? f.tc : null;
-        const ooPct = oo?.hit_pct;
-        const tcPct = tc?.hit_pct;
         const win =
           f.eval_start && f.eval_end
             ? `${String(f.eval_start).slice(5)}–${String(f.eval_end).slice(5)}`
             : "";
+        const bars = KPI_HEADS.map((h) => {
+          const arm = f[h.key] && typeof f[h.key] === "object" ? f[h.key] : null;
+          const pct = arm?.hit_pct;
+          return `<div class="quant-rg-fold-barline" title="${escapeHtml(
+            `${h.label} ${fmtHit(arm)}`
+          )}">
+              <span class="quant-rg-fold-arm">${escapeHtml(h.label)}</span>
+              ${hitBar(pct, hitTone(pct))}
+              <span class="quant-rg-fold-pct ${hitTone(pct)}">${escapeHtml(fmtHit(arm))}</span>
+            </div>`;
+        }).join("");
         return `<div class="quant-rg-fold-row">
           <div class="quant-rg-fold-lab">F${escapeHtml(String(f.fold ?? ""))}<span class="muted">${escapeHtml(win)}</span></div>
-          <div class="quant-rg-fold-bars">
-            <div class="quant-rg-fold-barline" title="oo ${escapeHtml(fmtHit(oo))}">
-              <span class="quant-rg-fold-arm">oo</span>
-              ${hitBar(ooPct, hitTone(ooPct))}
-              <span class="quant-rg-fold-pct ${hitTone(ooPct)}">${escapeHtml(fmtHit(oo))}</span>
-            </div>
-            <div class="quant-rg-fold-barline" title="τc ${escapeHtml(fmtHit(tc))}">
-              <span class="quant-rg-fold-arm">τc</span>
-              ${hitBar(tcPct, hitTone(tcPct))}
-              <span class="quant-rg-fold-pct ${hitTone(tcPct)}">${escapeHtml(fmtHit(tc))}</span>
-            </div>
-          </div>
+          <div class="quant-rg-fold-bars">${bars}</div>
         </div>`;
       })
       .join("");
     foldChart.innerHTML = rows;
   }
-
-  function paintFoldTable(doc) {
-    if (!foldHost) return;
-    paintFoldChart(doc);
-    const folds = Array.isArray(doc?.folds) ? doc.folds : [];
-    if (!folds.length) {
-      foldHost.innerHTML =
-        '<p class="quant-empty muted">尚未跑折。点「运行」按当前 Holdout 与验证轮数启动沪深300 walk-forward。</p>';
-      return;
-    }
-    const rows = folds
-      .map((f) => {
-        const win =
-          f.eval_start && f.eval_end
-            ? `${f.eval_start}→${f.eval_end}`
-            : "—";
-        const oo = f.oo && typeof f.oo === "object" ? f.oo : null;
-        const tc = f.tc && typeof f.tc === "object" ? f.tc : null;
-        const err = f.ok === false ? String(f.error || "fail") : "";
-        return `<tr>
-          <td class="quant-rg-fold-idx">F${escapeHtml(String(f.fold ?? ""))}${err ? ` <span class="muted">${escapeHtml(err)}</span>` : ""}</td>
-          <td class="quant-rg-fold-win">${escapeHtml(win)}</td>
-          <td>${armCell(oo, "hit")}</td>
-          <td>${armCell(oo, "empty")}</td>
-          <td>${armCell(oo, "ret")}</td>
-          <td>${armCell(tc, "hit")}</td>
-          <td>${armCell(tc, "empty")}</td>
-          <td>${armCell(tc, "ret")}</td>
-        </tr>`;
-      })
-      .join("");
-    foldHost.innerHTML = `<table class="quant-weight-table quant-rg-fold-table">
-      <thead><tr>
-        <th>折</th><th>评测窗</th>
-        <th>oo 胜率</th><th>oo 空/闸</th><th>oo 日均</th>
-        <th>τc 胜率</th><th>τc 空/闸</th><th>τc 日均</th>
-      </tr></thead>
-      <tbody>${rows}</tbody>
-    </table>`;
-  }
-
-  const DAY_REASON_LABEL = {
-    ok: "—",
-    empty: "空闸",
-    y_gate: "ŷ 门槛",
-    rank: "名次",
-    rank_score: "相对分",
-    no_day: "无截面",
-    bad_day: "截面坏",
-    no_rows: "无有效行",
-  };
 
   function dayOutcome(row) {
     if (!row) return { kind: "empty", label: "空闸", reason: "empty" };
@@ -945,14 +821,6 @@ export function installRollGateUi(q) {
     return { kind: "miss", label: "负", reason: "" };
   }
 
-  function dayNote(row) {
-    const out = dayOutcome(row);
-    if (out.kind !== "empty") return "—";
-    const reason = out.reason || "empty";
-    if (reason === "empty") return "—";
-    return DAY_REASON_LABEL[reason] || reason;
-  }
-
   function fmtDayDate(raw) {
     const s = String(raw || "");
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(5, 10);
@@ -962,13 +830,6 @@ export function installRollGateUi(q) {
   function fmtDayY(v) {
     if (v == null || !Number.isFinite(Number(v))) return "—";
     return Number(v).toFixed(3);
-  }
-
-  function fmtDayLabel(v, empty) {
-    if (empty || v == null || !Number.isFinite(Number(v))) return "—";
-    const n = Number(v);
-    const sign = n > 0 ? "+" : "";
-    return `${sign}${n.toFixed(3)}%`;
   }
 
   function collectDays(doc, arm) {
@@ -1077,8 +938,6 @@ export function installRollGateUi(q) {
             : String(d.code || "");
         const y = fmtDayY(d.y_hat);
         const rank = fmtDayY(d.rank_score);
-        const lab = fmtDayLabel(d.label, empty);
-        const note = dayNote(d);
         const rowCls = [
           out.kind === "hit"
             ? "is-hit"
@@ -1100,18 +959,12 @@ export function installRollGateUi(q) {
           <td class="quant-rg-day-code" title="${escapeHtml(codeTitle)}">${escapeHtml(code)}</td>
           <td class="num quant-rg-day-y">${escapeHtml(y)}</td>
           <td class="num quant-rg-day-rank" title="Rank 预估值">${escapeHtml(rank)}</td>
-          <td class="num quant-rg-day-ret ${retTone(
-            empty ? null : d.label
-          )}">${escapeHtml(lab)}</td>
-          <td class="quant-rg-day-note"><span class="quant-rg-note">${escapeHtml(
-            note
-          )}</span></td>
         </tr>`;
       })
       .join("");
     dayHost.innerHTML = `<table class="quant-weight-table quant-rg-day-table">
       <thead><tr>
-        <th>折</th><th>日期</th><th>结果</th><th>代码</th><th title="Y 预估值">ŷ</th><th title="Rank 预估值">Rank</th><th>收益</th><th>备注</th>
+        <th>折</th><th>日期</th><th>结果</th><th>代码</th><th title="Y 预估值">ŷ</th><th title="Rank 预估值">Rank</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
@@ -1134,7 +987,7 @@ export function installRollGateUi(q) {
       if (!fromPartial) {
         lastDoc = null;
         paintKpis(null);
-        paintFoldTable(null);
+        paintFoldChart(null);
         paintDayTable(null);
         paintRan(null);
       }
@@ -1183,7 +1036,7 @@ export function installRollGateUi(q) {
     }
     lastDoc = doc;
     paintKpis(doc);
-    paintFoldTable(doc);
+    paintFoldChart(doc);
     paintDayTable(doc);
     paintRan(doc, { keep: fromPartial && !ranIso(doc) });
   }
@@ -1276,19 +1129,10 @@ export function installRollGateUi(q) {
       }
 
       if (status === "running") {
-        const msg = String(
-          job?.message || prog?.progress?.message || "运行中…"
-        );
-        const fold = Number(job?.current || prog?.progress?.fold || 0);
-        const folds = Number(job?.total || prog?.progress?.folds || 10);
         setBusy(true);
-        setStatus(
-          "busy",
-          folds ? `fold ${fold}/${folds}` : "运行中",
-          msg
-        );
+        setStatus("busy", "运行中", "");
         if (isJobHeartbeatStale(job, 180)) {
-          setStatus("warn", "心跳慢", msg || "任务可能仍在拟合…");
+          setStatus("warn", "心跳慢", "任务可能仍在拟合…");
         }
         // 子进程运行时 Web 内存可能还没有折表（partial 为空）；每折落盘的
         // last 只要 job_id 对得上就画，保证折表与汇总自动更新。
@@ -1377,7 +1221,7 @@ export function installRollGateUi(q) {
       const status = String(job?.status || "");
       if (status === "running") {
         setBusy(true);
-        setStatus("busy", "运行中", String(job?.message || "恢复进度…"));
+        setStatus("busy", "运行中", "");
         paintProgress(job);
         startPoll();
         const partial = prog?.progress?.partial;
@@ -1407,7 +1251,7 @@ export function installRollGateUi(q) {
         setStatus(
           "idle",
           "未跑",
-          "Walk-forward · ŷ>0.1% ∧ rank<6"
+          "Walk-forward · 四头各自取 top6"
         );
       }
       return last;
@@ -1433,9 +1277,9 @@ export function installRollGateUi(q) {
     lastDoc = null;
     pinnedRunId = "";
     paintKpis(null);
-    paintFoldTable(null);
+    paintFoldChart(null);
     paintDayTable(null);
-    setStatus("busy", "启动中", "入队沪深300 walk-forward…");
+    setStatus("busy", "运行中", "");
     paintProgress({
       status: "running",
       pct: 0,
@@ -1462,11 +1306,7 @@ export function installRollGateUi(q) {
         );
         return null;
       }
-      if (data.reused) {
-        setStatus("busy", "已有任务", "复用运行中的滚动回测");
-      } else {
-        setStatus("busy", `fold 0/${params.folds}`, "拉沪深300日线…");
-      }
+      setStatus("busy", "运行中", "");
       startPoll();
       return data;
     } catch (err) {
@@ -1557,7 +1397,7 @@ export function installRollGateUi(q) {
     tab.addEventListener("click", (e) => {
       e.preventDefault();
       const arm = String(tab.getAttribute("data-arm") || "oo");
-      dayArm = arm === "tc" ? "tc" : "oo";
+      dayArm = KPI_HEADS.some((h) => h.key === arm) ? arm : "oo";
       document.querySelectorAll(".quant-rg-day-tab").forEach((t) => {
         const onTab = t === tab;
         t.classList.toggle("is-active", onTab);

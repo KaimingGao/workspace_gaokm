@@ -2041,7 +2041,7 @@ class TestPathMatrix(unittest.TestCase):
         self.assertNotIn("fusion_w_trade", lots)
         self.assertNotIn("fusion_w_nowcast", lots)
         self.assertAlmostEqual(float(lots.get("fuse_enter")), 0.001)
-        self.assertAlmostEqual(float(lots.get("fuse_strong")), 0.001)
+        self.assertAlmostEqual(float(lots.get("fuse_strong")), 0.005)
         self.assertNotIn("fuse_high", lots)
         self.assertNotIn("rank_exit", lots)
         self.assertNotIn("lot_reduce", lots)

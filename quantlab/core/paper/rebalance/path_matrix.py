@@ -25,7 +25,8 @@ DEFAULT_PATH_MATRIX: Dict[str, Any] = {
     "enabled": True,
     "mode": "rank_lots",
     "fuse_enter": 0.001,
-    "fuse_strong": 0.001,
+    # 高于 fuse_enter，保留入场金额档与名次≤6；相等则双档塌缩
+    "fuse_strong": 0.005,
     "cash_floor": 0.0,
     "holdings_mv_cap": 150_000.0,
     "fusion_w_oo": 0.6,
@@ -198,7 +199,7 @@ def get_path_matrix_cfg(
         out.pop(_dead_rank, None)
 
     enter = _pick_fuse_threshold(raw, out, "fuse_enter", 0.001)
-    strong = _pick_fuse_threshold(raw, out, "fuse_strong", 0.001)
+    strong = _pick_fuse_threshold(raw, out, "fuse_strong", 0.005)
     enter = max(0.0, min(_normalize_fuse_threshold(float(enter)), 10.0))
     strong = max(0.0, min(_normalize_fuse_threshold(float(strong)), 10.0))
     if strong < enter:

@@ -76,7 +76,7 @@
               <div class="yhat-tf-param-group" role="group" aria-label="强档">
                 <div class="yhat-tf-param-label">强档</div>
                 <div class="yhat-tf-param-fields">
-                  <label class="quant-inline-num" title="过这条 fuse 改买强档金额，并改看强档 rank。低于入场时会抬到入场。"><span>fuse %</span><input data-bt-field="fuse_strong_pct" type="number" min="0" max="10" step="0.01" value="0.10" inputmode="decimal" /></label>
+                  <label class="quant-inline-num" title="过这条 fuse 改买强档金额，并改看强档 rank。低于入场时会抬到入场。默认 0.5%，须高于入场。"><span>fuse %</span><input data-bt-field="fuse_strong_pct" type="number" min="0" max="10" step="0.01" value="0.50" inputmode="decimal" /></label>
                   <label class="quant-inline-num" title="过强档后，max(oo_rank, τc_rank) 须小于等于本值。默认 12。清空后这道闸关掉。"><span>名次</span><input data-bt-field="oo_rank_strong_max" type="number" min="2" max="5000" step="1" value="12" inputmode="numeric" /></label>
                   <label class="quant-inline-num" title="过强档后的买入金额。少于入场金额时会抬到入场。"><span>金额</span><input data-bt-field="lot_strong_amount" type="number" min="1000" max="1000000" step="1000" value="20000" inputmode="numeric" /></label>
                 </div>
@@ -165,7 +165,7 @@
       </summary>
     <div class="dashboard-card quant-pro-card quant-rg-card">
       <div class="dashboard-card-head quant-pro-card-head quant-card-head--tools">
-        <div id="quant-rg-strip" class="quant-desk-status-strip quant-bars-desk-status quant-card-head-status" aria-live="polite">
+        <div id="quant-rg-strip" class="quant-desk-status-strip quant-bars-desk-status quant-rg-status" aria-live="polite">
           <span id="quant-rg-chip" class="quant-pro-status-chip" data-state="idle">—</span>
           <span id="quant-rg-msg" class="quant-desk-status-msg">加载上次结果…</span>
         </div>
@@ -176,8 +176,7 @@
               <p>
                 定长 lookback <strong>300</strong> 交易日训练；每折 Holdout <strong>1–10</strong> 日、连续验证 <strong>1–30</strong> 轮（默认 <strong>1 × 10</strong>）；
                 每折 embargo=1 后重训（非冻当前 research 权重）。四头臂由滚动回测下拉独立组合，仅本次任务生效，不写研究枢纽全局臂；每折按所选模型重训。宇宙 = <strong>当前沪深300成分固定池</strong>，贯穿全部训练与评测日期；τc 特征仅按折内训练期筛选。
-                oo：<code>ŷ_oo &gt; 0.1%</code> ∧ 当天名次 <strong>&lt; 6</strong>（1=排序分最高），入选等权；
-                τc：开盘钟 <code>ŷ_τc &gt; 0.1%</code> ∧ 当天名次 <strong>&lt; 6</strong>，入选等权。
+                四头各自独立评测：<code>oo / τc</code> 回归头按 <code>ŷ_*</code> 取排序信号前 <strong>6</strong> 等权；<code>oo_rank / τc_rank</code> 排序头按排序分取前 <strong>6</strong> 等权。1=该头排序信号最高。
                 基线 50%。
               </p>
             </div>
@@ -209,7 +208,7 @@
               <span class="quant-rg-k">EN</span><input id="quant-rg-ensembles" class="quant-rg-input" type="number" min="1" max="3" step="1" value="1" inputmode="numeric" aria-label="Ensemble 模型数" />
             </label>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
-            <span class="quant-rg-kv" title="回归头 ŷ&gt;0.1%，排序头当天名次&lt;6（1=最高），入选等权"><span class="quant-rg-v">ŷ&gt;0.1% ∧ rank&lt;6</span></span>
+            <span class="quant-rg-kv" title="回归头 oo/τc：按 ŷ_* 取前 6；排序头 oo_rank/τc_rank：按排序分取前 6"><span class="quant-rg-v">top 6</span></span>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
             <span class="quant-rg-kv" title="宇宙：当前沪深300成分固定池，贯穿全部历史窗口，不用大池"><span class="quant-rg-v">沪深300</span></span>
           </div>
@@ -219,7 +218,7 @@
             </button>
             <div id="quant-rg-ran-menu" class="quant-rg-ran-menu" role="listbox" hidden></div>
           </div>
-          <button type="button" id="quant-rg-run" class="dialog-btn primary" title="当前沪深300固定池 walk-forward：ŷ&gt;0.1% ∧ 名次&lt;6 等权（后台）">运行</button>
+          <button type="button" id="quant-rg-run" class="dialog-btn primary" title="当前沪深300固定池 walk-forward：四头各自取 top6 等权（后台）">运行</button>
         </div>
       </div>
       <div class="quant-pro-card-body quant-rg-body">
@@ -232,7 +231,7 @@
           <div class="quant-rg-arm" data-arm="oo">
             <div class="quant-rg-arm-head">
               <span class="quant-rg-arm-tag">oo</span>
-              <span class="quant-rg-arm-meta">open→open · ŷ_oo&gt;0.1% ∧ 名次&lt;6</span>
+              <span class="quant-rg-arm-meta">open→open · 回归：ŷ_oo 取 top6</span>
             </div>
             <div class="quant-rg-arm-kpis">
               <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="oo-hit">
@@ -247,22 +246,12 @@
                 <div class="quant-rg-meter" id="quant-rg-meter-pick-oo" aria-hidden="true"><span class="quant-rg-meter-fill"></span><span class="quant-rg-meter-base" title="50% 基线"></span></div>
                 <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-oo-pick-hit-sub">vs 50% 基线</div>
               </div>
-              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="oo-empty">
-                <div class="dashboard-kpi-label quant-pro-kpi-label">空/闸</div>
-                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-oo-empty">—</div>
-                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-oo-empty-sub">不计胜率分母</div>
-              </div>
-              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty is-signed" data-rg="oo-ret">
-                <div class="dashboard-kpi-label quant-pro-kpi-label">日均 label</div>
-                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-oo-ret">—</div>
-                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-oo-ret-sub">open→open</div>
-              </div>
             </div>
           </div>
           <div class="quant-rg-arm" data-arm="tc">
             <div class="quant-rg-arm-head">
               <span class="quant-rg-arm-tag">τc</span>
-              <span class="quant-rg-arm-meta">τ→close · ŷ_τc&gt;0.1% ∧ 名次&lt;6</span>
+              <span class="quant-rg-arm-meta">τ→close · 回归：ŷ_τc 取 top6</span>
             </div>
             <div class="quant-rg-arm-kpis">
               <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="tc-hit">
@@ -277,23 +266,52 @@
                 <div class="quant-rg-meter" id="quant-rg-meter-pick-tc" aria-hidden="true"><span class="quant-rg-meter-fill"></span><span class="quant-rg-meter-base" title="50% 基线"></span></div>
                 <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-tc-pick-hit-sub">vs 50% 基线</div>
               </div>
-              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="tc-empty">
-                <div class="dashboard-kpi-label quant-pro-kpi-label">空/闸</div>
-                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-tc-empty">—</div>
-                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-tc-empty-sub">不计胜率分母</div>
+            </div>
+          </div>
+          <div class="quant-rg-arm" data-arm="oo_rank">
+            <div class="quant-rg-arm-head">
+              <span class="quant-rg-arm-tag">oo_rank</span>
+              <span class="quant-rg-arm-meta">open→open · 排序：top6</span>
+            </div>
+            <div class="quant-rg-arm-kpis">
+              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="oo-rank-hit">
+                <div class="dashboard-kpi-label quant-pro-kpi-label" title="有仓胜率：有仓日等权组合收益&gt;0 的交易日占比">有仓胜率</div>
+                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-oo-rank-hit">—</div>
+                <div class="quant-rg-meter" id="quant-rg-meter-oo-rank" aria-hidden="true"><span class="quant-rg-meter-fill"></span><span class="quant-rg-meter-base" title="50% 基线"></span></div>
+                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-oo-rank-hit-sub">vs 50% 基线</div>
               </div>
-              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty is-signed" data-rg="tc-ret">
-                <div class="dashboard-kpi-label quant-pro-kpi-label">日均 label</div>
-                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-tc-ret">—</div>
-                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-tc-ret-sub">τ→close</div>
+              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="oo-rank-pick-hit">
+                <div class="dashboard-kpi-label quant-pro-kpi-label" title="按笔命中率：每只入选股票每日计一笔，该股收益&gt;0 记命中；空仓日不计分母">按笔命中</div>
+                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-oo-rank-pick-hit">—</div>
+                <div class="quant-rg-meter" id="quant-rg-meter-pick-oo-rank" aria-hidden="true"><span class="quant-rg-meter-fill"></span><span class="quant-rg-meter-base" title="50% 基线"></span></div>
+                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-oo-rank-pick-hit-sub">vs 50% 基线</div>
+              </div>
+            </div>
+          </div>
+          <div class="quant-rg-arm" data-arm="tc_rank">
+            <div class="quant-rg-arm-head">
+              <span class="quant-rg-arm-tag">τc_rank</span>
+              <span class="quant-rg-arm-meta">τ→close · 排序：top6</span>
+            </div>
+            <div class="quant-rg-arm-kpis">
+              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="tc-rank-hit">
+                <div class="dashboard-kpi-label quant-pro-kpi-label" title="有仓胜率：有仓日等权组合收益&gt;0 的交易日占比">有仓胜率</div>
+                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-tc-rank-hit">—</div>
+                <div class="quant-rg-meter" id="quant-rg-meter-tc-rank" aria-hidden="true"><span class="quant-rg-meter-fill"></span><span class="quant-rg-meter-base" title="50% 基线"></span></div>
+                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-tc-rank-hit-sub">vs 50% 基线</div>
+              </div>
+              <div class="dashboard-kpi-card quant-pro-kpi-card quant-kpi-card quant-rg-kpi is-empty" data-rg="tc-rank-pick-hit">
+                <div class="dashboard-kpi-label quant-pro-kpi-label" title="按笔命中率：每只入选股票每日计一笔，该股收益&gt;0 记命中；空仓日不计分母">按笔命中</div>
+                <div class="dashboard-kpi-value quant-pro-kpi-value" id="quant-rg-kpi-tc-rank-pick-hit">—</div>
+                <div class="quant-rg-meter" id="quant-rg-meter-pick-tc-rank" aria-hidden="true"><span class="quant-rg-meter-fill"></span><span class="quant-rg-meter-base" title="50% 基线"></span></div>
+                <div class="dashboard-kpi-sub quant-pro-kpi-sub" id="quant-rg-kpi-tc-rank-pick-hit-sub">vs 50% 基线</div>
               </div>
             </div>
           </div>
         </div>
-        <div class="quant-rg-fold-block">
+        <div class="quant-rg-fold-block" hidden>
           <div class="quant-rg-block-label">分折对照 <span class="quant-rg-block-hint">相对 50% 基线</span></div>
           <div id="quant-rg-fold-chart" class="quant-rg-fold-chart" aria-hidden="true"></div>
-          <div id="quant-rg-fold-table" class="quant-weight-table-wrap" aria-label="分折结果表"></div>
         </div>
         <details class="quant-integrity quant-rg-days" id="quant-rg-days-fold">
           <summary>
@@ -305,6 +323,8 @@
             <div class="quant-rg-days-tabs" role="tablist" aria-label="逐日臂">
               <button type="button" class="quant-rg-day-tab is-active" data-arm="oo" role="tab" aria-selected="true">oo</button>
               <button type="button" class="quant-rg-day-tab" data-arm="tc" role="tab" aria-selected="false">τc</button>
+              <button type="button" class="quant-rg-day-tab" data-arm="oo_rank" role="tab" aria-selected="false">oo_rank</button>
+              <button type="button" class="quant-rg-day-tab" data-arm="tc_rank" role="tab" aria-selected="false">τc_rank</button>
             </div>
           </div>
           <div id="quant-rg-day-table" class="quant-weight-table-wrap quant-rg-day-wrap quant-integrity-body" aria-label="逐日胜率明细" aria-live="polite"></div>

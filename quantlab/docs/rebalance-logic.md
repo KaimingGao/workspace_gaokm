@@ -59,7 +59,7 @@
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `fuse_enter` | 0.001 | fuse 入场下限（0.1%；旧 1.01 / 101% 自动换成净收益） |
-| `fuse_strong` | 0.001 | 超过则买 lot_strong_amount，否则 lot_base_amount；缺省 2 万 / 1 万。与历史回测表单同一键 |
+| `fuse_strong` | 0.005 | 超过则买 lot_strong_amount，否则 lot_base_amount；缺省 2 万 / 1 万。须高于 fuse_enter，否则双档塌缩。与历史回测表单同一键 |
 | `y_oo_gt0` | 关 | 开则入场须 y_*>0（只看 ŷ_oo / ŷ_τc）；关=不看。缺分不拦。rank 原始分不进这道闸。旧 `y_τc_gt0` 读盘并入后丢弃 |
 | `oo_rank_max` | 6 | 未过强档时入场另须 max(oo_rank, τc_rank) ≤ N（UI「rank 名次」；**不是** y_oo / y_τc，也不是原始分）；显式 null=关；两头都缺不拦 |
 | `oo_rank_strong_max` | 12 | fuse&gt;fuse_strong 后改看强档名次（仍看 max(oo_rank, τc_rank)）；显式 null=关；缺键=12 |
@@ -97,7 +97,7 @@ live 调仓宇宙是整份观察池；历史回测调仓宇宙是工具条所选
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `fuse_enter` | 0.001 | fuse 入场（0.1%） |
-| `fuse_strong` | 0.001 | 超过买 lot_strong_amount，否则 lot_base_amount |
+| `fuse_strong` | 0.005 | 超过买 lot_strong_amount，否则 lot_base_amount；默认高于入场 |
 | `lot_base_amount` | 10000 | 入场金额（元）；按价换算整手，不够一手则跳过；与历史回测表单同一键 |
 | `lot_strong_amount` | 20000 | 强档金额；不少于 lot_base_amount |
 | `stock_mv_cap` | 强档×120% | 派生：单票持仓市值上限（不落盘；跟 `lot_strong_amount`） |

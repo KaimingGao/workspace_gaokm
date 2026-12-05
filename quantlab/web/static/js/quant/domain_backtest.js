@@ -766,6 +766,7 @@ export function installBacktest(q) {
   }
 
   const FUSE_PCT_DEFAULT = 0.1;
+  const FUSE_STRONG_PCT_DEFAULT = 0.5;
 
   /** 表单为百分数（0.1 → 0.1%）；引擎仍用 0.001。 */
   function fusePctToScore(raw, fallbackPct = FUSE_PCT_DEFAULT) {
@@ -792,7 +793,9 @@ export function installBacktest(q) {
         };
         const enter = lots.fuse_enter;
         const strong =
-          lots.fuse_strong != null ? lots.fuse_strong : enter;
+          lots.fuse_strong != null
+            ? lots.fuse_strong
+            : FUSE_STRONG_PCT_DEFAULT / 100;
         return {
           fuse_enter: enter,
           fuse_strong: strong,
@@ -805,9 +808,10 @@ export function installBacktest(q) {
       }
     }
     const enter = fusePctToScore();
+    const strong = fusePctToScore(undefined, FUSE_STRONG_PCT_DEFAULT);
     return {
       fuse_enter: enter,
-      fuse_strong: enter,
+      fuse_strong: Math.max(enter, strong),
       oo_rank_max: 6,
       oo_rank_strong_max: 12,
       morph_gate_enabled: false,
