@@ -339,6 +339,9 @@ def _stored_window_bars(code: str, n_bars: int) -> List[dict]:
         limit=int(n_bars),
         use_cache=True,
         offline_only=True,
+        # 仅 offline_only 且 incremental=False 时不会回落过期缓存；
+        # 这里核的是盘上旧窗，必须允许读过期日线，否则整窗读空被误判成指纹不一致
+        offline_ok=True,
         incremental=False,
     )
     bars = getattr(res, "bars", None)
