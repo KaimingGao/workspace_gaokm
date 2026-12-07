@@ -1,5 +1,6 @@
 """ŷ_τc：Holdout OOS 报告 / 研究·执行套落盘（正式后端 LightGBM；对齐 ``oo_model``）。
 
+回归训练与 OOS 评估标签均按日截面 z（``cross_section_zscore_y_list``，L2 宇宙）。
 面板拼装与矩阵拟合见 ``tc_model_compact`` / ``tc_lgb``。
 
 **alpha_τc** := 开盘 Z（``TAU_Z_FEATURES`` = ``z_τc_*``，含 ≤τ 分钟键）∪ ``raw_atc_*``（alpha_tc）。
@@ -430,6 +431,7 @@ def fit_tau_model_report(
     metas_te = packed["metas_te"]
     preds_te = packed["preds_te"]
     hold_n = packed["hold_n"]
+    test_idx = packed["test_idx"]
     from core.research.holdout import empty_holdout_preds
 
     if empty_holdout_preds(preds_te, holdout_trading_days=int(hold_n or 0)):
@@ -453,6 +455,20 @@ def fit_tau_model_report(
     use_theme_weights = packed["use_theme_weights"]
     model = packed["model"]
     split_meta = packed["split_meta"]
+
+    # 与训练标签同口径：Holdout 实现收益按日截面 z（L2 宇宙）。
+    y_cs_z = bool(packed.get("y_cross_section_zscore"))
+    if y_cs_z and ys_te:
+        from core.research.feature_standardize import (
+            cross_section_zscore_y_list,
+            normalize_cs_group_key,
+        )
+
+        clk = "open" if not use_minute else str(tau_key or "open")
+        dates_te = [normalize_cs_group_key(dates_use[i]) for i in test_idx]
+        ys_te, y_cs_z = cross_section_zscore_y_list(
+            ys_te, dates_te, l2_clock=clk
+        )
 
     by_theme = _oos_by_theme(preds_te, ys_te, metas_te) if ys_te else {}
     by_tau = _oos_by_tau(preds_te, ys_te, metas_te) if ys_te and use_minute else {}
@@ -485,6 +501,7 @@ def fit_tau_model_report(
         "residualized": False,
         "tau": tau_key,
         "include_alpha_tc": True,
+        "y_cross_section_zscore": bool(y_cs_z),
     }
     if ys_te:
         try:
@@ -582,6 +599,7 @@ def fit_tau_model_report(
     }
     attach_holdout_meta(report, split_meta)
     report["cross_section_zscore"] = use_cs
+    report["y_cross_section_zscore"] = bool(y_cs_z)
     report["minute_attached"] = packed.get("minute_attached")
     report["promote_gate"] = tau_promote_gate(report)
     return report

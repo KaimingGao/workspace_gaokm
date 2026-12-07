@@ -161,12 +161,13 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 
 ### 5.3 CS-z（与 Arm·L 对齐）
 
-`_run_arm_t` 内，只标准化序列里的因子列：
+`_run_arm_t` 内，标准化序列里的因子列；回归头另做标签日截面 z：
 
 1. 读完因子列数后清空 `fac.X`，减轻峰值 RSS。因子矩阵不进模型
 2. `cs_z_factor_sequence`：开盘立方，早于立方起点的行写 0。`age_td` 不参与
 3. 排序头再裁 ±`LAMBDARANK_Z_CLIP`（对齐 LambdaRank）；回归头不裁
 4. 非有限值 → 0。缺立方报 `MaterializeRequired`，不做列标准化回退
+5. **回归标签**：`train_arm_t` 对拷贝后的 `y` 走 `cross_section_zscore_y_panel`（L2 宇宙，与 Arm·R/L 同口径）；Holdout 评估再经 `cross_section_zscore_y_list`，不二次 z 训练缓冲。排序头仍用原始 `y`。meta / 报告写 `y_cross_section_zscore`
 
 训练函数内 **不再** 做训练段列标准化。截面 z 之后的序列因子列也不再做 1%/99% clip。
 
@@ -410,3 +411,4 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 | 2026-11-27 | Holdout 曲线标出 val 选出的 epoch：回归取更小 MSE，排序取更大 NDCG@30，旁注 `best` |
 | 2026-11-27 | RankNet ``pair_mult`` 默认 **4→100**（日对 ``min(100n, n(n−1))``，有放回不去重）；常量 `_DEFAULT_RANKNET_PAIR_MULT`，meta 记 `ranknet_pair_mult` |
 | 2026-12-01 | 运行台拟合曲线样式对齐仪表盘「净值路径」：细网格、主指标走右轴、副指标走左轴、2px 实线（不再虚线）、200px 高、悬停十字线；图例改为色标胶囊（主/副指标色标 + best 虚线标记），点图例只看该线、再点恢复 |
+| 2026-12-08 | 回归头训练标签日截面 z（``cross_section_zscore_y_panel``，L2）；Holdout / ŷ_oo·ŷ_τc 产品 OOS 经 ``cross_section_zscore_y_list`` 对齐；排序头仍用原始 y；meta 写 ``y_cross_section_zscore`` |

@@ -294,6 +294,8 @@ class TestTcModelFit(unittest.TestCase):
         self.assertIn("abs_ge_0_4", oos.get("buckets") or {})
         self.assertIn("abs_ge_0_6", oos.get("buckets") or {})
         self.assertIn("residual_var", oos)
+        self.assertTrue(oos.get("y_cross_section_zscore"))
+        self.assertTrue(report.get("y_cross_section_zscore"))
         self.assertIn("promote_gate", report)
         reasons = rm.get("exclusion_reasons") or {}
         self.assertNotIn("z_τc_gap_pct", reasons)
@@ -301,7 +303,11 @@ class TestTcModelFit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             live = os.path.join(tmp, "live")
             os.makedirs(live, exist_ok=True)
-            with patch("core.paths.LIVE_DIR", live):
+            # 合成池 sample_count≪归档门槛；本测只验落盘路径，跳过残缺拒写。
+            with patch("core.paths.LIVE_DIR", live), patch(
+                "core.research.model_versions.refuse_incomplete_suite_doc",
+                return_value=None,
+            ):
                 blocked = persist_tau_model(report, note="test", role="research")
                 gate = report.get("promote_gate") or {}
                 if not gate.get("ok"):

@@ -132,53 +132,6 @@ def _eval_pack(preds, ys, metas, *, level: bool = False) -> Dict[str, Any]:
     return out
 
 
-def _cs_z_holdout_ys(
-    ys: Sequence[float],
-    dates: Sequence[Any],
-    *,
-    keep_mask: Optional[Sequence[Any]] = None,
-    l2_clock: Optional[str] = "open",
-) -> List[float]:
-    """Holdout 实现收益按日截面 z，与回归头 ``cross_section_zscore_y`` 训练标签对齐。
-
-    必须在过滤缺测预测之前算 μ/σ。默认只让「有 L2 立方」的行进截面（与
-    ``predict_*`` / 训练 ``align_fit_rows_to_l2`` 同宇宙）；无 L2 行输出 nan。
-    ``keep_mask`` 显式传入时优先生效。立方不可用（全 False）时回退为整段 te。
-    """
-    from core.research.feature_standardize import cross_section_zscore_y
-
-    ys_arr = np.asarray(ys, dtype=np.float64).reshape(-1)
-    n = int(ys_arr.shape[0])
-    if n == 0:
-        return []
-    mask: Optional[np.ndarray] = None
-    if keep_mask is not None:
-        m = np.asarray(keep_mask, dtype=bool).reshape(-1)
-        if int(m.shape[0]) == n and int(m.sum()) > 0:
-            mask = m
-    elif l2_clock is not None:
-        try:
-            from core.research.materialize.cube_z import groups_with_day_cube
-
-            m, _miss = groups_with_day_cube(dates, clock=str(l2_clock or "open"))
-            m = np.asarray(m, dtype=bool).reshape(-1)
-            if int(m.shape[0]) == n and int(m.sum()) > 0:
-                mask = m
-        except Exception:  # noqa: BLE001
-            mask = None
-    if mask is None or bool(mask.all()):
-        z, _ = cross_section_zscore_y(ys_arr, dates)
-    else:
-        work = np.full(n, np.nan, dtype=np.float64)
-        work[mask] = ys_arr[mask]
-        z, _ = cross_section_zscore_y(work, dates)
-    out: List[float] = []
-    for v in np.asarray(z, dtype=np.float64).reshape(-1).tolist():
-        fv = float(v)
-        out.append(fv if math.isfinite(fv) else float("nan"))
-    return out
-
-
 def _metas(codes: Sequence[str], dates: Sequence[str]) -> List[dict]:
     return [
         {"code": c, "date": d, "decision_date": d}
@@ -571,10 +524,15 @@ def _run_arm_l_regression(
     if te:
         print(f"  ArmL predict test={len(te)} rss={_rss_mb()}", flush=True)
         preds_raw = predict_fn(blob, X, names, te, row_dates=dates)
-        from core.research.feature_standardize import normalize_cs_group_key
+        from core.research.feature_standardize import (
+            cross_section_zscore_y_list,
+            normalize_cs_group_key,
+        )
 
         dates_te = [normalize_cs_group_key(dates[i]) for i in te]
-        ys_all = _cs_z_holdout_ys([float(y[i]) for i in te], dates_te)
+        ys_all, _ = cross_section_zscore_y_list(
+            [float(y[i]) for i in te], dates_te
+        )
         metas_all = _metas([fac.codes[i] for i in te], dates_te)
         for p, yy, m in zip(preds_raw, ys_all, metas_all):
             if p is None:
@@ -993,10 +951,15 @@ def _fit_arm_r_like_hub(
                 "n_train": n_train,
                 "note": note,
             }
-        from core.research.feature_standardize import normalize_cs_group_key
+        from core.research.feature_standardize import (
+            cross_section_zscore_y_list,
+            normalize_cs_group_key,
+        )
 
         dates_te = [normalize_cs_group_key(dates[i]) for i in te_pos]
-        ys_te = _cs_z_holdout_ys([float(y[i]) for i in te_pos], dates_te)
+        ys_te, _ = cross_section_zscore_y_list(
+            [float(y[i]) for i in te_pos], dates_te
+        )
         for (i, fv), yy, day in zip(zip(te_pos, raw_preds), ys_te, dates_te):
             if fv is None:
                 n_miss += 1
@@ -1199,13 +1162,20 @@ def _fit_arm_r_tc(
     ys: List[float] = []
     metas: List[dict] = []
     n_miss = 0
-    from core.research.feature_standardize import normalize_cs_group_key
+    from core.research.feature_standardize import (
+        cross_section_zscore_y_list,
+        normalize_cs_group_key,
+    )
 
     dates_te = (
         [normalize_cs_group_key(dates[i]) for i in te_pos] if te_pos else []
     )
-    ys_te = (
-        _cs_z_holdout_ys([float(y[i]) for i in te_pos], dates_te) if te_pos else []
+    ys_te, _ = (
+        cross_section_zscore_y_list(
+            [float(y[i]) for i in te_pos], dates_te
+        )
+        if te_pos
+        else ([], False)
     )
     for (i, fv), yy, day in zip(zip(te_pos, raw_preds), ys_te, dates_te):
         if fv is None:
@@ -1397,15 +1367,13 @@ def _run_arm_r(
             "head": hid,
             "note": note,
         }
-    z_clip = None
-    if rank:
-        from core.research.oo_rank_lambdarank import LAMBDARANK_Z_CLIP
+    from core.research.oo_rank_lambdarank import LAMBDARANK_Z_CLIP
 
-        z_clip = float(LAMBDARANK_Z_CLIP)
-        if z_clip > 0:
-            Xz_tr = np.clip(Xz_tr, -z_clip, z_clip)
-            finite = np.isfinite(Xz_te)
-            Xz_te[finite] = np.clip(Xz_te[finite], -z_clip, z_clip)
+    z_clip = float(LAMBDARANK_Z_CLIP)
+    if z_clip > 0:
+        Xz_tr = np.clip(Xz_tr, -z_clip, z_clip)
+        finite = np.isfinite(Xz_te)
+        Xz_te[finite] = np.clip(Xz_te[finite], -z_clip, z_clip)
     Xz_tr = np.where(np.isfinite(Xz_tr), Xz_tr, 0.0)
     if te_keep is None:
         Xz_te = np.where(np.isfinite(Xz_te), Xz_te, 0.0)
@@ -1413,30 +1381,18 @@ def _run_arm_r(
         block = np.array(Xz_te[np.asarray(te_keep, dtype=np.int64)], copy=True)
         block = np.where(np.isfinite(block), block, 0.0)
         Xz_te[np.asarray(te_keep, dtype=np.int64)] = block
+    # 回归头已在上方 early-return；此处只剩排序 Ridge。
     local = list(range(int(np.asarray(y_tr).shape[0])))
-    if rank:
-        y_fit, fit_rows = dense_rank_targets(y_tr, dates_tr, local, min_names=8)
-        if len(fit_rows) < 24:
-            return {
-                "arm": "R_ridge",
-                "success": False,
-                "error": "排序日不足（每日至少 8 名，且训练行不足 24）",
-                "elapsed_sec": round(time.time() - t0, 2),
-                "head": hid,
-                "note": note,
-            }
-    else:
-        y_fit = y_tr
-        fit_rows = [i for i in local if np.isfinite(y_tr[i])]
-        if len(fit_rows) < 24:
-            return {
-                "arm": "R_ridge",
-                "success": False,
-                "error": f"训练样本不足（{len(fit_rows)} < 24）",
-                "elapsed_sec": round(time.time() - t0, 2),
-                "head": hid,
-                "note": note,
-            }
+    y_fit, fit_rows = dense_rank_targets(y_tr, dates_tr, local, min_names=8)
+    if len(fit_rows) < 24:
+        return {
+            "arm": "R_ridge",
+            "success": False,
+            "error": "排序日不足（每日至少 8 名，且训练行不足 24）",
+            "elapsed_sec": round(time.time() - t0, 2),
+            "head": hid,
+            "note": note,
+        }
     fit_ii = np.asarray(fit_rows, dtype=np.int64)
     solved = fit_ridge(Xz_tr[fit_ii], y_fit[fit_ii], ridge_alpha)
     if solved is None:
@@ -1844,6 +1800,20 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         nlayers=args.nlayers,
         device=args.device,
     )
+    # 回归评估与训练同口径：Holdout 实现收益按日截面 z（排序头仍用原始 y）。
+    y_cs_z = False
+    if head_id not in ("oo_rank", "tc_rank") and te_ii.size:
+        from core.research.feature_standardize import (
+            cross_section_zscore_y_list,
+            normalize_cs_group_key,
+        )
+
+        dates_te = [
+            normalize_cs_group_key(seq.dates[int(i)]) for i in te_ii.tolist()
+        ]
+        te_y, y_cs_z = cross_section_zscore_y_list(te_y, dates_te)
+    elif head_id not in ("oo_rank", "tc_rank"):
+        y_cs_z = bool(report.get("y_cross_section_zscore"))
     level = str(getattr(args, "head", "") or "") in ("oo", "tc")
     m = _eval_pack(preds.tolist(), te_y, te_metas, level=level)
     m["seed"] = seed
@@ -1862,6 +1832,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     m["n_val_days"] = report.get("n_val_days")
     m["patience"] = report.get("patience")
     m["recency_half_life"] = report.get("recency_half_life")
+    m["y_cross_section_zscore"] = bool(y_cs_z)
     print(
         f"  ArmT seed={seed} {_arm_done_bits(m)} "
         f"save={m.get('save')} best_ep={m.get('best_epoch')} "
@@ -1884,6 +1855,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         "seq_clip": report.get("seq_clip"),
         "seq_cs_z": bool(seq_cs_z),
         "seq_through_decision": True,
+        "y_cross_section_zscore": bool(y_cs_z),
         "z_clip": z_clip,
         "save": report.get("save"),
         "best_epoch": report.get("best_epoch"),
@@ -1902,11 +1874,14 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     if report.get("ndcg_k") is not None:
         weight_meta["ndcg_k"] = int(report["ndcg_k"])
     _try_save_transformer(state, weight_meta)
+    note = "sequence-only; open-cube CS-z on the sequence"
+    if y_cs_z:
+        note = f"{note} + label CS-z"
     return {
         "arm": "T_transformer",
         "success": True,
         "n_features_factor": n_features_factor,
-        "note": "sequence-only; open-cube CS-z on the sequence",
+        "note": note,
         **m,
     }
 

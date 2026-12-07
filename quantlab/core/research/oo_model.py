@@ -1,6 +1,7 @@
 """ŷ_oo：回归 LightGBM 拟合 / 草稿 / 研究·执行套落盘。
 
 正式路径只训、只落盘、只打分 LightGBM（``oo_lgb``）；旧 Ridge 包不可加载打分 / 晋级。
+回归训练与 Holdout OOS 标签均按日截面 z（``cross_section_zscore_y_list``，L2 宇宙）。
 单票面板 ``oo_panel``；矩阵堆叠 ``oo_model_compact``；拟合 ``fit_oo_lgb_matrix``。
 路径仍用 ``RETURN_SCORE_MODEL_*``；对外另提供 ``oo_model_path`` 等别名。
 """
@@ -1150,6 +1151,11 @@ def fit_watching_return_model(
         "n_label_nan": n_label_nan(ys_te),
         "recommended_backend": "lightgbm",
     }
+    y_cs_z = bool(
+        (lgb_report or {}).get("y_cross_section_zscore")
+        if isinstance(lgb_report, dict)
+        else (lgb_blob or {}).get("y_cross_section_zscore")
+    )
     if ys_te:
         preds = predict_oo_lgb_matrix(
             lgb_blob,
@@ -1175,6 +1181,17 @@ def fit_watching_return_model(
                 },
                 "split": dict(split_meta),
             }
+        # 与训练标签同口径：Holdout 实现收益按日截面 z（L2 宇宙）。
+        if y_cs_z:
+            from core.research.feature_standardize import (
+                cross_section_zscore_y_list,
+                normalize_cs_group_key,
+            )
+
+            dates_te = [normalize_cs_group_key(all_dates[i]) for i in test_idx]
+            ys_te, y_cs_z = cross_section_zscore_y_list(
+                ys_te, dates_te, l2_clock="open"
+            )
         oos = _oo_side_oos(
             preds,
             ys_te,
@@ -1186,6 +1203,7 @@ def fit_watching_return_model(
             horizon_days=horizon_days,
         )
         oos["recommended_backend"] = "lightgbm"
+        oos["y_cross_section_zscore"] = bool(y_cs_z)
 
     backends = {
         "lightgbm": {

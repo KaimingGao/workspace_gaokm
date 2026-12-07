@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import unittest
 
 import numpy as np
@@ -220,6 +221,58 @@ class TestZscoreUniverse(unittest.TestCase):
         np.testing.assert_array_equal(z, y)
         self.assertEqual(stats, {})
         self.assertTrue(warn.called)
+
+    def test_cross_section_zscore_y_panel_keep_mask(self):
+        from core.research.feature_standardize import (
+            cross_section_zscore_y,
+            cross_section_zscore_y_panel,
+        )
+
+        ys = [0.0, 2.0, 4.0, 100.0]
+        dates = ["2024-01-02"] * 4
+        z, applied = cross_section_zscore_y_panel(
+            ys, dates, keep_mask=[True, True, True, False], l2_clock=None
+        )
+        expect, _ = cross_section_zscore_y([0.0, 2.0, 4.0], dates[:3])
+        self.assertTrue(applied)
+        np.testing.assert_allclose(z[:3], expect, atol=1e-12)
+        self.assertFalse(np.isfinite(z[3]))
+
+    def test_cross_section_zscore_y_panel_length_mismatch(self):
+        from unittest import mock
+
+        from core.research.feature_standardize import cross_section_zscore_y_panel
+
+        y = [1.0, 2.0, 3.0]
+        with mock.patch(
+            "core.research.feature_standardize.logger.warning"
+        ) as warn:
+            z, applied = cross_section_zscore_y_panel(
+                y, ["2024-01-01"], l2_clock=None
+            )
+        np.testing.assert_allclose(z, y)
+        self.assertFalse(applied)
+        self.assertTrue(warn.called)
+
+    def test_cross_section_zscore_y_list_matches_panel(self):
+        from core.research.feature_standardize import (
+            cross_section_zscore_y_list,
+            cross_section_zscore_y_panel,
+        )
+
+        ys = [0.0, 2.0, 4.0, 100.0]
+        dates = ["2024-01-02"] * 4
+        keep = [True, True, True, False]
+        z_arr, a1 = cross_section_zscore_y_panel(
+            ys, dates, keep_mask=keep, l2_clock=None
+        )
+        z_list, a2 = cross_section_zscore_y_list(
+            ys, dates, keep_mask=keep, l2_clock=None
+        )
+        self.assertEqual(a1, a2)
+        self.assertEqual(len(z_list), 4)
+        np.testing.assert_allclose(z_list[:3], z_arr[:3], atol=1e-12)
+        self.assertFalse(math.isfinite(z_list[3]))
 
 
 if __name__ == "__main__":

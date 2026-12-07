@@ -1,7 +1,7 @@
 """ŷ_oo 回归 LightGBM（正式唯一后端）。
 
 超参沿用 ``HORIZON_LGB``；标签默认为 open→open 百分点收益（非 LambdaRank），
-产品入口经 ``cross_section_zscore_y`` 做日截面 z。
+产品入口经 ``cross_section_zscore_y_panel`` 做标签日截面 z（L2 对齐后）。
 推理包 schema=``oo_lgb_v1``，经 ``OoLightgbmScorer`` 适配既有 ``predict`` 调用面。
 """
 
@@ -238,17 +238,14 @@ def fit_oo_lgb_matrix(
             x_c, active, dates_c, clock="open", inplace=True
         )
         if cross_section_zscore_y:
-            from core.research.feature_standardize import cross_section_zscore_y as _cszy
+            from core.research.feature_standardize import (
+                cross_section_zscore_y_panel as _cszy_panel,
+            )
 
-            if len(dates_c) == int(np.asarray(y_c).shape[0]):
-                y_c, _ = _cszy(y_c, dates_c)
-                y_zscore_applied = True
-            else:
-                logger.warning(
-                    "oo lgb label CS-z skipped: len(dates_c)=%s != n_y=%s",
-                    len(dates_c),
-                    int(np.asarray(y_c).shape[0]),
-                )
+            # 行已 L2 对齐；勿再按立方掩码把标签收成 nan。
+            y_c, y_zscore_applied = _cszy_panel(
+                y_c, dates_c, l2_clock=None
+            )
     else:
         from core.research.oo_model_compact import _zscore_matrix
 

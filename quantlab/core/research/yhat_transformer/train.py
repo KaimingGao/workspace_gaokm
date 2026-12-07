@@ -760,6 +760,15 @@ def train_arm_t(
     gap = _owned_f32(seq_panel.gap)
     y = _owned_f32(seq_panel.y)
     day_s = [str(d)[:10] for d in seq_panel.dates]
+    # 回归头：日截面 z-label（L2 宇宙），与 Arm·R/L 对齐；排序头保留原始 y。
+    y_zscore_applied = False
+    if not rank_task:
+        from core.research.feature_standardize import cross_section_zscore_y_panel
+
+        z_y, y_zscore_applied = cross_section_zscore_y_panel(
+            y, list(seq_panel.dates), l2_clock="open"
+        )
+        y = np.asarray(z_y, dtype=np.float32).reshape(-1)
     try:
         half = float(recency_half_life or 0.0)
     except (TypeError, ValueError):
@@ -1332,6 +1341,7 @@ def train_arm_t(
         "holdout_by_epoch": holdout_by_epoch,
         "val_by_epoch": val_by_epoch,
         "seq_clip": seq_clip,
+        "y_cross_section_zscore": bool(y_zscore_applied),
         "Xseq": Xseq,
         "gap": gap,
         "y": y,

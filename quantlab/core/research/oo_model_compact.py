@@ -2,7 +2,7 @@
 
 生产 ŷ_oo 拟合走 ``oo_lgb.fit_oo_lgb_matrix``；本模块提供面板装配。
 Ridge 已迁到 ``oo_ridge``（此处保留薄壳 re-export，兼容旧 import）。
-特征产品路径固定日截面 z；标签日截面 z 见 ``cross_section_zscore_y``。
+特征产品路径固定日截面 z；标签日截面 z 见 ``cross_section_zscore_y_panel``。
 """
 
 from __future__ import annotations

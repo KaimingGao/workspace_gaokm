@@ -62,12 +62,12 @@ def cs_z_fit_matrix(
     x_z = cs_z_matrix_prefer_cube(x_c, active, dates_c)
     y_applied = False
     if cs_zscore_y:
-        from core.research.feature_standardize import cross_section_zscore_y as _cszy
+        from core.research.feature_standardize import (
+            cross_section_zscore_y_panel as _cszy_panel,
+        )
 
-        dates_list = list(dates_c)
-        if len(dates_list) == int(np.asarray(y_c).shape[0]):
-            y_c, _ = _cszy(y_c, dates_list)
-            y_applied = True
+        # 行已 L2 对齐；勿再按立方掩码把标签收成 nan。
+        y_c, y_applied = _cszy_panel(y_c, list(dates_c), l2_clock=None)
     return x_z, y_c, list(dates_c), keep_mask, y_applied
 
 

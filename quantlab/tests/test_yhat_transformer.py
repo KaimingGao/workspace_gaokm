@@ -511,6 +511,8 @@ class TestYhatModelSmoke(unittest.TestCase):
 
     def test_arm_t_train_loss_selects_weights_no_val(self):
         """不再切 val —— 100% 训练样本拟合；选权 & 早停看 train loss。"""
+        from unittest import mock
+
         from core.research.yhat_transformer.seq_dataset import SeqPanel
         from core.research.yhat_transformer.train import train_arm_t
 
@@ -533,18 +535,23 @@ class TestYhatModelSmoke(unittest.TestCase):
         )
         train_idx = list(range(96))  # 前 16 日
         holdout_idx = list(range(96, 120))  # 后 4 日
-        _state, report = train_arm_t(
-            panel,
-            train_idx,
-            d_model=8,
-            nhead=2,
-            nlayers=1,
-            epochs=2,
-            batch_size=16,
-            seed=0,
-            holdout_idx=holdout_idx,
-            patience=3,
-        )
+        # 合成日历未必有 L2；固定全 True，避免 label CS-z 把训练 y 收成 nan。
+        with mock.patch(
+            "core.research.materialize.cube_z.groups_with_day_cube",
+            return_value=(np.ones(n, dtype=bool), []),
+        ):
+            _state, report = train_arm_t(
+                panel,
+                train_idx,
+                d_model=8,
+                nhead=2,
+                nlayers=1,
+                epochs=2,
+                batch_size=16,
+                seed=0,
+                holdout_idx=holdout_idx,
+                patience=3,
+            )
         rows = report.get("holdout_by_epoch") or []
         self.assertEqual([r["epoch"] for r in rows], [1, 2])
         self.assertTrue(all(int(r["n"]) == len(holdout_idx) for r in rows))
@@ -556,6 +563,7 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertEqual(int(report.get("n_train") or 0), len(train_idx))
         self.assertEqual(report.get("save"), "best_loss")
         self.assertEqual(report.get("monitor"), "train_loss")
+        self.assertTrue(report.get("y_cross_section_zscore"))
         self.assertIsNotNone(report.get("best_epoch"))
         # 旧 val 相关字段应为 None 或空
         self.assertFalse(report.get("val_by_epoch"))
@@ -810,13 +818,17 @@ class TestYhatModelSmoke(unittest.TestCase):
 class TestCsZHoldoutYs(unittest.TestCase):
     def test_full_day_z_before_pred_filter(self):
         """缺测预测过滤前，μ/σ 仍用整段 Holdout 有 L2 的截面。"""
-        from scripts.run_yhat_transformer_holdout import _cs_z_holdout_ys
-        from core.research.feature_standardize import cross_section_zscore_y
+        from core.research.feature_standardize import (
+            cross_section_zscore_y,
+            cross_section_zscore_y_list,
+        )
 
         ys = [0.0, 1.0, 2.0, 3.0]
         dates = ["2024-01-02"] * 4
         keep = [True, True, True, True]
-        z_all = _cs_z_holdout_ys(ys, dates, keep_mask=keep, l2_clock=None)
+        z_all, _ = cross_section_zscore_y_list(
+            ys, dates, keep_mask=keep, l2_clock=None
+        )
         expect, _ = cross_section_zscore_y(ys, dates)
         np.testing.assert_allclose(z_all, expect, atol=1e-12)
         # 模拟第 2 行 pred=None：评估子集的 z 仍应等于全截面 z 的对应位
@@ -824,25 +836,33 @@ class TestCsZHoldoutYs(unittest.TestCase):
         self.assertAlmostEqual(z_all[2], float(expect[2]), places=12)
 
     def test_keep_mask_excludes_no_l2_from_mu_sigma(self):
-        from scripts.run_yhat_transformer_holdout import _cs_z_holdout_ys
-        from core.research.feature_standardize import cross_section_zscore_y
+        from core.research.feature_standardize import (
+            cross_section_zscore_y,
+            cross_section_zscore_y_list,
+        )
 
         # 同日 4 票；最后一票无 L2，不应进 μ/σ
         ys = [0.0, 2.0, 4.0, 100.0]
         dates = ["2024-01-02"] * 4
         keep = [True, True, True, False]
-        z = _cs_z_holdout_ys(ys, dates, keep_mask=keep, l2_clock=None)
+        z, _ = cross_section_zscore_y_list(
+            ys, dates, keep_mask=keep, l2_clock=None
+        )
         expect, _ = cross_section_zscore_y([0.0, 2.0, 4.0], dates[:3])
         np.testing.assert_allclose(z[:3], expect, atol=1e-12)
         self.assertFalse(np.isfinite(z[3]))
 
     def test_empty_keep_mask_falls_back_to_full_te(self):
-        from scripts.run_yhat_transformer_holdout import _cs_z_holdout_ys
-        from core.research.feature_standardize import cross_section_zscore_y
+        from core.research.feature_standardize import (
+            cross_section_zscore_y,
+            cross_section_zscore_y_list,
+        )
 
         ys = [0.0, 2.0, 4.0]
         dates = ["2024-01-02"] * 3
-        z = _cs_z_holdout_ys(ys, dates, keep_mask=[False, False, False], l2_clock=None)
+        z, _ = cross_section_zscore_y_list(
+            ys, dates, keep_mask=[False, False, False], l2_clock=None
+        )
         expect, _ = cross_section_zscore_y(ys, dates)
         np.testing.assert_allclose(z, expect, atol=1e-12)
 
@@ -1518,6 +1538,7 @@ class TestArmLLiveAligned(unittest.TestCase):
             "Xf": z_out.astype(np.float32),
             "y": seq.y,
             "dates": dates,
+            "y_cross_section_zscore": True,
         }
         with mock.patch(
             "core.research.materialize.cube_z.cs_z_matrix_prefer_cube",
@@ -1528,12 +1549,18 @@ class TestArmLLiveAligned(unittest.TestCase):
         ) as train_m, mock.patch(
             "core.research.yhat_transformer.train.predict_arm_t",
             return_value=np.zeros(4, dtype=np.float64),
-        ):
+        ), mock.patch(
+            "core.research.feature_standardize.cross_section_zscore_y_list",
+            side_effect=lambda ys, dates, **kw: (list(ys), True),
+        ) as z_y_m:
             out = _run_arm_t(
                 seq, fac, list(range(16)), list(range(16, 20)), args
             )
         self.assertTrue(out.get("success"))
         self.assertIn("sequence-only", str(out.get("note") or ""))
+        self.assertIn("label CS-z", str(out.get("note") or ""))
+        self.assertTrue(out.get("y_cross_section_zscore"))
+        z_y_m.assert_called_once()
         csz_m.assert_not_called()
         train_m.assert_called_once()
         self.assertEqual(list(train_m.call_args.args[1]), list(range(16)))
@@ -1874,7 +1901,7 @@ class TestLabelHorizonByHead(unittest.TestCase):
 
 
 class TestRegressionLevelMetrics(unittest.TestCase):
-    def test_mse_uses_raw_points(self):
+    def test_holdout_mse_on_aligned_pairs(self):
         from core.research.yhat_transformer.metrics import holdout_mse
 
         preds = [0.0, 1.0, 2.0]

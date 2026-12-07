@@ -374,6 +374,89 @@ def cross_section_zscore_y(
     return out, stats
 
 
+def cross_section_zscore_y_panel(
+    y: Any,
+    dates: Sequence[Any],
+    *,
+    keep_mask: Optional[Sequence[Any]] = None,
+    l2_clock: Optional[str] = "open",
+) -> Any:
+    """面板标签日截面 z（可选 L2 宇宙）。
+
+    供 Arm·R/L/T 回归训练、ŷ_oo/ŷ_τc 产品 OOS、Holdout 评估共用。返回
+    ``(z, applied)``。``applied`` 在成功按日 z 后为 True。默认只用有 L2
+    立方的行进 μ/σ（与特征 CS-z / ``align_fit_rows_to_l2`` 同宇宙）；无 L2
+    行对应输出为 nan。``keep_mask`` 显式传入时优先；立方全不可用时回退整段。
+    """
+    import numpy as np
+
+    ys_arr = np.asarray(y, dtype=np.float64).reshape(-1)
+    n = int(ys_arr.shape[0])
+    if n == 0:
+        return ys_arr, False
+    if len(dates) != n:
+        logger.warning(
+            "cross_section_zscore_y_panel skipped: len(dates)=%s != n=%s",
+            len(dates),
+            n,
+        )
+        return np.array(ys_arr, copy=True), False
+    mask: Optional[Any] = None
+    if keep_mask is not None:
+        m = np.asarray(keep_mask, dtype=bool).reshape(-1)
+        if int(m.shape[0]) == n and int(m.sum()) > 0:
+            mask = m
+    elif l2_clock is not None:
+        try:
+            from core.research.materialize.cube_z import groups_with_day_cube
+
+            m, _miss = groups_with_day_cube(
+                dates, clock=str(l2_clock or "open")
+            )
+            m = np.asarray(m, dtype=bool).reshape(-1)
+            if int(m.shape[0]) == n and int(m.sum()) > 0:
+                mask = m
+        except Exception:  # noqa: BLE001
+            mask = None
+    if mask is None or bool(np.asarray(mask).all()):
+        z, stats = cross_section_zscore_y(ys_arr, dates)
+    else:
+        work = np.full(n, np.nan, dtype=np.float64)
+        work[mask] = ys_arr[mask]
+        z, stats = cross_section_zscore_y(work, dates)
+    # 长度不齐时 cross_section_zscore_y 返回空 stats 且未改写；其余情况视为已应用。
+    applied = bool(stats) or (
+        mask is not None and not bool(np.asarray(mask).all())
+    )
+    if not applied and len(dates) == n:
+        # 全日 m<2 时 stats 也可能空，但仍把单点收成 0 —— 视为已跑过路径。
+        applied = True
+    return np.asarray(z, dtype=np.float64).reshape(-1), bool(applied)
+
+
+def cross_section_zscore_y_list(
+    y: Any,
+    dates: Sequence[Any],
+    *,
+    keep_mask: Optional[Sequence[Any]] = None,
+    l2_clock: Optional[str] = "open",
+) -> Any:
+    """``cross_section_zscore_y_panel`` 的 list 形式；非有限值写 ``nan``。
+
+    返回 ``(ys_z, applied)``，供 OOS / Holdout 评估直接消费。
+    """
+    import numpy as np
+
+    z, applied = cross_section_zscore_y_panel(
+        y, dates, keep_mask=keep_mask, l2_clock=l2_clock
+    )
+    out: List[float] = []
+    for v in np.asarray(z, dtype=np.float64).reshape(-1).tolist():
+        fv = float(v)
+        out.append(fv if math.isfinite(fv) else float("nan"))
+    return out, bool(applied)
+
+
 def cross_section_zscore_dicts(
     rows: Sequence[Mapping[str, Any]],
     names: Sequence[str],
