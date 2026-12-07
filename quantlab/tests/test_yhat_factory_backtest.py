@@ -8,13 +8,13 @@ import json
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 
-from types import SimpleNamespace
-
 from core.backtest.replay_calendar import return_window
+from core.research.feature_standardize import rolling_cross_section_y_stats
 from core.research.yhat_factory_backtest import (
     _scores_for_head,
     apply_seq_clip,
@@ -887,6 +887,78 @@ class TestScoreHelpers(unittest.TestCase):
         self.assertEqual(seen["z_rows"], 3)
         self.assertEqual(seen["pred_rows"], 1)
         self.assertEqual(list(out), [("600001", "2024-01-02")])
+
+    def test_rolling_label_stats_respect_label_availability(self):
+        dates = [
+            "2024-01-01", "2024-01-01",
+            "2024-01-02", "2024-01-02",
+            "2024-01-03", "2024-01-03",
+            "2024-01-04", "2024-01-04",
+        ]
+        y = [1.0, 3.0, 3.0, 5.0, 100.0, 200.0, 9.0, 9.0]
+        oo = rolling_cross_section_y_stats(
+            y, dates, label_lag_days=1, l2_clock=None
+        )
+        self.assertNotIn("2024-01-02", oo)
+        self.assertEqual(oo["2024-01-03"]["last_label_date"], "2024-01-01")
+        self.assertAlmostEqual(oo["2024-01-03"]["mu"], 2.0)
+        self.assertAlmostEqual(oo["2024-01-03"]["sd"], 1.0)
+        self.assertEqual(oo["2024-01-04"]["last_label_date"], "2024-01-02")
+        self.assertAlmostEqual(oo["2024-01-04"]["mu"], 3.0)
+        self.assertAlmostEqual(oo["2024-01-04"]["sd"], 1.0)
+
+        tc = rolling_cross_section_y_stats(
+            y, dates, label_lag_days=0, l2_clock=None
+        )
+        self.assertEqual(tc["2024-01-03"]["last_label_date"], "2024-01-02")
+        self.assertAlmostEqual(tc["2024-01-03"]["mu"], 3.0)
+        self.assertAlmostEqual(tc["2024-01-03"]["sd"], 1.0)
+        self.assertEqual(tc["2024-01-04"]["last_label_date"], "2024-01-03")
+        self.assertAlmostEqual(tc["2024-01-04"]["mu"], 52.0)
+
+    def test_z_return_head_restores_pct_and_fails_closed(self):
+        panel = SimpleNamespace(
+            dates=["2024-01-02", "2024-01-02"],
+            feature_names=["f"],
+            X=np.ones((2, 1), dtype=np.float64),
+            y=np.zeros(2, dtype=np.float64),
+            codes=["600001", "600002"],
+        )
+        bundle = {
+            "head": "oo",
+            "backend": "lightgbm",
+            "meta": {"factor_names": ["f"], "y_cross_section_zscore": True},
+        }
+        with mock.patch(
+            "core.research.yhat_factory_backtest._zscore",
+            side_effect=lambda X, names, dates, z_clip: X.astype(np.float32),
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._predict_matrix",
+            return_value=np.array([1.5, -0.5]),
+        ), mock.patch(
+            "core.research.feature_standardize.rolling_cross_section_y_stats",
+            return_value={"2024-01-02": {"mu": 2.0, "sd": 3.0}},
+        ):
+            out = _scores_for_head(
+                bundle, panel, None, "2024-01-02", "2024-01-02"
+            )
+        self.assertAlmostEqual(out[("600001", "2024-01-02")], 6.5)
+        self.assertAlmostEqual(out[("600002", "2024-01-02")], 0.5)
+
+        with mock.patch(
+            "core.research.yhat_factory_backtest._zscore",
+            side_effect=lambda X, names, dates, z_clip: X.astype(np.float32),
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._predict_matrix",
+            return_value=np.array([1.5, -0.5]),
+        ), mock.patch(
+            "core.research.feature_standardize.rolling_cross_section_y_stats",
+            return_value={},
+        ):
+            missing = _scores_for_head(
+                bundle, panel, None, "2024-01-02", "2024-01-02"
+            )
+        self.assertEqual(missing, {})
 
     def test_window_score_clips_without_expanding(self):
         from core.research.yhat_transformer.seq_dataset import FactorWindowView, SeqPanel

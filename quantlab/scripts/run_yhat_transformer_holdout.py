@@ -113,7 +113,14 @@ def _train_despite_empty_holdout(
     return _holdout_is_full_sample(holdout_trading_days) and train_n > 0 and test_n <= 0
 
 
-def _eval_pack(preds, ys, metas, *, level: bool = False) -> Dict[str, Any]:
+def _eval_pack(
+    preds,
+    ys,
+    metas,
+    *,
+    level: bool = False,
+    sign_hit_deadband: Optional[float] = None,
+) -> Dict[str, Any]:
     from core.research.yhat_transformer.metrics import (
         daily_cs_ic_report,
         mean_daily_ndcg,
@@ -124,11 +131,41 @@ def _eval_pack(preds, ys, metas, *, level: bool = False) -> Dict[str, Any]:
 
     out = daily_cs_ic_report(preds, ys, metas)
     out["pooled_ic"] = pooled_pearson(preds, ys)
-    out["sign_hit"] = sign_hit(preds, ys)
+    out["sign_hit"] = (
+        sign_hit(preds, ys)
+        if sign_hit_deadband is None
+        else sign_hit(preds, ys, deadband=float(sign_hit_deadband))
+    )
     out["cs_ndcg_30"] = mean_daily_ndcg(preds, ys, metas, k=30)
     out["n"] = len(ys)
     if level:
         out["mse"] = holdout_mse(preds, ys)
+    return out
+
+
+# sign_hit 死区：回归头预测/标签都是日截面 z，0.05（原百分点口径）在 z 下几乎不过滤。
+# 0.5σ 以内视为无方向，与 z 单位匹配；排序头不调用本常量。
+SIGN_HIT_Z_DEADBAND = 0.5
+
+
+def _finite_pred_keep_mask(preds_raw: Sequence[Any]) -> List[bool]:
+    """与打分行集对齐的 keep_mask：实际拿到有限预测的行才参与日截面 z 的 μ/σ。
+
+    回归头评估用 z 标签时，若 μ/σ 取自「有立方日的全部行」而训练/打分行集更窄
+    （Ridge 只留完整行、LGB 缺立方日写 nan），MSE / TopY 会带偏。把 z 限定在
+    实际打分行上，与训练宇宙对齐，也让各头横向可比。
+    """
+    out: List[bool] = []
+    for p in preds_raw:
+        if p is None:
+            out.append(False)
+            continue
+        try:
+            fv = float(p)
+        except (TypeError, ValueError):
+            out.append(False)
+            continue
+        out.append(bool(np.isfinite(fv)))
     return out
 
 
@@ -287,22 +324,28 @@ def _stamp_open_clock(days: Sequence[dict]) -> List[dict]:
 
 
 def _cap_rank_days(days: Sequence[dict], max_tr: int) -> List[dict]:
-    """整日丢弃，凑到训练行上限。默认不截断（max_tr<=0）。"""
+    """整日丢弃，凑到训练行上限。默认不截断（max_tr<=0）。
+
+    按交易日降序保留最近的日子，避免随机抽样丢掉近端行情（非平稳）。
+    累计行数一旦超过 ``max_tr`` 就停；若当天是唯一保留日且自身已超上限，
+    仍单独保留它，保证截断后非空。
+    """
     rows = [d for d in days if d]
     if max_tr <= 0:
         return rows
     total = sum(len(d.get("ys") or []) for d in rows)
     if total <= max_tr:
         return rows
-    rng = np.random.RandomState(42)
-    order = list(range(len(rows)))
-    rng.shuffle(order)
+    ordered = sorted(
+        rows,
+        key=lambda d: str(d.get("date") or "")[:10],
+        reverse=True,
+    )
     kept: List[dict] = []
     n_kept = 0
-    for gi in order:
-        day = rows[int(gi)]
+    for day in ordered:
         n = len(day.get("ys") or [])
-        if n_kept and n_kept + n > max_tr:
+        if kept and n_kept + n > max_tr:
             continue
         kept.append(day)
         n_kept += n
@@ -530,8 +573,10 @@ def _run_arm_l_regression(
         )
 
         dates_te = [normalize_cs_group_key(dates[i]) for i in te]
+        # z 的 μ/σ 只取实际打分行（与训练宇宙对齐，避免完整行/缺项行混算偏差）。
+        keep_mask = _finite_pred_keep_mask(preds_raw)
         ys_all, _ = cross_section_zscore_y_list(
-            [float(y[i]) for i in te], dates_te
+            [float(y[i]) for i in te], dates_te, keep_mask=keep_mask
         )
         metas_all = _metas([fac.codes[i] for i in te], dates_te)
         for p, yy, m in zip(preds_raw, ys_all, metas_all):
@@ -563,7 +608,13 @@ def _run_arm_l_regression(
             "elapsed_sec": round(time.time() - t0, 2),
             "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
         }
-    metrics = _eval_pack(preds, ys, metas, level=True) if preds else {}
+    metrics = (
+        _eval_pack(
+            preds, ys, metas, level=True, sign_hit_deadband=SIGN_HIT_Z_DEADBAND
+        )
+        if preds
+        else {}
+    )
     metrics.update(
         {
             "arm": "L_lightgbm",
@@ -630,6 +681,34 @@ def _rank_day_packs(
         min_names=8,
     )
     return _stamp_open_clock(days)
+
+
+def _filter_min_names_rows(
+    idx: Sequence[int],
+    dates: Sequence[Any],
+    *,
+    min_names: int = 8,
+) -> List[int]:
+    """只保留日内样本数 >= ``min_names`` 的行。
+
+    排序头评测口径与 Arm·L 的 ``group_day_matrices(min_names=8)`` 对齐：
+    不足 8 名的整日不计入 OOS，保证 L/R 排序头在同一测试宇宙上比较。
+    """
+    by_day: Dict[str, List[int]] = {}
+    for raw in idx:
+        try:
+            i = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if i < 0 or i >= len(dates):
+            continue
+        day = str(dates[i])[:10]
+        by_day.setdefault(day, []).append(i)
+    out: List[int] = []
+    for rows in by_day.values():
+        if len(rows) >= int(min_names):
+            out.extend(rows)
+    return out
 
 
 def _run_arm_l_rank(
@@ -707,6 +786,8 @@ def _run_arm_l_rank(
             colsample_bytree=_ARM_L_RANK_COLSAMPLE,
             l2=_ARM_L_RANK_L2,
             truncation_level=_ARM_L_RANK_TRUNCATION,
+            # holdout 缺立方必须失败，与 Arm·R 排序 / 项目硬约束同口径。
+            strict_l2=True,
         )
     except MemoryError:
         return {
@@ -738,8 +819,11 @@ def _run_arm_l_rank(
             "note": "live fit_lambdarank day-pack",
         }
     days_te = _rank_day_packs(fac, test_idx, X, names)
+    # 合格测试宇宙（日内 >=8 名的行），与 R 排序 n_test 同口径；n_eval 才是实际打分行。
+    n_te_eligible = sum(len(d.get("ys") or []) for d in days_te)
     print(
-        f"  ArmL predict test_days={len(days_te)} rss={_rss_mb()}",
+        f"  ArmL predict test_days={len(days_te)} n_eligible={n_te_eligible} "
+        f"rss={_rss_mb()}",
         flush=True,
     )
     preds: List[float] = []
@@ -791,10 +875,12 @@ def _run_arm_l_rank(
             "head": hid,
             "n_features": int(len(names)),
             "n_train": n_train,
-            "n_test": len(preds),
+            "n_test": int(n_te_eligible),
+            "n_eval": len(preds),
             "n_pred_miss": int(n_miss),
             "n_groups": fit.get("n_groups"),
             "full_sample": not bool(preds) and not bool(days_te),
+            "oos_min_names": 8,
             "elapsed_sec": round(time.time() - t0, 2),
             "rss_mb": _rss_mb(),
             "note": (
@@ -855,6 +941,7 @@ def _fit_arm_r_like_hub(
     *,
     hid: str,
     ridge_alpha: float,
+    horizon_days: int = 1,
     t0: float,
 ) -> Dict[str, Any]:
     """回归头与 main 的 ``fit_oo_ridge_matrix`` 同口径。
@@ -877,7 +964,7 @@ def _fit_arm_r_like_hub(
             y,
             names,
             row_idx=list(tr_pos),
-            horizon_days=1,
+            horizon_days=int(horizon_days),
             ridge_lambda=float(ridge_alpha),
             min_samples=24,
             row_dates=list(dates),
@@ -957,8 +1044,10 @@ def _fit_arm_r_like_hub(
         )
 
         dates_te = [normalize_cs_group_key(dates[i]) for i in te_pos]
+        # z 的 μ/σ 只取实际打分行（Ridge 训练只留完整行，预测缺项不加项 → 对齐）。
+        keep_mask = _finite_pred_keep_mask(raw_preds)
         ys_te, _ = cross_section_zscore_y_list(
-            [float(y[i]) for i in te_pos], dates_te
+            [float(y[i]) for i in te_pos], dates_te, keep_mask=keep_mask
         )
         for (i, fv), yy, day in zip(zip(te_pos, raw_preds), ys_te, dates_te):
             if fv is None:
@@ -991,7 +1080,13 @@ def _fit_arm_r_like_hub(
             "elapsed_sec": round(time.time() - t0, 2),
             "note": note,
         }
-    metrics = _eval_pack(preds, ys, metas, level=True) if preds else {}
+    metrics = (
+        _eval_pack(
+            preds, ys, metas, level=True, sign_hit_deadband=SIGN_HIT_Z_DEADBAND
+        )
+        if preds
+        else {}
+    )
     metrics.update(
         {
             "arm": "R_ridge",
@@ -1047,11 +1142,14 @@ def _fit_arm_r_tc(
     *,
     hid: str,
     ridge_alpha: float,
+    horizon_days: int = 1,
     t0: float,
 ) -> Dict[str, Any]:
     """ŷ_τc 与 main 的 ``fit_tc_ridge_matrix`` 同口径。
 
     共线列保留。主题日样本权 1.5，其余 1。Holdout 上任一入模列缺测，整行不进指标。
+    ``horizon_days`` 仅用于与 ``_run_arm_r`` 分发参数对齐；τc 的 y 在面板构建时
+    已按目标 horizon 生成，``fit_tc_ridge_matrix`` 不再消费它。
     """
     from core.research.materialize.consumer import MaterializeRequired
     from core.research.tc_ridge import fit_tc_ridge_matrix, predict_tc_ridge_matrix
@@ -1065,18 +1163,31 @@ def _fit_arm_r_tc(
     )
     tr_ii = np.asarray(list(tr_pos), dtype=np.int64)
     te_ii = np.asarray(list(te_pos), dtype=np.int64)
-    x_arr = np.asarray(X, dtype=np.float64)
     y_tr = np.asarray(y, dtype=np.float64)[tr_ii]
     from core.research.feature_standardize import normalize_cs_group_key
 
     dates_tr = [normalize_cs_group_key(dates[i]) for i in tr_pos]
-    theme_all = _theme_weights_from_panel(x_arr, names)
+    # 主题权重直接在原面板（通常 float32）上读单列；只把训练/测试切片转 float64，
+    # 避免先把整张宽表转成 float64 造成峰值内存翻倍。
+    x_full = np.asarray(X)
+    n_cols = int(x_full.shape[1]) if x_full.ndim == 2 else 0
+    theme_all = _theme_weights_from_panel(X, names)
+    x_tr = (
+        np.asarray(x_full[tr_ii], dtype=np.float64)
+        if int(tr_ii.size)
+        else np.zeros((0, n_cols), dtype=np.float64)
+    )
+    x_te = (
+        np.asarray(x_full[te_ii], dtype=np.float64)
+        if int(te_ii.size)
+        else np.zeros((0, n_cols), dtype=np.float64)
+    )
     weights = None
-    if theme_all is not None and int(theme_all.shape[0]) == int(x_arr.shape[0]):
+    if theme_all is not None and int(theme_all.shape[0]) == int(x_full.shape[0]):
         weights = [float(v) for v in np.asarray(theme_all, dtype=np.float64)[tr_ii].tolist()]
     try:
         fit = fit_tc_ridge_matrix(
-            x_arr[tr_ii],
+            x_tr,
             y_tr,
             names,
             ridge_lambda=float(ridge_alpha),
@@ -1141,7 +1252,7 @@ def _fit_arm_r_tc(
         raw_preds = (
             predict_tc_ridge_matrix(
                 fit,
-                x_arr[te_ii],
+                x_te,
                 names,
                 row_dates=[normalize_cs_group_key(dates[i]) for i in te_pos],
             )
@@ -1170,9 +1281,11 @@ def _fit_arm_r_tc(
     dates_te = (
         [normalize_cs_group_key(dates[i]) for i in te_pos] if te_pos else []
     )
+    # z 的 μ/σ 只取实际打分行（τc 任一入模列缺测整行不算 → 与训练完整行∩L2 对齐）。
+    keep_mask = _finite_pred_keep_mask(raw_preds) if te_pos else []
     ys_te, _ = (
         cross_section_zscore_y_list(
-            [float(y[i]) for i in te_pos], dates_te
+            [float(y[i]) for i in te_pos], dates_te, keep_mask=keep_mask
         )
         if te_pos
         else ([], False)
@@ -1209,7 +1322,13 @@ def _fit_arm_r_tc(
         }
     if not preds:
         print("  ArmR Holdout=0 全样本，跳过评估", flush=True)
-    metrics = _eval_pack(preds, ys, metas, level=True) if preds else {}
+    metrics = (
+        _eval_pack(
+            preds, ys, metas, level=True, sign_hit_deadband=SIGN_HIT_Z_DEADBAND
+        )
+        if preds
+        else {}
+    )
     metrics.update(
         {
             "arm": "R_ridge",
@@ -1262,6 +1381,7 @@ def _run_arm_r(
     head_id: str = "oo",
     rank: bool = False,
     ridge_alpha: float = 1.0,
+    horizon_days: int = 1,
 ) -> Dict[str, Any]:
     """Arm·R。ŷ_oo 对齐枢纽隔夜 Ridge，ŷ_τc 对齐 main 的 τc Ridge。
 
@@ -1277,6 +1397,7 @@ def _run_arm_r(
 
     t0 = time.time()
     ridge_alpha = clamp_ridge_lambda(ridge_alpha, 1.0)
+    horizon_days = max(1, int(horizon_days or 1))
     hid = str(head_id or "oo").strip() or "oo"
     names = [str(n) for n in fac.feature_names]
     dates = [str(d)[:10] for d in fac.dates]
@@ -1325,8 +1446,11 @@ def _run_arm_r(
             te_pos,
             hid=hid,
             ridge_alpha=float(ridge_alpha),
+            horizon_days=int(horizon_days),
             t0=t0,
         )
+    # 排序头 OOS 评测与 Arm·L 同口径：只保留日内 >=8 名的行，两臂在同一测试宇宙比较。
+    te_pos = _filter_min_names_rows(te_pos, dates, min_names=8)
     try:
         from core.research.materialize.cube_z import (
             cs_z_kept_rows,
@@ -1439,7 +1563,7 @@ def _run_arm_r(
             "success": False,
             "error": f"holdout preds empty (soft_miss={n_miss}{miss_note})",
             "n_train": len(fit_rows),
-            "n_test": len(te),
+            "n_test": len(te_pos),
             "elapsed_sec": round(time.time() - t0, 2),
             "note": note,
         }
@@ -1452,7 +1576,7 @@ def _run_arm_r(
             "success": True,
             "n_features": n_features,
             "n_train": len(fit_rows),
-            "n_test": len(te),
+            "n_test": len(te_pos),
             "n_eval": len(preds),
             "n_pred_miss": int(n_miss),
             "elapsed_sec": round(time.time() - t0, 2),
@@ -1461,6 +1585,7 @@ def _run_arm_r(
             "ridge_alpha": float(ridge_alpha),
             "live_aligned": False,
             "full_sample": not bool(te_pos),
+            "oos_min_names": 8,
         }
     )
     span = _eval_span([str(fac.dates[i]) for i in te_pos])
@@ -1678,9 +1803,18 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         z_clip = float(LAMBDARANK_Z_CLIP)
     from core.research.yhat_transformer.factor_panel import cs_z_factor_sequence
 
+    # 编排层先标明本头标签口径；训练日志里还会再写 label=…。
+    task_guess = (
+        str(getattr(args, "task_type", "") or "").strip().lower()
+        or ("rank" if head_id in ("oo_rank", "tc_rank") else "regression")
+    )
+    label_expect = (
+        "raw" if task_guess == "rank" or head_id in ("oo_rank", "tc_rank")
+        else "cross_section_z"
+    )
     print(
         f"  ArmT 序列截面 z start N={int(getattr(seq, 'n', 0) or 0)} "
-        f"clock=open rss={_rss_mb()}",
+        f"clock=open label={label_expect} rss={_rss_mb()}",
         flush=True,
     )
     try:
@@ -1802,6 +1936,7 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
     )
     # 回归评估与训练同口径：Holdout 实现收益按日截面 z（排序头仍用原始 y）。
     y_cs_z = False
+    hit_deadband = None
     if head_id not in ("oo_rank", "tc_rank") and te_ii.size:
         from core.research.feature_standardize import (
             cross_section_zscore_y_list,
@@ -1811,11 +1946,22 @@ def _run_arm_t(seq, fac, train_idx, test_idx, args) -> Dict[str, Any]:
         dates_te = [
             normalize_cs_group_key(seq.dates[int(i)]) for i in te_ii.tolist()
         ]
-        te_y, y_cs_z = cross_section_zscore_y_list(te_y, dates_te)
+        # z 的 μ/σ 只取实际打分行，与 L/R 回归头同口径（N2 对齐）。
+        keep_mask = _finite_pred_keep_mask(preds.tolist())
+        te_y, y_cs_z = cross_section_zscore_y_list(
+            te_y, dates_te, keep_mask=keep_mask
+        )
+        hit_deadband = SIGN_HIT_Z_DEADBAND
     elif head_id not in ("oo_rank", "tc_rank"):
         y_cs_z = bool(report.get("y_cross_section_zscore"))
     level = str(getattr(args, "head", "") or "") in ("oo", "tc")
-    m = _eval_pack(preds.tolist(), te_y, te_metas, level=level)
+    m = _eval_pack(
+        preds.tolist(),
+        te_y,
+        te_metas,
+        level=level,
+        sign_hit_deadband=hit_deadband,
+    )
     m["seed"] = seed
     m["elapsed_sec"] = round(time.time() - t0, 2)
     m["n_params"] = report.get("n_params")
@@ -2655,32 +2801,32 @@ def _run_holdout(args: argparse.Namespace) -> int:
     # 共享日历只锁定 eval 窗。训练仍吃 lookback 内、eval 前的因子日
     # （含序列尚未覆盖的早期日），lookback 之前的特征垫根不进训练。
     # 序列副本和日线在对齐之后不再参与因子臂。先丢掉，避免和 τc 宽因子矩阵叠在一起。
+    # bar_cal / fit_cal 两臂同窗，只算一次；否则第一轮把 stock_bars 置空后，
+    # 第二轮（L+R 工厂）会拿到空日历、丢掉 train_start，还可能让垫根溜进训练。
+    bar_cal = sorted(
+        {
+            str(bar.get("date") or bar.get("trade_date") or "")[:10]
+            for bars in (stock_bars or {}).values()
+            for bar in (bars or [])
+            if isinstance(bar, dict)
+            and len(str(bar.get("date") or bar.get("trade_date") or "")[:10])
+            >= 10
+        }
+    )
+    fit_cal = arml_fit_calendar(bar_cal, getattr(args, "lookback", None))
+    if stock_bars is not None:
+        stock_bars = None
+    if seq is not None and seq is not seq_c:
+        seq = None
+    gc.collect()
+    print(f"  ArmL/R 释放序列/日线 rss={_rss_mb()}", flush=True)
     for arm_tag in ("L", "R"):
         if arm_tag not in arms or fac_full is None or fac_full.n <= 0:
             continue
         import gc
         label = "ArmL" if arm_tag == "L" else "ArmR"
 
-        # 与枢纽 fit_watching_return_model 一致：Holdout 用日线交易日，
-        # 再裁到最近 lookback 日。垫根只供特征，不进训练。
-        bar_cal = sorted(
-            {
-                str(bar.get("date") or bar.get("trade_date") or "")[:10]
-                for bars in (stock_bars or {}).values()
-                for bar in (bars or [])
-                if isinstance(bar, dict)
-                and len(str(bar.get("date") or bar.get("trade_date") or "")[:10])
-                >= 10
-            }
-        )
-        fit_cal = arml_fit_calendar(bar_cal, getattr(args, "lookback", None))
         train_start = fit_cal[0] if fit_cal else None
-        stock_bars = None
-        if seq is not None and seq is not seq_c:
-            seq = None
-        gc.collect()
-        freed = "释放日线" if arm_tag == "R" else "释放序列/日线"
-        print(f"  {label} {freed} rss={_rss_mb()}", flush=True)
         if shared_cal:
             _, _, meta = _split_for(shared_cal, calendar_dates=shared_cal)
             test_days = {str(d)[:10] for d in (meta.get("test_days") or [])}
@@ -2783,6 +2929,10 @@ def _run_holdout(args: argparse.Namespace) -> int:
                         ridge_alpha = float(getattr(args, "ridge_alpha", 1.0) or 1.0)
                     except (TypeError, ValueError):
                         ridge_alpha = 1.0
+                    try:
+                        horizon_days = int(getattr(args, "horizon_days", 1) or 1)
+                    except (TypeError, ValueError):
+                        horizon_days = 1
                     summary["arm_R"] = _run_arm_r(
                         fac_full,
                         tr,
@@ -2790,6 +2940,7 @@ def _run_holdout(args: argparse.Namespace) -> int:
                         head_id=head_spec.id,
                         rank=(head_spec.task_type == "rank"),
                         ridge_alpha=ridge_alpha,
+                        horizon_days=horizon_days,
                     )
                 else:
                     summary["arm_L"] = _run_arm_l(

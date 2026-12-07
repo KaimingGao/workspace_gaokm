@@ -6,8 +6,9 @@
 
 ``run_key`` 只含代码集合 + 模型套内容指纹 + 窗长（**不含**日线 tip），
 避免新交易日写入后整库失效；每日文件另存 ``inputs_fp``（该日开盘信息集：
-昨收窗全量 bar 屑 + 今开），加载时校验。schema 8：开盘行含
-ŷ / oo_rank / τc_rank；小名单可带四份因子组成，全池组成在 plan 后懒补。
+昨收窗全量 bar 屑 + 今开），加载时校验。schema 9：z 化 oo/tc 头已按
+截至 T−1 的历史截面 μ/σ 还原为收益百分点；schema 8 可能仍存原始 z，整库不读。
+小名单可带四份因子组成，全池组成在 plan 后懒补。
 v7 只写了 τc_rank，v6 只有名次；命中后其余悬停仍空，故整库不读。
 模型指纹含：旧槽位 JSON **以及** 工厂已启用执行/研究套（``arms.json`` +
 各头 ``{run_id}.weights/**`` 内容）；换启用版本必须换 ``run_key``。
@@ -43,7 +44,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-REPLAY_SCORE_CACHE_SCHEMA = 8
+REPLAY_SCORE_CACHE_SCHEMA = 9
 _ENV_DISABLE = "QUANTLAB_REPLAY_SCORE_CACHE"
 _ENV_KEEP = "QUANTLAB_REPLAY_SCORE_CACHE_KEEP"
 _DEFAULT_KEEP_RUNS = 20

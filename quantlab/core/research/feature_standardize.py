@@ -21,6 +21,8 @@ ZSCORE_UNIVERSE_POOL = "pool"
 # 排序头训练/损失宇宙固定整观察池。旧 ``tier_a`` / ``tier`` 读入后归并成 pool。
 TRAIN_UNIVERSE_POOL = "pool"
 TRAIN_TIER_LABELS = ("A", "B", "C")
+# 打分端把日截面 z 还原成收益单位时，使用最近 20 个已实现历史截面。
+ROLLING_Y_STATS_WINDOW = 20
 
 
 def resolve_feature_zscore(
@@ -455,6 +457,94 @@ def cross_section_zscore_y_list(
         fv = float(v)
         out.append(fv if math.isfinite(fv) else float("nan"))
     return out, bool(applied)
+
+
+def rolling_cross_section_y_stats(
+    y: Any,
+    dates: Sequence[Any],
+    *,
+    label_lag_days: int = 0,
+    window: int = ROLLING_Y_STATS_WINDOW,
+    keep_mask: Optional[Sequence[Any]] = None,
+    l2_clock: Optional[str] = "open",
+) -> Dict[str, Dict[str, Any]]:
+    """按目标日估计收益单位的 μ/σ，只使用截至 T−1 已实现的日截面标签。
+
+    先逐日计算与训练 z 化一致的截面总体 μ/σ，再对最近 ``window`` 个可用日
+    等权平均。``label_lag_days`` 表示标签从决策日到实现日的交易日间隔：oo 为
+    1（open[d+1] 才实现），开盘 τc 为 0（close[d] 已实现）。因此 oo 在 T 日
+    打分时，d=T−1 的标签仍不得使用。
+
+    返回 ``{目标日: {mu, sd, n_days, last_label_date}}``；没有可用历史或历史
+    σ 为 0 的目标日缺键，调用方不得把原始 z 当收益直接写出。
+    """
+    import numpy as np
+
+    arr = np.asarray(y, dtype=np.float64).reshape(-1)
+    n = int(arr.shape[0])
+    if n == 0 or len(dates) != n:
+        return {}
+    days = [str(d or "")[:10] for d in dates]
+    calendar = sorted({d for d in days if d})
+    if not calendar:
+        return {}
+    work = np.array(arr, dtype=np.float64, copy=True)
+    mask: Optional[Any] = None
+    if keep_mask is not None:
+        m = np.asarray(keep_mask, dtype=bool).reshape(-1)
+        if int(m.shape[0]) == n and int(m.sum()) > 0:
+            mask = m
+    elif l2_clock is not None:
+        try:
+            from core.research.materialize.cube_z import groups_with_day_cube
+
+            m, _miss = groups_with_day_cube(days, clock=str(l2_clock or "open"))
+            m = np.asarray(m, dtype=bool).reshape(-1)
+            if int(m.shape[0]) == n and int(m.sum()) > 0:
+                mask = m
+        except Exception:  # noqa: BLE001 — 与训练标签 z 化一致：立方不可用时回退整段
+            mask = None
+    if mask is not None:
+        work[~mask] = np.nan
+
+    buckets: Dict[str, List[int]] = {}
+    for i, day in enumerate(days):
+        if day:
+            buckets.setdefault(day, []).append(i)
+    daily: Dict[str, Dict[str, float]] = {}
+    for day in calendar:
+        idx = np.asarray(buckets.get(day) or [], dtype=np.int64)
+        if idx.size == 0:
+            continue
+        vals = work[idx]
+        vals = vals[np.isfinite(vals)]
+        if vals.size < 2:
+            continue
+        mu = float(vals.mean())
+        sd = float(np.sqrt(np.mean((vals - mu) ** 2)))
+        if math.isfinite(mu) and math.isfinite(sd):
+            daily[day] = {"mu": mu, "sd": sd}
+
+    lag = max(0, int(label_lag_days or 0))
+    width = max(1, int(window or ROLLING_Y_STATS_WINDOW))
+    out: Dict[str, Dict[str, Any]] = {}
+    for target_i, target in enumerate(calendar):
+        # 标签实现日须 <= T−1；oo 的 lag=1 会再排除 T−1 决策日。
+        hist_days = calendar[: max(0, target_i - lag)]
+        usable = [d for d in hist_days if d in daily][-width:]
+        if not usable:
+            continue
+        mu = float(np.mean([daily[d]["mu"] for d in usable]))
+        sd = float(np.mean([daily[d]["sd"] for d in usable]))
+        if not math.isfinite(mu) or not math.isfinite(sd) or sd <= 1e-12:
+            continue
+        out[target] = {
+            "mu": mu,
+            "sd": sd,
+            "n_days": len(usable),
+            "last_label_date": usable[-1],
+        }
+    return out
 
 
 def cross_section_zscore_dicts(

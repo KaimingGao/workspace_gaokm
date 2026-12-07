@@ -256,11 +256,22 @@ def _day_row_index(dates_batch: Sequence[str], day: str):
 
 
 def _regression_batch_loss(pred, yb, *, dates_batch=None, day_w=None):
-    """回归头损失：逐点 MSE。给 ``day_w`` 时按决策日做时间加权。"""
+    """回归头损失：逐点 MSE。给 ``day_w`` 时按决策日做时间加权。
+
+    缺立方日的标签在日截面 z 时写 NaN（标签在 L2 掩码上算 z），整轮 loss 必须跳过
+    这些非有限行，否则一个 NaN 会污染整个 batch 的 mean。
+    """
     torch = _require_torch()
     if pred.numel() <= 0:
         return pred.sum() * 0.0
     w = _row_weight_tensor(dates_batch, day_w, pred)
+    mask = torch.isfinite(pred) & torch.isfinite(yb)
+    if not bool(mask.any()):
+        return pred.sum() * 0.0
+    pred = pred[mask]
+    yb = yb[mask]
+    if w is not None:
+        w = w[mask]
     if w is None:
         return torch.nn.functional.mse_loss(pred, yb, reduction="mean")
     return ((pred - yb) ** 2 * w).sum() / w.sum().clamp_min(1e-12)
@@ -915,8 +926,11 @@ def train_arm_t(
         loss_note = f"mse+listnetλ={listnet_w:g}"
     else:
         loss_note = "mse"
+    # 与 Arm·L/R console 对齐：回归写 label=cross_section_z，排序写 label=raw。
+    label_note = "cross_section_z" if y_zscore_applied else "raw"
     print(
-        f"    transformer fit start loss={loss_note} lr={base_lr:.2e} "
+        f"    transformer fit start loss={loss_note} label={label_note} "
+        f"lr={base_lr:.2e} "
         f"wd={_WEIGHT_DECAY:g} sched=cosine warmup={warmup_steps} "
         f"total_steps={total_steps} "
         f"threads={n_threads} batch={bs} steps/ep={steps_per_ep} log_every={log_every} "
@@ -1093,7 +1107,11 @@ def train_arm_t(
             for i in row_ids.tolist()
         ]
         pack = daily_cs_ic_report(preds.tolist(), ys.tolist(), metas)
-        pack["sign_hit"] = sign_hit(preds.tolist(), ys.tolist())
+        # 回归头（not grouped）评估 z 标签，sign_hit 死区用 z 口径（0.5σ 内视为无方向）；
+        # 排序头保留原 0.05 死区，行为不变。
+        pack["sign_hit"] = sign_hit(
+            preds.tolist(), ys.tolist(), deadband=0.5 if not grouped else 0.05
+        )
         if not grouped:
             pack["mse"] = holdout_mse(preds.tolist(), ys.tolist())
         pack["n"] = int(ys.shape[0])

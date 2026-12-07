@@ -536,10 +536,14 @@ class TestYhatModelSmoke(unittest.TestCase):
         train_idx = list(range(96))  # 前 16 日
         holdout_idx = list(range(96, 120))  # 后 4 日
         # 合成日历未必有 L2；固定全 True，避免 label CS-z 把训练 y 收成 nan。
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
         with mock.patch(
             "core.research.materialize.cube_z.groups_with_day_cube",
             return_value=(np.ones(n, dtype=bool), []),
-        ):
+        ), redirect_stdout(buf):
             _state, report = train_arm_t(
                 panel,
                 train_idx,
@@ -552,6 +556,7 @@ class TestYhatModelSmoke(unittest.TestCase):
                 holdout_idx=holdout_idx,
                 patience=3,
             )
+        self.assertIn("label=cross_section_z", buf.getvalue())
         rows = report.get("holdout_by_epoch") or []
         self.assertEqual([r["epoch"] for r in rows], [1, 2])
         self.assertTrue(all(int(r["n"]) == len(holdout_idx) for r in rows))

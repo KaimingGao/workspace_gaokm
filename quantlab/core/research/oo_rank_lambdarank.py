@@ -665,10 +665,13 @@ def _filter_days_with_l2(
     days: Sequence[Dict[str, Any]],
     *,
     clock: str = "open",
+    strict: bool = False,
 ) -> List[Dict[str, Any]]:
     """与 ŷ_oo ``align_fit_rows_to_l2`` 同：丢掉无 Cube 日；全日无则报物化。
 
     日包可带 ``clock``（τc_rank 前缀网格）；缺省用参数 ``clock``。
+    ``strict=True`` 时只要丢了任何一天就直接 ``MaterializeRequired``（缺立方必须失败），
+    用于 holdout 与 Arm·R 排序对齐口径；live 日常拟合容忍单票 L1 早于池立方的滞后，保持默认宽松。
     """
     from core.research.materialize.consumer import MaterializeRequired
     from core.research.materialize.cube_z import (
@@ -687,14 +690,21 @@ def _filter_days_with_l2(
     mask, miss = groups_with_day_cube(groups, clock=default_clock)
     n_keep = int(mask.sum())
     n_drop = len(day_list) - n_keep
-    if n_keep == 0:
+    if n_keep == 0 or (strict and n_drop > 0):
         hint, clks = _l2_materialize_hint(groups, default_clock=default_clock)
+        if strict and n_drop > 0 and n_keep > 0:
+            miss_err = (
+                f"strict: {n_drop}/{len(day_list)} 个交易日缺 L2 立方"
+                f"（例 {miss[0] if miss else '?'}），缺立方必须失败"
+            )
+        else:
+            miss_err = f"cube miss {miss[0]}" if miss else "截面立方缺失"
         raise MaterializeRequired(
             {
                 "error_code": "materialize_required",
                 "error": _format_l2_miss_error(
                     {
-                        "error": f"cube miss {miss[0]}" if miss else "截面立方缺失",
+                        "error": miss_err,
                         "clock": clks[0] if clks else default_clock,
                     },
                     default_clock=str(default_clock or "open"),
@@ -1094,6 +1104,7 @@ def fit_lambdarank(
     truncation_level: int = LAMBDARANK_TRUNCATION_LEVEL,
     z_clip: float = LAMBDARANK_Z_CLIP,
     sample_weights: Optional[Sequence[float]] = None,
+    strict_l2: bool = False,
 ) -> Dict[str, Any]:
     """LightGBM LambdaMART：按日截面 group，优化 NDCG。
 
@@ -1140,7 +1151,7 @@ def fit_lambdarank(
     except (TypeError, ValueError):
         trunc = int(LAMBDARANK_TRUNCATION_LEVEL)
     # 日包可带 clock（τc_rank 前缀网格）；统一走 _day_pack_clock
-    days = _filter_days_with_l2(days, clock="open")
+    days = _filter_days_with_l2(days, clock="open", strict=strict_l2)
     dead = _breadth_columns_all_dead(days, names)
     if dead:
         return {

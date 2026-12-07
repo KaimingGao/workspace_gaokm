@@ -167,7 +167,7 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 2. `cs_z_factor_sequence`：开盘立方，早于立方起点的行写 0。`age_td` 不参与
 3. 排序头再裁 ±`LAMBDARANK_Z_CLIP`（对齐 LambdaRank）；回归头不裁
 4. 非有限值 → 0。缺立方报 `MaterializeRequired`，不做列标准化回退
-5. **回归标签**：`train_arm_t` 对拷贝后的 `y` 走 `cross_section_zscore_y_panel`（L2 宇宙，与 Arm·R/L 同口径）；Holdout 评估再经 `cross_section_zscore_y_list`，不二次 z 训练缓冲。排序头仍用原始 `y`。meta / 报告写 `y_cross_section_zscore`
+5. **回归标签**：`train_arm_t` 对拷贝后的 `y` 走 `cross_section_zscore_y_panel`（L2 宇宙，与 Arm·R/L 同口径）；Holdout 评估再经 `cross_section_zscore_y_list`，不二次 z 训练缓冲。排序头仍用原始 `y`。meta / 报告写 `y_cross_section_zscore`。拟合 console：`ArmT … label=cross_section_z|raw`，`transformer fit start … label=…`（与 Arm·L 同口径）
 
 训练函数内 **不再** 做训练段列标准化。截面 z 之后的序列因子列也不再做 1%/99% clip。
 
@@ -199,7 +199,7 @@ x_seq (B, L, F+1) ── Linear ── sin PE ── Pre-LN Encoder × nlayers
 
 | task | 训练损失（落地默认） | 说明 |
 |--|--|--|
-| regression（oo / tc） | 纯 ``MSE`` | 百分点逐点均方。``TRANSFORMER_LISTNET_WEIGHT`` / `listnet_weight` >0 才加按日 ListNet（标签用日内 z）；默认 **λ=0** |
+| regression（oo / tc） | 纯 ``MSE`` | 日截面 z 逐点均方。``TRANSFORMER_LISTNET_WEIGHT`` / `listnet_weight` >0 才加按日 ListNet（标签用日内 z）；默认 **λ=0** |
 | rank（oo_rank / tc_rank） | 纯 ``LambdaRank``，截断 **30** | 同一日按收益排成稠密名次。一对里至少有一个落在当前分数前 30 名；权重是 ``|Δrank|·|Δdiscount| / IDCG@30``，IDCG 只累加前 30。整天再乘 ``log2(1+S)/S``（LightGBM ``lambdarank_norm``）。不抽样、不减日内均值、不除 ``|分数差|``。``TRANSFORMER_RANK_LISTNET_WEIGHT`` >0 才加 ListNet（τ 默认 1.5）；默认 **α=0** |
 
 HeadSpec：回归锁 `mse`，排序锁 `lambdarank`（`task_type=rank`；训练为纯 LambdaRank）。启动日志形如 `mse`、`lambdarank trunc=30`。权重 meta 记 `listnet_weight`（回归）或 `rank_listnet_weight` / `rank_listnet_tau` / `lambdarank_truncation`（排序）；排序头另记评测用 `ndcg_k=30`。
@@ -233,11 +233,11 @@ Arm·L 排序树：截断 30、120 棵、`max_depth=5`、`num_leaves=32`、`subs
 
 ### 8.1 指标
 
-`daily_cs_ic_report` → `cs_ic` / `cs_icir`、`cs_rank_ic` / `cs_rank_icir`、`cs_top_mean_y`、`cs_ls_mean_y`；另加 `pooled_ic`、`sign_hit`（deadband **0.05**）。
+`daily_cs_ic_report` → `cs_ic` / `cs_icir`、`cs_rank_ic` / `cs_rank_icir`、`cs_top_mean_y`、`cs_ls_mean_y`；另加 `pooled_ic`、`sign_hit`（函数默认 deadband **0.05**；回归头卡片评估 z 标签时改用 **0.5**，见下）。
 
 排序头卡片：Rank IC = `cs_rank_ic`，ICIR = `cs_icir`（日频 Pearson 均值/标准差），第三格 NDCG@30，命中 = `sign_hit`（排序分与实现收益同号，`|排序分|<0.05` 不计，显示为百分数），Top10% y = `cs_top_mean_y`。除命中外三位小数。
 
-回归头卡片五格：MSE = Holdout 逐点 `(ŷ−y)²` 的均值，预测和实现都是百分点，不截断。Rank IC = `cs_rank_ic`，ICIR = `cs_icir`，命中 = `sign_hit`（deadband 0.05），Top10% y = `cs_top_mean_y`。Rank IC、ICIR、Top10% y 与排序头同一口径，三位小数。概览闸看 MSE。硬闸仍用 Rank IC / Rank ICIR。拟合曲线的 epoch 点只留 `rank_ic`、`ndcg30`、`mse`。
+回归头卡片五格：MSE = Holdout 逐点 `(ŷ−y)²` 的均值，预测和实现都是日截面 z 单位，不截断。Rank IC = `cs_rank_ic`，ICIR = `cs_icir`，命中 = `sign_hit`（deadband 0.5，z 单位：|ŷ|<0.5σ 视为无方向），Top10% y = `cs_top_mean_y`。Rank IC、ICIR、Top10% y 与排序头同一口径，三位小数。概览闸看 MSE。硬闸仍用 Rank IC / Rank ICIR。拟合曲线的 epoch 点只留 `rank_ic`、`ndcg30`、`mse`。
 
 ### 8.2 `hard_gate_vs_baseline`（相对 Arm·L）
 

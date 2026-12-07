@@ -329,10 +329,10 @@ function paintMetrics(ui, pack) {
           ["Top10% y", "Holdout 日截面 ŷ 头部 10% 实现收益均值"],
         ]
       : [
-          ["MSE", "Holdout 逐点均方误差。预测和实现都是百分点，不截断"],
+          ["MSE", "Holdout 逐点均方误差。预测和实现都是日截面 z 单位，不截断"],
           ["Rank IC", "每日截面 Spearman 再对日平均"],
           ["ICIR", "日频 Pearson IC 均值/标准差"],
-          ["命中", "样本外方向命中率，|ŷ|<0.05 个百分点不计"],
+          ["命中", "样本外方向命中率，|ŷ|<0.5σ（z 单位）不计"],
           ["Top10% y", "Holdout 日截面 ŷ 头部 10% 实现收益均值"],
         ];
     slots.forEach((slot, i) => {

@@ -177,10 +177,10 @@
               <span class="yhat-tf-arm-state" data-recipe-replay-state data-state="idle"><span>待运行</span></span>
             </header>
             <div class="yhat-tf-arm-metrics yhat-tf-arm-metrics--five">
-              <div><span title="Holdout 逐点均方误差。预测和实现都是百分点，不截断">MSE</span><strong>—</strong></div>
+              <div><span title="Holdout 逐点均方误差。预测和实现都是日截面 z 单位，不截断">MSE</span><strong>—</strong></div>
               <div><span title="每日截面 Spearman 再对日平均">Rank IC</span><strong>—</strong></div>
               <div><span title="日频 Pearson IC 均值/标准差">ICIR</span><strong>—</strong></div>
-              <div><span title="样本外方向命中率，|ŷ|&lt;0.05 个百分点不计">命中</span><strong>—</strong></div>
+              <div><span title="样本外方向命中率，|ŷ|&lt;0.5σ（z 单位）不计">命中</span><strong>—</strong></div>
               <div><span title="Holdout 日截面 ŷ 头部 10% 实现收益均值">Top10% y</span><strong>—</strong></div>
             </div>
             <pre class="yhat-tf-arm-log" data-recipe-replay-log hidden></pre>
@@ -331,10 +331,10 @@
               <span class="yhat-tf-arm-state" data-recipe-replay-state data-state="idle"><span>待运行</span></span>
             </header>
             <div class="yhat-tf-arm-metrics yhat-tf-arm-metrics--five">
-              <div><span title="Holdout 逐点均方误差。预测和实现都是百分点，不截断">MSE</span><strong>—</strong></div>
+              <div><span title="Holdout 逐点均方误差。预测和实现都是日截面 z 单位，不截断">MSE</span><strong>—</strong></div>
               <div><span title="每日截面 Spearman 再对日平均">Rank IC</span><strong>—</strong></div>
               <div><span title="日频 Pearson IC 均值/标准差">ICIR</span><strong>—</strong></div>
-              <div><span title="样本外方向命中率，|ŷ|&lt;0.05 个百分点不计">命中</span><strong>—</strong></div>
+              <div><span title="样本外方向命中率，|ŷ|&lt;0.5σ（z 单位）不计">命中</span><strong>—</strong></div>
               <div><span title="Holdout 日截面 ŷ 头部 10% 实现收益均值">Top10% y</span><strong>—</strong></div>
             </div>
             <pre class="yhat-tf-arm-log" data-recipe-replay-log hidden></pre>

@@ -1737,16 +1737,41 @@ def _scores_for_head(
         gap_rows = np.array(window_seq.gap, dtype=np.float32, copy=True)[rows]
         seq_rows.apply_saved_clip(gap_rows, clip)
     pred = _predict_matrix({**bundle, "meta": meta}, X, seq_rows, gap_rows)
+    restore_stats = None
+    head = str(bundle.get("head") or "")
+    if head in ("oo", "tc") and bool(meta.get("y_cross_section_zscore")):
+        from core.research.feature_standardize import rolling_cross_section_y_stats
+
+        restore_stats = rolling_cross_section_y_stats(
+            getattr(panel, "y", []),
+            dates,
+            # oo 的 y[d] 要到 d+1 开盘才实现；T 打分只能吃截至 T−1 已实现的标签。
+            label_lag_days=1 if head == "oo" else 0,
+        )
     out: Dict[Tuple[str, str], float] = {}
+    skipped_restore = 0
     for pos, row_i in enumerate(keep_out):
         try:
             val = float(pred[pos])
         except (TypeError, ValueError, IndexError):
             continue
-        if val != val:
+        if not np.isfinite(val):
             continue
+        day = dates[row_i]
+        if restore_stats is not None:
+            stat = restore_stats.get(day)
+            if stat is None:
+                skipped_restore += 1
+                continue
+            val = val * float(stat["sd"]) + float(stat["mu"])
         code = str(panel.codes[row_i])
-        out[(code, dates[row_i])] = val
+        out[(code, day)] = val
+    if skipped_restore:
+        logger.warning(
+            "%s 缺少截至 T−1 的历史标签统计，%s 条 z 分未写出",
+            head,
+            skipped_restore,
+        )
     return out
 
 

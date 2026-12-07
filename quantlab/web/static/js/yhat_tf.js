@@ -1053,7 +1053,7 @@ function renderContrast(root, st, metrics) {
     } else {
       if (labs[0]) {
         labs[0].textContent = "MSE";
-        labs[0].title = "Holdout 逐点均方误差。预测和实现都是百分点，不截断";
+        labs[0].title = "Holdout 逐点均方误差。预测和实现都是日截面 z 单位，不截断";
       }
       if (labs[1]) {
         labs[1].textContent = "Rank IC";
@@ -1065,7 +1065,7 @@ function renderContrast(root, st, metrics) {
       }
       if (labs[3]) {
         labs[3].textContent = "命中";
-        labs[3].title = "样本外方向命中率，|ŷ|<0.05 个百分点不计";
+        labs[3].title = "样本外方向命中率，|ŷ|<0.5σ（z 单位）不计";
       }
       if (labs[4]) {
         labs[4].textContent = "Top10% y";
