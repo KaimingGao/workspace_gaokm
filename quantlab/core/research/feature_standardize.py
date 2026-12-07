@@ -311,6 +311,58 @@ def mirror_z_alias_value(row: Dict[str, Any], name: str, val: Any) -> None:
             row[canon] = val
 
 
+def cross_section_zscore_y(
+    y: Any,
+    groups: Optional[Sequence[Any]] = None,
+    *,
+    eps: float = 1e-12,
+) -> Any:
+    """按日截面对 1D ``y`` 做总体 z-score；单日内样本太少或 σ≈0 时记 0（落在当天均值上）。
+
+    返回 ``(z, stats)``，其中 ``stats`` 是 ``{group_key: {"mu": float, "sd": float}}``；
+    预测反标准化时可按当天日期查表。``groups`` 缺省视为全截面同一组（训练窗全局归一），
+    本项目拟合回归头时应显式传入 ``dates_c``。
+    """
+    import numpy as np
+
+    arr = np.asarray(y, dtype=np.float64).reshape(-1)
+    n = int(arr.shape[0])
+    if n == 0:
+        return arr, {}
+    if groups is None:
+        groups = ["_"] * n
+    groups = [str(g)[:10] for g in groups]
+    out = np.array(arr, copy=True)
+    stats: Dict[str, Dict[str, float]] = {}
+    buckets: Dict[str, List[int]] = {}
+    for i, g in enumerate(groups):
+        buckets.setdefault(normalize_cs_group_key(g), []).append(i)
+    for key, idxs in buckets.items():
+        ix = np.asarray(idxs, dtype=np.int64)
+        col = out[ix]
+        finite = np.isfinite(col)
+        m = int(finite.sum())
+        if m < 2:
+            if m:
+                out[ix[finite]] = 0.0
+            continue
+        vals = col[finite]
+        mu = float(vals.mean())
+        var = float(np.mean((vals - mu) ** 2))
+        if (not math.isfinite(var)) or var <= eps:
+            out[ix[finite]] = 0.0
+            stats[key] = {"mu": mu, "sd": 0.0}
+            continue
+        sd = math.sqrt(var)
+        if sd < 1e-12:
+            out[ix[finite]] = 0.0
+            stats[key] = {"mu": mu, "sd": sd}
+        else:
+            out[ix[finite]] = (vals - mu) / sd
+            stats[key] = {"mu": mu, "sd": sd}
+    return out, stats
+
+
 def cross_section_zscore_dicts(
     rows: Sequence[Mapping[str, Any]],
     names: Sequence[str],

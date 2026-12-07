@@ -35,10 +35,9 @@ from core.research.oo_model_compact import (
 )
 from core.research.panel_matrix import (
     collect_tau_compact,
-    fit_keepall_ridge_matrix,
     named_columns,
-    predict_ridge_matrix,
 )
+from core.research.tc_ridge import fit_tc_ridge_matrix, predict_tc_ridge_matrix
 from core.research.portfolio_bars import load_portfolio_stock_bars
 from core.research.tau_panel import theme_sample_weights
 from core.research.tc_model import TAU_FIT_DROP_ALIASES, TAU_Z_FEATURES
@@ -182,6 +181,7 @@ def _fit_predict_oo(
         min_samples=24,
         row_dates=dates,
         cross_section_zscore=True,
+        cross_section_zscore_y=True,
     )
     if model is None or not report.get("success"):
         raise RuntimeError(f"oo fit failed: {(report or {}).get('error')}")
@@ -214,7 +214,7 @@ def _fit_predict_tc(
     ys_tr = [ys[i] for i in train_idx]
     metas_tr = [metas[i] for i in train_idx]
     theme_w = theme_sample_weights(metas_tr, theme_boost=theme_boost)
-    fit = fit_keepall_ridge_matrix(
+    fit = fit_tc_ridge_matrix(
         X_fit[np.asarray(train_idx, dtype=np.int64)],
         np.asarray(ys_tr, dtype=np.float64),
         kept,
@@ -222,11 +222,12 @@ def _fit_predict_tc(
         sample_weights=theme_w,
         row_dates=dates_tr,
         cross_section_zscore=True,
+        cross_section_zscore_y=True,
     )
     if not fit.get("success"):
         raise RuntimeError(f"tc fit failed: {fit.get('error')}")
     dates_te = [dates[i] for i in test_idx]
-    preds = predict_ridge_matrix(
+    preds = predict_tc_ridge_matrix(
         fit,
         X_fit[np.asarray(test_idx, dtype=np.int64)],
         kept,

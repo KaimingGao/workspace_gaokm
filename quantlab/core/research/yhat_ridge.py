@@ -66,7 +66,7 @@ def fit_ridge(
     alpha: float,
 ) -> Optional[Tuple[float, np.ndarray]]:
     """带截距的岭回归。样本不足或求解失败返回 None。"""
-    from core.research.panel_matrix import _ridge_solve_np
+    from core.research.ridge_common import _ridge_solve_np
 
     mat = np.asarray(X, dtype=np.float64)
     target = np.asarray(y, dtype=np.float64).reshape(-1)

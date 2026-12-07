@@ -848,6 +848,7 @@ class TestArmLLiveAligned(unittest.TestCase):
         pred_m.assert_called_once()
         kw = fit_m.call_args.kwargs
         self.assertTrue(kw.get("cross_section_zscore"))
+        self.assertTrue(kw.get("cross_section_zscore_y"))
         self.assertEqual(list(kw.get("row_idx") or []), train_idx)
         cbs = kw.get("callbacks") or []
         self.assertEqual(len(cbs), 1)
@@ -1100,6 +1101,7 @@ class TestArmLLiveAligned(unittest.TestCase):
                 "sample_count": 40,
                 "active_features": ["z_a"],
                 "excluded_features": [],
+                "y_cross_section_zscore": True,
             }
 
         saved: dict = {}
@@ -1135,6 +1137,7 @@ class TestArmLLiveAligned(unittest.TestCase):
         self.assertEqual(out["n_train"], 40)
         self.assertEqual(saved["blob"]["feature_names"], ["z_a"])
         self.assertAlmostEqual(saved["blob"]["intercept"], 0.01)
+        self.assertTrue(saved["meta"].get("y_cross_section_zscore"))
         self.assertIsNone(saved["meta"]["eval_start"])
 
         saved.clear()

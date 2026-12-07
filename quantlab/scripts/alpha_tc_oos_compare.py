@@ -26,10 +26,9 @@ from core.research.holdout import (
 from core.research.panel_matrix import (
     collect_tau_compact,
     fill_rates_from_matrix,
-    fit_keepall_ridge_matrix,
     named_columns,
-    predict_ridge_matrix,
 )
+from core.research.tc_ridge import fit_tc_ridge_matrix, predict_tc_ridge_matrix
 from core.research.portfolio_bars import load_portfolio_stock_bars
 from core.research.tc_model import (
     TAU_FIT_DROP_ALIASES,
@@ -185,7 +184,7 @@ def fit_holdout(
     theme_w = theme_sample_weights(metas_tr, theme_boost=theme_boost)
 
     row_tr = np.asarray(train_idx, dtype=np.int64)
-    fit = fit_keepall_ridge_matrix(
+    fit = fit_tc_ridge_matrix(
         X_fit[row_tr],
         np.asarray(ys_tr, dtype=np.float64),
         feat_names,
@@ -203,7 +202,7 @@ def fit_holdout(
 
     row_te = np.asarray(test_idx, dtype=np.int64)
     preds = (
-        predict_ridge_matrix(
+        predict_tc_ridge_matrix(
             fit,
             X_fit[row_te],
             feat_names,

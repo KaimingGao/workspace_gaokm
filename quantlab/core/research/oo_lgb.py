@@ -1,6 +1,7 @@
 """ŷ_oo 回归 LightGBM（正式唯一后端）。
 
-超参沿用 ``HORIZON_LGB``；标签仍是 open→open 百分点收益（非 LambdaRank）。
+超参沿用 ``HORIZON_LGB``；标签默认为 open→open 百分点收益（非 LambdaRank），
+产品入口经 ``cross_section_zscore_y`` 做日截面 z。
 推理包 schema=``oo_lgb_v1``，经 ``OoLightgbmScorer`` 适配既有 ``predict`` 调用面。
 """
 
@@ -150,6 +151,7 @@ def fit_oo_lgb_matrix(
     fitted_as_of: Optional[str] = None,
     row_dates: Optional[Sequence[str]] = None,
     cross_section_zscore: bool = True,
+    cross_section_zscore_y: bool = False,
     callbacks: Optional[Sequence[Any]] = None,
     feature_dtype: Any = np.float32,
     sample_weights: Optional[Sequence[float]] = None,
@@ -203,6 +205,7 @@ def fit_oo_lgb_matrix(
     dates_c = dates_for_complete_rows(
         date_src, prep_meta.get("complete_row_indices") or []
     )
+    y_zscore_applied = False
     if use_cs and dates_c is not None and len(dates_c) == int(x_c.shape[0]):
         from core.research.materialize.cube_z import (
             align_fit_rows_to_l2,
@@ -217,6 +220,11 @@ def fit_oo_lgb_matrix(
         x_z = cs_z_matrix_prefer_cube(
             x_c, active, dates_c, clock="open", inplace=True
         )
+        if cross_section_zscore_y:
+            from core.research.feature_standardize import cross_section_zscore_y as _cszy
+
+            y_c, _y_stats = _cszy(y_c, dates_c)
+            y_zscore_applied = True
     else:
         from core.research.oo_model_compact import _zscore_matrix
 
@@ -264,6 +272,9 @@ def fit_oo_lgb_matrix(
         callbacks=callbacks,
         release_hold=hold,
     )
+    y_label = "open[T+1]/open[T]-1"
+    if y_zscore_applied:
+        y_label = f"cross_section_z({y_label})"
     blob = pack_tree_return_model(
         head="oo",
         backend="lightgbm",
@@ -273,7 +284,7 @@ def fit_oo_lgb_matrix(
         schema=SCHEMA_OO_LGB,
         hyperparams=hyper,
         kind="return",
-        y_label="open[T+1]/open[T]-1",
+        y_label=y_label,
     )
     blob["impute_stds"] = _means_dict(active, impute_std)
     fi = _importance_rows_oo(active, gain if gain is not None else _gain_from_booster(booster, len(active)))
@@ -282,6 +293,7 @@ def fit_oo_lgb_matrix(
     blob["horizon_days"] = int(horizon_days or 1)
     blob["excluded_features"] = list(excluded or [])
     blob["solver"] = "lightgbm"
+    blob["y_cross_section_zscore"] = bool(y_zscore_applied)
     if fitted_as_of:
         blob["fitted_as_of"] = str(fitted_as_of)
     report: Dict[str, Any] = {
@@ -293,6 +305,7 @@ def fit_oo_lgb_matrix(
         "hyperparams": hyper,
         "feature_importance": fi,
         "horizon_days": int(horizon_days or 1),
+        "y_cross_section_zscore": bool(y_zscore_applied),
     }
     return blob, report
 

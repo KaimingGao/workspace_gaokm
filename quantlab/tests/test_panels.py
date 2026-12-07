@@ -366,12 +366,12 @@ class TestCompactBreadth(unittest.TestCase):
                 else:
                     self.assertAlmostEqual(got, float(raw), places=6, msg=canon)
 
-class TestKeepallRidgeMatrix(unittest.TestCase):
+class TestTcRidgeMatrix(unittest.TestCase):
     def test_matches_dict_ols_weights_missing_and_predict(self):
         from core.research.factor_ols_fit import fit_factor_ols_from_panel
-        from core.research.panel_matrix import (
-            fit_keepall_ridge_matrix,
-            predict_ridge_matrix,
+        from core.research.tc_ridge import (
+            fit_tc_ridge_matrix,
+            predict_tc_ridge_matrix,
         )
         from core.research.tc_model import _predict_rows
 
@@ -406,7 +406,7 @@ class TestKeepallRidgeMatrix(unittest.TestCase):
             sample_weights=weights,
             collinearity_policy="keep_all",
         )
-        mat_fit = fit_keepall_ridge_matrix(
+        mat_fit = fit_tc_ridge_matrix(
             X,
             ys,
             names,
@@ -426,7 +426,7 @@ class TestKeepallRidgeMatrix(unittest.TestCase):
             float(dict_fit["intercept"]), float(mat_fit["intercept"]), places=5
         )
         dict_pred = _predict_rows(dict_fit, rows[:4])
-        mat_pred = predict_ridge_matrix(mat_fit, X[:4], names)
+        mat_pred = predict_tc_ridge_matrix(mat_fit, X[:4], names)
         self.assertEqual(len(dict_pred), len(mat_pred))
         for a, b in zip(dict_pred, mat_pred):
             self.assertAlmostEqual(float(a), float(b), places=5)
@@ -434,7 +434,7 @@ class TestKeepallRidgeMatrix(unittest.TestCase):
     def test_missing_cube_day_skips_only_that_row(self):
         from unittest import mock
 
-        from core.research.panel_matrix import predict_ridge_matrix
+        from core.research.tc_ridge import predict_tc_ridge_matrix
 
         fit = {
             "coefficients": {"f0": 2.0},
@@ -450,7 +450,7 @@ class TestKeepallRidgeMatrix(unittest.TestCase):
             "core.research.materialize.cube_z.cs_z_kept_rows",
             side_effect=_kept,
         ):
-            out = predict_ridge_matrix(
+            out = predict_tc_ridge_matrix(
                 fit,
                 np.ones((3, 1)),
                 ["f0"],

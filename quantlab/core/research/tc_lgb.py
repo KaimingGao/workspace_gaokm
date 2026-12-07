@@ -1,6 +1,7 @@
 """ŷ_τc 回归 LightGBM（正式唯一后端；对齐 ``oo_lgb``）。
 
-超参沿用 ``HORIZON_LGB``；标签仍是 τ→close 百分点收益。
+超参沿用 ``HORIZON_LGB``；标签默认为 τ→close 百分点收益，
+产品入口经 ``cross_section_zscore_y`` 做日截面 z。
 推理包 schema=``tau_lgb_v1``；经 ``predict_tree_return`` / tip ``explain_tree_return``。
 """
 
@@ -100,6 +101,7 @@ def fit_tc_lgb_matrix(
     row_dates: Optional[Sequence[str]] = None,
     sample_weights: Optional[Sequence[float]] = None,
     cross_section_zscore: bool = True,
+    cross_section_zscore_y: bool = False,
     clock: str = "open",
     callbacks: Optional[Sequence[Any]] = None,
     extra_params: Optional[Dict[str, Any]] = None,
@@ -160,6 +162,7 @@ def fit_tc_lgb_matrix(
         date_src, prep_meta.get("complete_row_indices") or []
     )
     clk = str(clock or "open").strip() or "open"
+    y_zscore_applied = False
     if use_cs and dates_c is not None and len(dates_c) == int(x_c.shape[0]):
         from core.research.materialize.cube_z import (
             align_fit_rows_to_l2,
@@ -180,6 +183,11 @@ def fit_tc_lgb_matrix(
         x_z = cs_z_matrix_prefer_cube(
             x_c, active, dates_c, clock=clk, inplace=True
         )
+        if cross_section_zscore_y:
+            from core.research.feature_standardize import cross_section_zscore_y as _cszy
+
+            y_c, _y_stats = _cszy(y_c, dates_c)
+            y_zscore_applied = True
     else:
         from core.research.oo_model_compact import _zscore_matrix
 
@@ -229,6 +237,9 @@ def fit_tc_lgb_matrix(
         callbacks=callbacks,
         release_hold=hold,
     )
+    y_label = "close[T]/price[τ]-1"
+    if y_zscore_applied:
+        y_label = f"cross_section_z({y_label})"
     blob = pack_tree_return_model(
         head="tc",
         backend="lightgbm",
@@ -238,7 +249,7 @@ def fit_tc_lgb_matrix(
         schema=SCHEMA_TC_LGB,
         hyperparams=hyper,
         kind="return",
-        y_label="close[T]/price[τ]-1",
+        y_label=y_label,
     )
     blob["impute_stds"] = _means_dict(active, impute_std)
     fi = _importance_rows_tc(
@@ -251,6 +262,7 @@ def fit_tc_lgb_matrix(
     blob["coefficients"] = {}
     blob["intercept"] = 0.0
     blob["horizon_mode"] = "tau_to_close"
+    blob["y_cross_section_zscore"] = bool(y_zscore_applied)
     if fitted_as_of:
         blob["fitted_as_of"] = str(fitted_as_of)
     report: Dict[str, Any] = {
@@ -261,6 +273,7 @@ def fit_tc_lgb_matrix(
         "excluded_features": list(excluded or []),
         "hyperparams": hyper,
         "feature_importance": fi,
+        "y_cross_section_zscore": bool(y_zscore_applied),
     }
     return blob, report
 

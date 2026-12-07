@@ -466,6 +466,7 @@ def _run_arm_l_regression(
                 row_dates=dates,
                 sample_weights=weights,
                 cross_section_zscore=True,
+                cross_section_zscore_y=True,
                 clock="open",
                 callbacks=step_cb,
             )
@@ -480,6 +481,7 @@ def _run_arm_l_regression(
                 row_idx=tr,
                 row_dates=dates,
                 cross_section_zscore=True,
+                cross_section_zscore_y=True,
                 callbacks=step_cb,
             )
             predict_fn = predict_oo_lgb_matrix
@@ -489,7 +491,7 @@ def _run_arm_l_regression(
             "success": False,
             "error": f"MaterializeRequired: {exc}",
             "elapsed_sec": round(time.time() - t0, 2),
-            "note": "live fit_*_lgb_matrix + L2 cube CS-z",
+            "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
         }
     except MemoryError:
         return {
@@ -497,7 +499,7 @@ def _run_arm_l_regression(
             "success": False,
             "error": _arml_oom_error(),
             "elapsed_sec": round(time.time() - t0, 2),
-            "note": "live fit_*_lgb_matrix + L2 cube CS-z",
+            "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
         }
     if blob is None:
         return {
@@ -506,7 +508,7 @@ def _run_arm_l_regression(
             "error": (report or {}).get("error") or "LightGBM 拟合失败",
             "report": report,
             "elapsed_sec": round(time.time() - t0, 2),
-            "note": "live fit_*_lgb_matrix + L2 cube CS-z",
+            "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
         }
     n_train = int((report or {}).get("sample_count") or blob.get("sample_count") or len(tr))
     print(
@@ -550,7 +552,7 @@ def _run_arm_l_regression(
             "n_train": n_train,
             "n_test": len(te),
             "elapsed_sec": round(time.time() - t0, 2),
-            "note": "live fit_*_lgb_matrix + L2 cube CS-z",
+            "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
         }
     metrics = _eval_pack(preds, ys, metas, level=True) if preds else {}
     metrics.update(
@@ -564,7 +566,7 @@ def _run_arm_l_regression(
             "n_pred_miss": int(n_miss),
             "elapsed_sec": round(time.time() - t0, 2),
             "rss_mb": _rss_mb(),
-            "note": "live fit_*_lgb_matrix + L2 cube CS-z",
+            "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
             "max_train_cap": int(max_tr),
             "theme_boost": theme_boost,
             "live_aligned": True,
@@ -580,6 +582,7 @@ def _run_arm_l_regression(
             "factor_pack": _factor_pack(hid, None),
             "factor_names": feat_names,
             "solver": str(blob.get("solver") or "lightgbm"),
+            "y_cross_section_zscore": bool(blob.get("y_cross_section_zscore")),
             "seed": None,
             **span,
         },
@@ -846,7 +849,7 @@ def _fit_arm_r_like_hub(
     from core.research.materialize.consumer import MaterializeRequired
     from core.research.oo_model_compact import fit_oo_ridge_matrix, predict_oo_matrix
 
-    note = "Ridge · 枢纽同口径 · 完整行 · 缺测跳过"
+    note = "Ridge · 枢纽同口径 · 完整行 · 缺测跳过 · label CS-z"
     try:
         model, report = fit_oo_ridge_matrix(
             np.asarray(X),
@@ -858,6 +861,7 @@ def _fit_arm_r_like_hub(
             min_samples=24,
             row_dates=list(dates),
             cross_section_zscore=True,
+            cross_section_zscore_y=True,
         )
     except MaterializeRequired as exc:
         return {
@@ -995,6 +999,7 @@ def _fit_arm_r_like_hub(
             "z_clip": None,
             "missing": "skip",
             "task": "regression",
+            "y_cross_section_zscore": bool(report.get("y_cross_section_zscore")),
             "seed": None,
             **span,
         },
@@ -1015,15 +1020,15 @@ def _fit_arm_r_tc(
     ridge_alpha: float,
     t0: float,
 ) -> Dict[str, Any]:
-    """ŷ_τc 与 main 的 ``fit_keepall_ridge_matrix`` 同口径。
+    """ŷ_τc 与 main 的 ``fit_tc_ridge_matrix`` 同口径。
 
     共线列保留。主题日样本权 1.5，其余 1。Holdout 上任一入模列缺测，整行不进指标。
     """
     from core.research.materialize.consumer import MaterializeRequired
-    from core.research.panel_matrix import fit_keepall_ridge_matrix, predict_ridge_matrix
+    from core.research.tc_ridge import fit_tc_ridge_matrix, predict_tc_ridge_matrix
     from core.signal.factors.sum_identity import filter_predict_active_names
 
-    note = "Ridge · τc 枢纽同口径 · 共线保留 · 主题日×1.5 · 缺列整行不算"
+    note = "Ridge · τc 枢纽同口径 · 共线保留 · 主题日×1.5 · 缺列整行不算 · label CS-z"
     tr_ii = np.asarray(list(tr_pos), dtype=np.int64)
     te_ii = np.asarray(list(te_pos), dtype=np.int64)
     x_arr = np.asarray(X, dtype=np.float64)
@@ -1034,7 +1039,7 @@ def _fit_arm_r_tc(
     if theme_all is not None and int(theme_all.shape[0]) == int(x_arr.shape[0]):
         weights = [float(v) for v in np.asarray(theme_all, dtype=np.float64)[tr_ii].tolist()]
     try:
-        fit = fit_keepall_ridge_matrix(
+        fit = fit_tc_ridge_matrix(
             x_arr[tr_ii],
             y_tr,
             names,
@@ -1042,6 +1047,7 @@ def _fit_arm_r_tc(
             sample_weights=weights,
             row_dates=dates_tr,
             cross_section_zscore=True,
+            cross_section_zscore_y=True,
         )
     except MaterializeRequired as exc:
         return {
@@ -1097,7 +1103,7 @@ def _fit_arm_r_tc(
     )
     try:
         raw_preds = (
-            predict_ridge_matrix(
+            predict_tc_ridge_matrix(
                 fit,
                 x_arr[te_ii],
                 names,
@@ -1190,6 +1196,7 @@ def _fit_arm_r_tc(
             "z_clip": None,
             "missing": "complete",
             "task": "regression",
+            "y_cross_section_zscore": bool(fit.get("y_cross_section_zscore")),
             "seed": None,
             **span,
         },
@@ -1225,7 +1232,7 @@ def _run_arm_r(
     dates = [str(d)[:10] for d in fac.dates]
     X = fac.X
     y = np.asarray(fac.y, dtype=np.float64)
-    note = "Ridge · L2 cube CS-z"
+    note = "Ridge · L2 cube CS-z · label CS-z"
     if rank:
         note = "Ridge · L2 cube CS-z · 训练标签=日内稠密名次"
     tr = [int(i) for i in train_idx]

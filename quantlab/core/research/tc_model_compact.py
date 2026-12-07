@@ -613,6 +613,7 @@ def fit_tau_model_matrices(
         row_dates=dates_use,
         sample_weights=theme_w_tr,
         cross_section_zscore=True,
+        cross_section_zscore_y=True,
         clock=clk,
     )
     if blob is None:
@@ -672,6 +673,7 @@ def fit_tau_model_matrices(
         "fill_keys": fill_keys,
         "feature_fill": feature_fill,
         "use_cs": use_cs,
+        "y_cross_section_zscore": bool((lgb_rep or {}).get("y_cross_section_zscore")),
         "theme_boost": theme_boost,
         "use_theme_weights": use_theme_weights,
         "research_model": model,

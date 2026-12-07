@@ -360,10 +360,10 @@ class TestPrepareMatrixSparseCoverage(unittest.TestCase):
         self.assertEqual(y_c.shape[0], 120)
         self.assertTrue(meta["dropped_for_coverage"])
 
-    def test_dict_panel_and_keepall_matrix_drop_the_same_sparse_column(self) -> None:
+    def test_dict_panel_and_tc_matrix_drop_the_same_sparse_column(self) -> None:
         """字典面板和 τc 矩阵与 ŷ_oo 矩阵用同一道 1/4 门槛。"""
         from core.research.factor_ols_fit import _prepare_complete_panel
-        from core.research.panel_matrix import _prepare_complete_matrix
+        from core.research.tc_ridge import _prepare_complete_matrix
 
         n = 200
         rows = []

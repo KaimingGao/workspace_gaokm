@@ -2,7 +2,7 @@
 
 宇宙 = 当前沪深300成分固定池，贯穿全部训练与评测日期，不用大池（股票分档已下线，不再切 A 档）。
 模型跟调仓：读研究枢纽 ``arms.json``。回归头 Arm·R 用 Ridge（ŷ_oo 同
-``fit_oo_ridge_matrix``，ŷ_τc 同 ``fit_keepall_ridge_matrix``），Arm·L 用 LightGBM。
+``fit_oo_ridge_matrix``，ŷ_τc 同 ``fit_tc_ridge_matrix``），Arm·L 用 LightGBM。
 排序头 Arm·L 用 LambdaMART，Arm·R 用日内稠密名次的 Ridge。每折在 fit_end 前重训。
 
 四头各自独立评测，互不联合过闸：
@@ -582,6 +582,7 @@ def _fit_tc_lgb(
         fitted_as_of=fit_end,
         row_dates=dates,
         cross_section_zscore=True,
+        cross_section_zscore_y=True,
         clock="open",
         extra_params=ROLL_GATE_LGB_EXTRA,
     )
@@ -614,6 +615,7 @@ def _fit_oo_lgb(
         fitted_as_of=fit_end,
         row_dates=dates,
         cross_section_zscore=True,
+        cross_section_zscore_y=True,
         extra_params=ROLL_GATE_LGB_EXTRA,
     )
     if model is None or not (isinstance(report, dict) and report.get("success")):
@@ -683,14 +685,15 @@ def _fit_return_model(
             fitted_as_of=fit_end,
             row_dates=dates,
             cross_section_zscore=True,
+            cross_section_zscore_y=True,
         )
         if model is None or not (isinstance(report, dict) and report.get("success")):
             return "", None
         return "ridge", model
-    from core.research.panel_matrix import fit_keepall_ridge_matrix
+    from core.research.tc_ridge import fit_tc_ridge_matrix
 
     theme_w = _theme_day_weights(x, names)
-    fit = fit_keepall_ridge_matrix(
+    fit = fit_tc_ridge_matrix(
         np.asarray(x, dtype=np.float64),
         y,
         names,
@@ -698,6 +701,7 @@ def _fit_return_model(
         sample_weights=None if theme_w is None else [float(v) for v in theme_w.tolist()],
         row_dates=dates,
         cross_section_zscore=True,
+        cross_section_zscore_y=True,
     )
     if not isinstance(fit, dict) or not fit.get("success"):
         return "", None
@@ -727,9 +731,9 @@ def _predict_return(
         from core.research.oo_model_compact import predict_oo_matrix
 
         return predict_oo_matrix(model, x, names, idx, row_dates=dates)
-    from core.research.panel_matrix import predict_ridge_matrix
+    from core.research.tc_ridge import predict_tc_ridge_matrix
 
-    return predict_ridge_matrix(model, x, names, row_dates=dates)
+    return predict_tc_ridge_matrix(model, x, names, row_dates=dates)
 
 
 def _fit_rank_model(

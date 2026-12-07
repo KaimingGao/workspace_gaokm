@@ -264,7 +264,7 @@ class TestRidgeHoldout(unittest.TestCase):
         self.assertEqual(out.get("n_features"), 2)
         self.assertIn("缺测跳过", str(out.get("note") or ""))
 
-    def test_tc_matches_main_keepall_and_drops_partial_row(self):
+    def test_tc_matches_main_ridge_and_drops_partial_row(self):
         """ŷ_τc：主题日加权，Holdout 缺任一入模列则整行不进指标。"""
         from scripts.run_yhat_transformer_holdout import _run_arm_r
 

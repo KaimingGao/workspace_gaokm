@@ -253,7 +253,7 @@ L1 存的是特征行和拟合标签 y，不存可成交价格。消费方仍读
 
 **按钟 L2 / τ 网格 L1**：分钟线 Ready 后点「物化特征（L1/L2）」；`do_l1_tau_grid` + `suggested_tau_clocks`；无对应 L1 则跳过该日。
 
-**OOS 口径**：`predict_ridge_matrix` / `predict_p_up_rows` 经 `cs_z_*_prefer_cube` 与训练同读 L2（只用 Cube）。
+**OOS 口径**：`predict_tc_ridge_matrix` / `predict_p_up_rows` 经 `cs_z_*_prefer_cube` 与训练同读 L2（只用 Cube）。
 
 模块：`core/research/materialize/`（`catalog` / `l1_jobs` / `l2_jobs` / `cube_z` / `orchestrate`）。
 

@@ -105,10 +105,16 @@ class TestTcLgbFitWeights(unittest.TestCase):
                 row_dates=dates,
                 sample_weights=weights,
                 cross_section_zscore=True,
+                cross_section_zscore_y=True,
                 min_samples=4,
             )
         self.assertTrue(rep.get("success"), rep)
         self.assertIsNotNone(blob)
+        self.assertTrue(rep.get("y_cross_section_zscore"))
+        self.assertTrue(blob.get("y_cross_section_zscore"))
+        self.assertIn(
+            "cross_section_z(", str((blob.get("y_spec") or {}).get("label") or "")
+        )
         w = captured.get("w")
         self.assertIsNotNone(w)
         self.assertEqual(int(w.shape[0]), int(keep.sum()))
