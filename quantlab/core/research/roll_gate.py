@@ -673,7 +673,7 @@ def _fit_return_model(
     if x.shape[0] < 80 or not names:
         return "", None
     if head == "oo":
-        from core.research.oo_model_compact import fit_oo_ridge_matrix
+        from core.research.oo_ridge import fit_oo_ridge_matrix
 
         model, report = fit_oo_ridge_matrix(
             x,
@@ -728,7 +728,7 @@ def _predict_return(
 
         return predict_tc_lgb_matrix(model, x, names, idx, row_dates=dates)
     if head == "oo":
-        from core.research.oo_model_compact import predict_oo_matrix
+        from core.research.oo_ridge import predict_oo_matrix
 
         return predict_oo_matrix(model, x, names, idx, row_dates=dates)
     from core.research.tc_ridge import predict_tc_ridge_matrix

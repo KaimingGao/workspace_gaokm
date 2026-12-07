@@ -44,11 +44,12 @@ def cs_z_fit_matrix(
     *,
     clock: str = "open",
     cs_zscore_y: bool = False,
-) -> Tuple[np.ndarray, np.ndarray, List[str], Optional[np.ndarray]]:
+) -> Tuple[np.ndarray, np.ndarray, List[str], Optional[np.ndarray], bool]:
     """共用拟合前截面 z 流程：L2 对齐 → 截面 z(X) → 可选截面 z(y)。
 
-    返回 ``(x_z, y_c, dates_c, keep_mask)``。``keep_mask`` 供调用方对齐
-    ``sample_weights``（√w 需在 L2 对齐后的行上重切）。
+    返回 ``(x_z, y_c, dates_c, keep_mask, y_zscore_applied)``。``keep_mask``
+    供调用方对齐 ``sample_weights``（√w 需在 L2 对齐后的行上重切）。
+    ``y_zscore_applied`` 仅在日期与 y 对齐且真正跑过 label CS-z 时为 True。
     """
     from core.research.materialize.cube_z import (
         align_fit_rows_to_l2,
@@ -59,11 +60,15 @@ def cs_z_fit_matrix(
         x_c, y_c, dates_c, clock=clock
     )
     x_z = cs_z_matrix_prefer_cube(x_c, active, dates_c)
+    y_applied = False
     if cs_zscore_y:
         from core.research.feature_standardize import cross_section_zscore_y as _cszy
 
-        y_c, _y_stats = _cszy(y_c, dates_c)
-    return x_z, y_c, list(dates_c), keep_mask
+        dates_list = list(dates_c)
+        if len(dates_list) == int(np.asarray(y_c).shape[0]):
+            y_c, _ = _cszy(y_c, dates_list)
+            y_applied = True
+    return x_z, y_c, list(dates_c), keep_mask, y_applied
 
 
 __all__ = [

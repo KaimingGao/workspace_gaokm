@@ -1219,7 +1219,11 @@ def fit_watching_return_model(
         "note": "已拟合 LightGBM（Holdout 前训）+ Holdout OOS；启用研究→回测；启用执行=研究槽晋级。",
     }
     out["cross_section_zscore"] = True
-    out["y_cross_section_zscore"] = True
+    out["y_cross_section_zscore"] = bool(
+        (lgb_report or {}).get("y_cross_section_zscore")
+        if isinstance(lgb_report, dict)
+        else (lgb_blob or {}).get("y_cross_section_zscore")
+    )
     attach_holdout_meta(out, split_meta)
     if not _job_alive():
         out["success"] = False
@@ -1235,7 +1239,7 @@ def fit_watching_return_model(
                 "codes": codes_used,
                 "holdout_trading_days": oos.get("holdout_trading_days"),
                 "cross_section_zscore": True,
-                "y_cross_section_zscore": True,
+                "y_cross_section_zscore": bool(out.get("y_cross_section_zscore")),
                 "backend": "lightgbm",
             },
             oos=oos,

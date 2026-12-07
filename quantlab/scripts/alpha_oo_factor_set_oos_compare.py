@@ -24,11 +24,8 @@ from core.research.holdout import (
     calendar_dates_from_stock_bars,
     resolve_ridge_split,
 )
-from core.research.oo_model_compact import (
-    assemble_oo_panels,
-    fit_oo_ridge_matrix,
-    predict_oo_matrix,
-)
+from core.research.oo_model_compact import assemble_oo_panels
+from core.research.oo_ridge import fit_oo_ridge_matrix, predict_oo_matrix
 from core.research.panel_matrix import named_columns
 from core.research.portfolio_bars import load_portfolio_stock_bars
 from core.research_universe import resolve_research_codes

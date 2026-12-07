@@ -30,9 +30,8 @@ from core.research.holdout import (
 from core.research.oo_model_compact import (
     _oo_stock_job,
     _stack_blocks,
-    fit_oo_ridge_matrix,
-    predict_oo_matrix,
 )
+from core.research.oo_ridge import fit_oo_ridge_matrix, predict_oo_matrix
 from core.research.panel_matrix import (
     collect_tau_compact,
     named_columns,

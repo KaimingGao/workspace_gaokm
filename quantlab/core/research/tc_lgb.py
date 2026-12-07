@@ -157,7 +157,11 @@ def fit_tc_lgb_matrix(
     use_cs = bool(cross_section_zscore)
     date_src = row_dates if use_cs else None
     if date_src is not None and row_pos is not None:
-        date_src = [str(row_dates[int(i)])[:10] for i in row_pos.tolist()]
+        from core.research.feature_standardize import normalize_cs_group_key
+
+        date_src = [
+            normalize_cs_group_key(row_dates[int(i)]) for i in row_pos.tolist()
+        ]
     dates_c = dates_for_complete_rows(
         date_src, prep_meta.get("complete_row_indices") or []
     )
@@ -186,8 +190,15 @@ def fit_tc_lgb_matrix(
         if cross_section_zscore_y:
             from core.research.feature_standardize import cross_section_zscore_y as _cszy
 
-            y_c, _y_stats = _cszy(y_c, dates_c)
-            y_zscore_applied = True
+            if len(dates_c) == int(np.asarray(y_c).shape[0]):
+                y_c, _ = _cszy(y_c, dates_c)
+                y_zscore_applied = True
+            else:
+                logger.warning(
+                    "tc lgb label CS-z skipped: len(dates_c)=%s != n_y=%s",
+                    len(dates_c),
+                    int(np.asarray(y_c).shape[0]),
+                )
     else:
         from core.research.oo_model_compact import _zscore_matrix
 
@@ -325,10 +336,11 @@ def predict_tc_lgb_matrix(
                 "tc lgb CS-z predict refused: row_dates missing or misaligned"
             )
             return [None] * n
-        dates = [str(row_dates[int(i)])[:10] for i in idx.tolist()]
+        from core.research.feature_standardize import normalize_cs_group_key
         from core.research.materialize.consumer import MaterializeRequired
         from core.research.materialize.cube_z import cs_z_kept_rows
 
+        dates = [normalize_cs_group_key(row_dates[int(i)]) for i in idx.tolist()]
         try:
             # 缺几天立方只丢掉这几行。整段一起打 z 时，任一日缺文件会把 Holdout 全部弃权。
             x_sub, keep = cs_z_kept_rows(

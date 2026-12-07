@@ -8,8 +8,11 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_FEATURE_ZSCORE = True
 ZSCORE_SCOPE_CROSS_SECTION = "cross_section"
@@ -319,20 +322,28 @@ def cross_section_zscore_y(
 ) -> Any:
     """按日截面对 1D ``y`` 做总体 z-score；单日内样本太少或 σ≈0 时记 0（落在当天均值上）。
 
-    返回 ``(z, stats)``，其中 ``stats`` 是 ``{group_key: {"mu": float, "sd": float}}``；
-    预测反标准化时可按当天日期查表。``groups`` 缺省视为全截面同一组（训练窗全局归一），
-    本项目拟合回归头时应显式传入 ``dates_c``。
+    返回 ``(z, stats)``，其中 ``stats`` 是 ``{group_key: {"mu": float, "sd": float}}``。
+    选股/排序只消费相对分，一般不必反变换；``stats`` 供审计或研究反标准化。
+    ``groups`` 缺省视为全截面同一组（训练窗全局归一），拟合回归头时应显式传入
+    ``dates_c``。分组键与特征截面一致：走 ``normalize_cs_group_key``（保留
+    ``date|τ``）。长度不对齐时告警并原样返回（``stats`` 为空，调用方勿标已应用）。
     """
     import numpy as np
 
     arr = np.asarray(y, dtype=np.float64).reshape(-1)
     n = int(arr.shape[0])
+    out = np.array(arr, copy=True)
     if n == 0:
-        return arr, {}
+        return out, {}
     if groups is None:
         groups = ["_"] * n
-    groups = [str(g)[:10] for g in groups]
-    out = np.array(arr, copy=True)
+    if len(groups) != n:
+        logger.warning(
+            "cross_section_zscore_y skipped: len(groups)=%s != n=%s",
+            len(groups),
+            n,
+        )
+        return out, {}
     stats: Dict[str, Dict[str, float]] = {}
     buckets: Dict[str, List[int]] = {}
     for i, g in enumerate(groups):

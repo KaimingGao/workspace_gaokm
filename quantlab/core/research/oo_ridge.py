@@ -213,7 +213,12 @@ def fit_oo_ridge_matrix(
             use_cs = bool(cross_section_zscore)
             date_src = row_dates if use_cs else None
             if date_src is not None and row_pos is not None:
-                date_src = [str(row_dates[int(i)])[:10] for i in row_pos.tolist()]
+                from core.research.feature_standardize import normalize_cs_group_key
+
+                date_src = [
+                    normalize_cs_group_key(row_dates[int(i)])
+                    for i in row_pos.tolist()
+                ]
             dates_c = dates_for_complete_rows(
                 date_src, prep_meta.get("complete_row_indices") or []
             )
@@ -229,7 +234,7 @@ def fit_oo_ridge_matrix(
                 and len(dates_c) == int(x_c.shape[0])
             ):
                 # 单票 L1 可能早于池立方；先丢掉无 L2 日再打 z（禁止现算）。
-                x_z, y_c, dates_c, keep_mask = cs_z_fit_matrix(
+                x_z, y_c, dates_c, keep_mask, y_zscore_applied = cs_z_fit_matrix(
                     x_c,
                     y_c,
                     active,
@@ -237,7 +242,6 @@ def fit_oo_ridge_matrix(
                     clock="open",
                     cs_zscore_y=cross_section_zscore_y,
                 )
-                y_zscore_applied = bool(cross_section_zscore_y)
                 if (
                     row_w is not None
                     and keep_mask is not None
@@ -335,10 +339,13 @@ def predict_oo_matrix(
         and row_dates is not None
         and len(row_dates) == int(np.asarray(x).shape[0])
     ):
+        from core.research.feature_standardize import normalize_cs_group_key
         from core.research.materialize.cube_z import cs_z_kept_rows
 
         picked = np.asarray(x, dtype=np.float64)[idx]
-        dates_sub = [str(row_dates[int(i)])[:10] for i in idx.tolist()]
+        dates_sub = [
+            normalize_cs_group_key(row_dates[int(i)]) for i in idx.tolist()
+        ]
         name_list = [str(n) for n in names]
         # 缺几天立方只让这几行没有分。整段都没有立方仍抛 MaterializeRequired。
         z, keep = cs_z_kept_rows(picked, name_list, dates_sub)

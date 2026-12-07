@@ -566,7 +566,7 @@ class TestRollGateHardening(unittest.TestCase):
 
         sentinel = object()
         with mock.patch(
-            "core.research.oo_model_compact.fit_oo_ridge_matrix",
+            "core.research.oo_ridge.fit_oo_ridge_matrix",
             return_value=(sentinel, {"success": True}),
         ) as fit_ridge, mock.patch.object(rg, "_fit_oo_lgb") as fit_lgb:
             days = []

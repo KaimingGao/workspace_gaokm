@@ -32,11 +32,8 @@ class TestOoRidgeCompact(unittest.TestCase):
 
     def test_matrix_matches_dict_panel(self) -> None:
         from core.research.factor_ols_fit import fit_factor_ols_from_panel
-        from core.research.oo_model_compact import (
-            OoPanelMatrix,
-            fit_oo_ridge_matrix,
-            predict_oo_matrix,
-        )
+        from core.research.oo_model_compact import OoPanelMatrix
+        from core.research.oo_ridge import fit_oo_ridge_matrix, predict_oo_matrix
         from core.signal.factors.alpha_oo import ALPHA_OO_FACTOR_KEY
         from core.signal.factors.meta.health import unsourced_factor_names
         from core.signal.factors.meta.registry import registered_factor_names
@@ -262,7 +259,7 @@ class TestOoRidgeCompact(unittest.TestCase):
             )
 
     def test_row_idx_matches_sliced_matrix(self) -> None:
-        from core.research.oo_model_compact import fit_oo_ridge_matrix
+        from core.research.oo_ridge import fit_oo_ridge_matrix
 
         rng = np.random.default_rng(0)
         n = 80
@@ -444,7 +441,7 @@ class TestOoMatrixPredictPartialCube(unittest.TestCase):
     def test_missing_cube_day_is_only_that_row(self) -> None:
         from unittest import mock
 
-        from core.research.oo_model_compact import predict_oo_matrix
+        from core.research.oo_ridge import predict_oo_matrix
 
         class _Model:
             coefficients = {"f0": 2.0}

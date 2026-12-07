@@ -807,6 +807,46 @@ class TestYhatModelSmoke(unittest.TestCase):
         self.assertLess(float(flipped), float(perfect))
 
 
+class TestCsZHoldoutYs(unittest.TestCase):
+    def test_full_day_z_before_pred_filter(self):
+        """缺测预测过滤前，μ/σ 仍用整段 Holdout 有 L2 的截面。"""
+        from scripts.run_yhat_transformer_holdout import _cs_z_holdout_ys
+        from core.research.feature_standardize import cross_section_zscore_y
+
+        ys = [0.0, 1.0, 2.0, 3.0]
+        dates = ["2024-01-02"] * 4
+        keep = [True, True, True, True]
+        z_all = _cs_z_holdout_ys(ys, dates, keep_mask=keep, l2_clock=None)
+        expect, _ = cross_section_zscore_y(ys, dates)
+        np.testing.assert_allclose(z_all, expect, atol=1e-12)
+        # 模拟第 2 行 pred=None：评估子集的 z 仍应等于全截面 z 的对应位
+        self.assertAlmostEqual(z_all[0], float(expect[0]), places=12)
+        self.assertAlmostEqual(z_all[2], float(expect[2]), places=12)
+
+    def test_keep_mask_excludes_no_l2_from_mu_sigma(self):
+        from scripts.run_yhat_transformer_holdout import _cs_z_holdout_ys
+        from core.research.feature_standardize import cross_section_zscore_y
+
+        # 同日 4 票；最后一票无 L2，不应进 μ/σ
+        ys = [0.0, 2.0, 4.0, 100.0]
+        dates = ["2024-01-02"] * 4
+        keep = [True, True, True, False]
+        z = _cs_z_holdout_ys(ys, dates, keep_mask=keep, l2_clock=None)
+        expect, _ = cross_section_zscore_y([0.0, 2.0, 4.0], dates[:3])
+        np.testing.assert_allclose(z[:3], expect, atol=1e-12)
+        self.assertFalse(np.isfinite(z[3]))
+
+    def test_empty_keep_mask_falls_back_to_full_te(self):
+        from scripts.run_yhat_transformer_holdout import _cs_z_holdout_ys
+        from core.research.feature_standardize import cross_section_zscore_y
+
+        ys = [0.0, 2.0, 4.0]
+        dates = ["2024-01-02"] * 3
+        z = _cs_z_holdout_ys(ys, dates, keep_mask=[False, False, False], l2_clock=None)
+        expect, _ = cross_section_zscore_y(ys, dates)
+        np.testing.assert_allclose(z, expect, atol=1e-12)
+
+
 class TestArmLLiveAligned(unittest.TestCase):
     def test_regression_calls_fit_oo_lgb_matrix(self):
         from types import SimpleNamespace
@@ -1112,9 +1152,9 @@ class TestArmLLiveAligned(unittest.TestCase):
 
         fac = SimpleNamespace(codes=["600000"], dates=["2024-01-02"])
         with mock.patch(
-            "core.research.oo_model_compact.fit_oo_ridge_matrix", _fit
+            "core.research.oo_ridge.fit_oo_ridge_matrix", _fit
         ), mock.patch(
-            "core.research.oo_model_compact.predict_oo_matrix",
+            "core.research.oo_ridge.predict_oo_matrix",
             side_effect=AssertionError("empty holdout must not predict"),
         ), mock.patch(
             "scripts.run_yhat_transformer_holdout._try_save_ridge", _save
@@ -1146,9 +1186,9 @@ class TestArmLLiveAligned(unittest.TestCase):
             return [None]
 
         with mock.patch(
-            "core.research.oo_model_compact.fit_oo_ridge_matrix", _fit
+            "core.research.oo_ridge.fit_oo_ridge_matrix", _fit
         ), mock.patch(
-            "core.research.oo_model_compact.predict_oo_matrix", _predict_miss
+            "core.research.oo_ridge.predict_oo_matrix", _predict_miss
         ), mock.patch(
             "scripts.run_yhat_transformer_holdout._try_save_ridge", _save
         ):

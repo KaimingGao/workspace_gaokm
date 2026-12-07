@@ -189,5 +189,38 @@ class TestZscoreUniverse(unittest.TestCase):
         self.assertEqual(doc["train_universe"], "pool")
         self.assertNotIn("train_universe_tiers", doc)
 
+    def test_cross_section_zscore_y_keeps_clock_groups(self):
+        from core.research.feature_standardize import (
+            cross_section_zscore_matrix,
+            cross_section_zscore_y,
+        )
+
+        y = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float64)
+        groups = [
+            "2024-01-15|14:30",
+            "2024-01-15|14:30",
+            "2024-01-15|15:00",
+            "2024-01-15|15:00",
+        ]
+        z, stats = cross_section_zscore_y(y, groups)
+        self.assertEqual(sorted(stats.keys()), ["2024-01-15|14:30", "2024-01-15|15:00"])
+        xz = cross_section_zscore_matrix(y.reshape(-1, 1), groups)
+        np.testing.assert_allclose(z, xz.ravel(), atol=1e-12)
+
+    def test_cross_section_zscore_y_length_mismatch_is_noop(self):
+        from unittest import mock
+
+        from core.research.feature_standardize import cross_section_zscore_y
+
+        y = np.array([1.0, 2.0, 3.0], dtype=np.float64)
+        with mock.patch(
+            "core.research.feature_standardize.logger.warning"
+        ) as warn:
+            z, stats = cross_section_zscore_y(y, ["2024-01-01", "2024-01-01"])
+        np.testing.assert_array_equal(z, y)
+        self.assertEqual(stats, {})
+        self.assertTrue(warn.called)
+
+
 if __name__ == "__main__":
     unittest.main()

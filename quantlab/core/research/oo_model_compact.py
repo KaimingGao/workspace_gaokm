@@ -1,10 +1,8 @@
 """观察池 oo 矩阵工具（分块按 float64 叠，立方写完后整表收成 float32）。
 
-生产 ŷ_oo 拟合走 ``oo_lgb.fit_oo_lgb_matrix``；本模块提供面板装配与旧
-``fit_oo_ridge_matrix``（离线消融 / τc·排序对照复用；分档 oo 已改读落盘 LightGBM）。
-Ridge / QR 在求解时再把训练片升回 float64，不把整表留在 float64。
-特征 z 由 ``cross_section_zscore`` 选日截面或训练窗全局 μ/σ。
-产品回归入口另开 ``cross_section_zscore_y`` 对标签做日截面 z。
+生产 ŷ_oo 拟合走 ``oo_lgb.fit_oo_lgb_matrix``；本模块提供面板装配。
+Ridge 已迁到 ``oo_ridge``（此处保留薄壳 re-export，兼容旧 import）。
+特征产品路径固定日截面 z；标签日截面 z 见 ``cross_section_zscore_y``。
 """
 
 from __future__ import annotations

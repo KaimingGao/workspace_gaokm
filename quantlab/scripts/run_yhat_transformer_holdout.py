@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import signal
 import sys
@@ -128,6 +129,53 @@ def _eval_pack(preds, ys, metas, *, level: bool = False) -> Dict[str, Any]:
     out["n"] = len(ys)
     if level:
         out["mse"] = holdout_mse(preds, ys)
+    return out
+
+
+def _cs_z_holdout_ys(
+    ys: Sequence[float],
+    dates: Sequence[Any],
+    *,
+    keep_mask: Optional[Sequence[Any]] = None,
+    l2_clock: Optional[str] = "open",
+) -> List[float]:
+    """Holdout 实现收益按日截面 z，与回归头 ``cross_section_zscore_y`` 训练标签对齐。
+
+    必须在过滤缺测预测之前算 μ/σ。默认只让「有 L2 立方」的行进截面（与
+    ``predict_*`` / 训练 ``align_fit_rows_to_l2`` 同宇宙）；无 L2 行输出 nan。
+    ``keep_mask`` 显式传入时优先生效。立方不可用（全 False）时回退为整段 te。
+    """
+    from core.research.feature_standardize import cross_section_zscore_y
+
+    ys_arr = np.asarray(ys, dtype=np.float64).reshape(-1)
+    n = int(ys_arr.shape[0])
+    if n == 0:
+        return []
+    mask: Optional[np.ndarray] = None
+    if keep_mask is not None:
+        m = np.asarray(keep_mask, dtype=bool).reshape(-1)
+        if int(m.shape[0]) == n and int(m.sum()) > 0:
+            mask = m
+    elif l2_clock is not None:
+        try:
+            from core.research.materialize.cube_z import groups_with_day_cube
+
+            m, _miss = groups_with_day_cube(dates, clock=str(l2_clock or "open"))
+            m = np.asarray(m, dtype=bool).reshape(-1)
+            if int(m.shape[0]) == n and int(m.sum()) > 0:
+                mask = m
+        except Exception:  # noqa: BLE001
+            mask = None
+    if mask is None or bool(mask.all()):
+        z, _ = cross_section_zscore_y(ys_arr, dates)
+    else:
+        work = np.full(n, np.nan, dtype=np.float64)
+        work[mask] = ys_arr[mask]
+        z, _ = cross_section_zscore_y(work, dates)
+    out: List[float] = []
+    for v in np.asarray(z, dtype=np.float64).reshape(-1).tolist():
+        fv = float(v)
+        out.append(fv if math.isfinite(fv) else float("nan"))
     return out
 
 
@@ -409,7 +457,7 @@ def _run_arm_l_regression(
     step_cb = [_arml_boost_log_cb(period=max(10, rounds // 10))]
     print(
         f"  ArmL live-fit start head={hid} n_train={len(tr)} n_test={len(te)} "
-        f"F={int(X.shape[1])} rounds={rounds} rss={_rss_mb()}",
+        f"F={int(X.shape[1])} rounds={rounds} label=cross_section_z rss={_rss_mb()}",
         flush=True,
     )
     theme_boost = None
@@ -523,8 +571,11 @@ def _run_arm_l_regression(
     if te:
         print(f"  ArmL predict test={len(te)} rss={_rss_mb()}", flush=True)
         preds_raw = predict_fn(blob, X, names, te, row_dates=dates)
-        ys_all = [float(y[i]) for i in te]
-        metas_all = _metas([fac.codes[i] for i in te], [fac.dates[i] for i in te])
+        from core.research.feature_standardize import normalize_cs_group_key
+
+        dates_te = [normalize_cs_group_key(dates[i]) for i in te]
+        ys_all = _cs_z_holdout_ys([float(y[i]) for i in te], dates_te)
+        metas_all = _metas([fac.codes[i] for i in te], dates_te)
         for p, yy, m in zip(preds_raw, ys_all, metas_all):
             if p is None:
                 n_miss += 1
@@ -534,7 +585,7 @@ def _run_arm_l_regression(
             except (TypeError, ValueError):
                 n_miss += 1
                 continue
-            if not np.isfinite(fv):
+            if not np.isfinite(fv) or not np.isfinite(yy):
                 n_miss += 1
                 continue
             preds.append(fv)
@@ -573,7 +624,7 @@ def _run_arm_l_regression(
             "full_sample": not bool(te),
         }
     )
-    span = _eval_span([str(fac.dates[i]) for i in te])
+    span = _eval_span([str(dates[i]) for i in te])
     feat_names = [str(n) for n in (blob.get("feature_names") or names)]
     _try_save_lightgbm(
         blob,
@@ -582,7 +633,14 @@ def _run_arm_l_regression(
             "factor_pack": _factor_pack(hid, None),
             "factor_names": feat_names,
             "solver": str(blob.get("solver") or "lightgbm"),
-            "y_cross_section_zscore": bool(blob.get("y_cross_section_zscore")),
+            "y_cross_section_zscore": bool(
+                (report or {}).get(
+                    "y_cross_section_zscore",
+                    blob.get("y_cross_section_zscore"),
+                )
+                if isinstance(report, dict)
+                else blob.get("y_cross_section_zscore")
+            ),
             "seed": None,
             **span,
         },
@@ -847,9 +905,14 @@ def _fit_arm_r_like_hub(
     这些行对齐 L2 后做截面 z。Holdout 打分缺测不加项，整行都缺则不进指标。
     """
     from core.research.materialize.consumer import MaterializeRequired
-    from core.research.oo_model_compact import fit_oo_ridge_matrix, predict_oo_matrix
+    from core.research.oo_ridge import fit_oo_ridge_matrix, predict_oo_matrix
 
     note = "Ridge · 枢纽同口径 · 完整行 · 缺测跳过 · label CS-z"
+    print(
+        f"  ArmR oo fit start n_train={len(tr_pos)} F={len(names)} "
+        f"label=cross_section_z ridge_alpha={ridge_alpha}",
+        flush=True,
+    )
     try:
         model, report = fit_oo_ridge_matrix(
             np.asarray(X),
@@ -930,22 +993,25 @@ def _fit_arm_r_like_hub(
                 "n_train": n_train,
                 "note": note,
             }
-        for i, fv in zip(te_pos, raw_preds):
+        from core.research.feature_standardize import normalize_cs_group_key
+
+        dates_te = [normalize_cs_group_key(dates[i]) for i in te_pos]
+        ys_te = _cs_z_holdout_ys([float(y[i]) for i in te_pos], dates_te)
+        for (i, fv), yy, day in zip(zip(te_pos, raw_preds), ys_te, dates_te):
             if fv is None:
                 n_miss += 1
                 continue
-            yy = float(y[i])
             val = float(fv)
             if not np.isfinite(val) or not np.isfinite(yy):
                 n_miss += 1
                 continue
             preds.append(val)
-            ys.append(yy)
+            ys.append(float(yy))
             metas.append(
                 {
                     "code": str(fac.codes[i]),
-                    "date": str(fac.dates[i])[:10],
-                    "decision_date": str(fac.dates[i])[:10],
+                    "date": day,
+                    "decision_date": day,
                 }
             )
         miss_note = _log_partial_miss("ArmR", len(preds), n_miss, dates, te_pos)
@@ -981,7 +1047,7 @@ def _fit_arm_r_like_hub(
             "full_sample": not bool(te_pos),
         }
     )
-    span = _eval_span([str(fac.dates[i]) for i in te_pos])
+    span = _eval_span([str(dates[i]) for i in te_pos])
     _try_save_ridge(
         {
             "alpha": float(ridge_alpha),
@@ -1029,11 +1095,18 @@ def _fit_arm_r_tc(
     from core.signal.factors.sum_identity import filter_predict_active_names
 
     note = "Ridge · τc 枢纽同口径 · 共线保留 · 主题日×1.5 · 缺列整行不算 · label CS-z"
+    print(
+        f"  ArmR τc fit start n_train={len(tr_pos)} F={len(names)} "
+        f"label=cross_section_z ridge_alpha={ridge_alpha}",
+        flush=True,
+    )
     tr_ii = np.asarray(list(tr_pos), dtype=np.int64)
     te_ii = np.asarray(list(te_pos), dtype=np.int64)
     x_arr = np.asarray(X, dtype=np.float64)
     y_tr = np.asarray(y, dtype=np.float64)[tr_ii]
-    dates_tr = [str(dates[i])[:10] for i in tr_pos]
+    from core.research.feature_standardize import normalize_cs_group_key
+
+    dates_tr = [normalize_cs_group_key(dates[i]) for i in tr_pos]
     theme_all = _theme_weights_from_panel(x_arr, names)
     weights = None
     if theme_all is not None and int(theme_all.shape[0]) == int(x_arr.shape[0]):
@@ -1107,7 +1180,7 @@ def _fit_arm_r_tc(
                 fit,
                 x_arr[te_ii],
                 names,
-                row_dates=[str(dates[i])[:10] for i in te_pos],
+                row_dates=[normalize_cs_group_key(dates[i]) for i in te_pos],
             )
             if len(te_pos)
             else []
@@ -1126,22 +1199,29 @@ def _fit_arm_r_tc(
     ys: List[float] = []
     metas: List[dict] = []
     n_miss = 0
-    for i, fv in zip(te_pos, raw_preds):
+    from core.research.feature_standardize import normalize_cs_group_key
+
+    dates_te = (
+        [normalize_cs_group_key(dates[i]) for i in te_pos] if te_pos else []
+    )
+    ys_te = (
+        _cs_z_holdout_ys([float(y[i]) for i in te_pos], dates_te) if te_pos else []
+    )
+    for (i, fv), yy, day in zip(zip(te_pos, raw_preds), ys_te, dates_te):
         if fv is None:
             n_miss += 1
             continue
-        yy = float(y[i])
         val = float(fv)
         if not np.isfinite(val) or not np.isfinite(yy):
             n_miss += 1
             continue
         preds.append(val)
-        ys.append(yy)
+        ys.append(float(yy))
         metas.append(
             {
                 "code": str(fac.codes[i]),
-                "date": str(fac.dates[i])[:10],
-                "decision_date": str(fac.dates[i])[:10],
+                "date": day,
+                "decision_date": day,
             }
         )
     miss_note = (
@@ -1178,7 +1258,7 @@ def _fit_arm_r_tc(
             "full_sample": not bool(te_pos),
         }
     )
-    span = _eval_span([str(fac.dates[i]) for i in te_pos])
+    span = _eval_span([str(dates[i]) for i in te_pos])
     _try_save_ridge(
         {
             "alpha": float(ridge_alpha),

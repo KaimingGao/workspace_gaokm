@@ -192,7 +192,7 @@ def fit_tc_ridge_matrix(
             and dates_c is not None
             and len(dates_c) == int(x_fit.shape[0])
         ):
-            x_fit, y_c, dates_c, _mask = cs_z_fit_matrix(
+            x_fit, y_c, dates_c, _mask, y_zscore_applied = cs_z_fit_matrix(
                 x_fit,
                 y_c,
                 active,
@@ -203,7 +203,6 @@ def fit_tc_ridge_matrix(
             if row_weights is not None and _mask is not None and not bool(_mask.all()):
                 row_weights = np.asarray(row_weights, dtype=np.float64)[_mask]
             zscore_scope = "cross_section"
-            y_zscore_applied = bool(cross_section_zscore_y)
         elif feature_zscore:
             eps2 = 1e-12
             means = x_fit.mean(axis=0)

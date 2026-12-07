@@ -2274,7 +2274,7 @@ def _fit_ridge_baseline(
         day_s = str(day.get("date") or "")[:10]
         date_parts.extend([day_s] * len(ys))
     if blocks:
-        from core.research.oo_model_compact import fit_oo_ridge_matrix
+        from core.research.oo_ridge import fit_oo_ridge_matrix
 
         x = np.vstack(blocks)
         del blocks

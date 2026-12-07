@@ -727,6 +727,8 @@ def align_fit_rows_to_l2(
     """
     from core.research.materialize.consumer import MaterializeRequired
 
+    from core.research.feature_standardize import normalize_cs_group_key
+
     x_dt = np.dtype(np.float64 if x_dtype is None else x_dtype)
     x_arr = np.asarray(x)
     y_arr = np.asarray(y)
@@ -736,7 +738,12 @@ def align_fit_rows_to_l2(
         arr_x = np.asarray(x_arr, dtype=x_dt)
         arr_y = np.asarray(y_arr, dtype=np.float64)
         full = np.ones(max(0, n), dtype=bool)
-        return arr_x, arr_y, [str(d or "")[:10] for d in (dates or [])], full
+        return (
+            arr_x,
+            arr_y,
+            [normalize_cs_group_key(d) for d in (dates or [])],
+            full,
+        )
 
     mask, miss = groups_with_day_cube(
         dates, clock=clock, fallback_open=fallback_open
@@ -770,11 +777,11 @@ def align_fit_rows_to_l2(
         kept = np.flatnonzero(mask)
         arr_x = np.asarray(x_arr[kept], dtype=x_dt)
         arr_y = np.asarray(y_arr[kept], dtype=np.float64)
-        dates_out = [str(dates[int(i)] or "")[:10] for i in kept.tolist()]
+        dates_out = [normalize_cs_group_key(dates[int(i)]) for i in kept.tolist()]
         return arr_x, arr_y, dates_out, mask
     arr_x = np.asarray(x_arr, dtype=x_dt)
     arr_y = np.asarray(y_arr, dtype=np.float64)
-    dates_out = [str(d or "")[:10] for d in dates]
+    dates_out = [normalize_cs_group_key(d) for d in dates]
     return arr_x, arr_y, dates_out, mask
 
 

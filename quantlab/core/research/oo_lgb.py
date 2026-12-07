@@ -168,7 +168,7 @@ def fit_oo_lgb_matrix(
         _gain_from_booster,
     )
     from core.research.horizon_tree import _means_dict, pack_tree_return_model
-    from core.research.oo_model_compact import _prepare_matrix
+    from core.research.oo_model_compact import _align_row_weights, _prepare_matrix
 
     y = np.asarray(y, dtype=np.float64)
     n_full = int(y.shape[0])
@@ -198,10 +198,21 @@ def fit_oo_lgb_matrix(
             "excluded_features": excluded,
         }
 
+    # 与 τc LGB / Ridge 同：先对齐到 complete 行，再按 L2 keep_mask 切片。
+    row_w = _align_row_weights(
+        sample_weights,
+        n_full=n_full,
+        row_pos=row_pos,
+        complete_idx=prep_meta.get("complete_row_indices"),
+    )
     use_cs = bool(cross_section_zscore)
     date_src = row_dates if use_cs else None
     if date_src is not None and row_pos is not None:
-        date_src = [str(row_dates[int(i)])[:10] for i in row_pos.tolist()]
+        from core.research.feature_standardize import normalize_cs_group_key
+
+        date_src = [
+            normalize_cs_group_key(row_dates[int(i)]) for i in row_pos.tolist()
+        ]
     dates_c = dates_for_complete_rows(
         date_src, prep_meta.get("complete_row_indices") or []
     )
@@ -212,9 +223,15 @@ def fit_oo_lgb_matrix(
             cs_z_matrix_prefer_cube,
         )
 
-        x_c, y_c, dates_c, _keep = align_fit_rows_to_l2(
+        x_c, y_c, dates_c, keep_mask = align_fit_rows_to_l2(
             x_c, y_c, dates_c, clock="open", x_dtype=feature_dtype
         )
+        if (
+            row_w is not None
+            and keep_mask is not None
+            and not bool(np.asarray(keep_mask).all())
+        ):
+            row_w = np.asarray(row_w, dtype=np.float64)[keep_mask]
         # μ/σ 取 z 之前的 raw。inplace 把 z 写回同一块，避免再留一份特征矩阵。
         impute, impute_std = _raw_moments(x_c)
         x_z = cs_z_matrix_prefer_cube(
@@ -223,8 +240,15 @@ def fit_oo_lgb_matrix(
         if cross_section_zscore_y:
             from core.research.feature_standardize import cross_section_zscore_y as _cszy
 
-            y_c, _y_stats = _cszy(y_c, dates_c)
-            y_zscore_applied = True
+            if len(dates_c) == int(np.asarray(y_c).shape[0]):
+                y_c, _ = _cszy(y_c, dates_c)
+                y_zscore_applied = True
+            else:
+                logger.warning(
+                    "oo lgb label CS-z skipped: len(dates_c)=%s != n_y=%s",
+                    len(dates_c),
+                    int(np.asarray(y_c).shape[0]),
+                )
     else:
         from core.research.oo_model_compact import _zscore_matrix
 
@@ -239,8 +263,8 @@ def fit_oo_lgb_matrix(
         }
 
     n_fit = int(x_z.shape[0])
-    if sample_weights is not None and len(sample_weights) >= n_fit:
-        w = np.asarray(sample_weights[:n_fit], dtype=np.float64)
+    if row_w is not None and int(np.asarray(row_w).shape[0]) == n_fit:
+        w = np.asarray(row_w, dtype=np.float64)
         w = np.where(np.isfinite(w) & (w > 0), w, 1.0)
     else:
         w = np.ones(n_fit, dtype=np.float64)
@@ -355,9 +379,11 @@ def predict_oo_lgb_matrix(
                 "oo lgb CS-z predict refused: row_dates missing or misaligned"
             )
             return [None] * n
-        dates = [str(row_dates[int(i)])[:10] for i in idx.tolist()]
+        from core.research.feature_standardize import normalize_cs_group_key
         from core.research.materialize.consumer import MaterializeRequired
         from core.research.materialize.cube_z import cs_z_kept_rows
+
+        dates = [normalize_cs_group_key(row_dates[int(i)]) for i in idx.tolist()]
 
         try:
             # 缺几天立方只丢掉这几行。整段一起打 z 时，任一日缺文件会把 Holdout 全部弃权。
