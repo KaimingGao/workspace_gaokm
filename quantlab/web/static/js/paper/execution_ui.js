@@ -301,8 +301,8 @@ function coerceFuseThreshold(raw, fallback) {
 }
 
 const FUSE_PCT_DEFAULT = 0.1;
-/** 强档默认 0.5%；须高于入场，否则金额/名次双档塌缩 */
-const FUSE_STRONG_PCT_DEFAULT = 0.5;
+/** 强档默认 0.1%；可与入场同阈，靠更严名次区分档 */
+const FUSE_STRONG_PCT_DEFAULT = 0.1;
 
 function clampLotAmount(raw, fallback) {
   let v = fallback;
@@ -384,19 +384,19 @@ export function fillPathMatrixForm(root, execution) {
   if (Object.prototype.hasOwnProperty.call(pm, "oo_rank_max")) {
     const sc = pm.oo_rank_max;
     if (sc == null || sc === "") set("pm_oo_rank_max", null, { allowEmpty: true });
-    else set("pm_oo_rank_max", clampRank(sc, 6));
+    else set("pm_oo_rank_max", clampRank(sc, 10));
   } else {
-    set("pm_oo_rank_max", 6);
+    set("pm_oo_rank_max", 10);
   }
   if (Object.prototype.hasOwnProperty.call(pm, "oo_rank_strong_max")) {
     const sc = pm.oo_rank_strong_max;
     if (sc == null || sc === "") {
       set("pm_oo_rank_strong_max", null, { allowEmpty: true });
     } else {
-      set("pm_oo_rank_strong_max", clampRank(sc, 12));
+      set("pm_oo_rank_strong_max", clampRank(sc, 6));
     }
   } else {
-    set("pm_oo_rank_strong_max", 12);
+    set("pm_oo_rank_strong_max", 6);
   }
   const clamp01 = (v, fb) => {
     const n = Number(v);
@@ -411,10 +411,10 @@ export function fillPathMatrixForm(root, execution) {
     if (clockEl.querySelector(`option[value="${v}"]`)) clockEl.value = v;
   }
   applyLiveFillClockUi(pm.live_fill_clock || "09:30");
-  let lotBase = clampLotAmount(pm.lot_base_amount, 10000);
+  let lotBase = clampLotAmount(pm.lot_base_amount, 50000);
   let lotStrong = clampLotAmount(
     pm.lot_strong_amount,
-    Math.max(lotBase, 20000)
+    Math.max(lotBase, 60000)
   );
   if (lotStrong < lotBase) lotStrong = lotBase;
   set("pm_lot_base_amount", lotBase);
@@ -475,9 +475,9 @@ export function collectPathMatrixForm(root) {
     if (!Number.isFinite(n)) return fallback;
     return Math.max(2, Math.min(5000, Math.round(n)));
   };
-  const ooRankMax = rankOrNull("pm_oo_rank_max", 6);
-  const ooRankStrong = rankOrNull("pm_oo_rank_strong_max", 12);
-  let lotBase = clampLotAmount(num("pm_lot_base_amount", 10000), 10000);
+  const ooRankMax = rankOrNull("pm_oo_rank_max", 10);
+  const ooRankStrong = rankOrNull("pm_oo_rank_strong_max", 6);
+  let lotBase = clampLotAmount(num("pm_lot_base_amount", 50000), 50000);
   let lotStrong = clampLotAmount(num("pm_lot_strong_amount", lotBase), lotBase);
   if (lotStrong < lotBase) lotStrong = lotBase;
   const lots = {

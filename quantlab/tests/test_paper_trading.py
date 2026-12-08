@@ -825,12 +825,44 @@ class TestPaperReplayEngine(unittest.TestCase):
                     "y_on": 0.2,
                     "y_oo_fuse": 1.2,
                     "y_oo_fuse_score": 0.012,
+                    "y_oo_z": 1.5,
+                    "y_oo_z_sigma": 0.03,
+                    "y_oo_z_mu": 0.05,
+                    "y_τc_z": -0.8,
+                    "y_τc_z_sigma": 0.02,
                 }
             ]
         )
         self.assertEqual(len(rows), 1)
         self.assertNotIn("y_on", rows[0])
         self.assertAlmostEqual(float(rows[0]["y_oo"]), 1.0)
+        self.assertAlmostEqual(float(rows[0]["y_oo_z"]), 1.5)
+        self.assertAlmostEqual(float(rows[0]["y_oo_z_sigma"]), 0.03)
+        self.assertAlmostEqual(float(rows[0]["y_oo_z_mu"]), 0.05)
+        self.assertAlmostEqual(float(rows[0]["y_τc_z"]), -0.8)
+
+        from core.paper.rebalance.rank_lots import _debug_scores
+
+        dbg = _debug_scores(
+            {
+                "stock_code": "600000",
+                "y_oo": 1.0,
+                "y_τc": 0.5,
+                "y_oo_z": 2.0,
+                "y_oo_z_sigma": 0.04,
+                "y_oo_z_mu": -0.01,
+                "y_τc_z": -1.0,
+                "y_τc_z_sigma": 0.02,
+            },
+            None,
+            None,
+            include_tips=False,
+        )
+        self.assertAlmostEqual(dbg["y_oo"], 1.0)
+        self.assertAlmostEqual(dbg["y_oo_z"], 2.0)
+        self.assertAlmostEqual(dbg["y_oo_z_sigma"], 0.04)
+        self.assertAlmostEqual(dbg["y_oo_z_mu"], -0.01)
+        self.assertAlmostEqual(dbg["y_τc_z"], -1.0)
 
         sk = _skip_to_sim(
             {

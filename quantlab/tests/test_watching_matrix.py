@@ -763,6 +763,62 @@ class TestApplyLegOpenCost(unittest.TestCase):
         self.assertEqual(sell["score_formula_terms"]["total"], 1.2)
         self.assertEqual(sell["formula_terms_tau"]["total"], 0.8)
 
+    def test_apply_one_leg_keeps_z_restore_fields(self):
+        """成交落账须保留 z-label 中间量，成交明细 tip 才能画反标准化。"""
+        from core.paper.rebalance.watching_matrix import _apply_one_leg
+
+        paper = {
+            "cash": 1_000_000.0,
+            "holdings": [],
+            "trades": [],
+            "cost_model": "zero",
+        }
+        z_bits = {
+            "y_oo": 0.5,
+            "y_τc": 0.2,
+            "y_oo_z": 1.25,
+            "y_oo_z_mu": -0.1,
+            "y_oo_z_sigma": 0.48,
+            "y_τc_z": 0.4,
+            "y_τc_z_mu": 0.05,
+            "y_τc_z_sigma": 0.375,
+            "y_oo_source": "transformer",
+        }
+        buy, err = _apply_one_leg(
+            paper,
+            {
+                "side": "buy",
+                "stock_code": "600519",
+                "shares": 200,
+                "price": 10.0,
+                "action": "open",
+                **z_bits,
+            },
+            as_of="2026-03-10",
+        )
+        self.assertIsNone(err)
+        self.assertAlmostEqual(float(buy["y_oo_z"]), 1.25)
+        self.assertAlmostEqual(float(buy["y_oo_z_mu"]), -0.1)
+        self.assertAlmostEqual(float(buy["y_oo_z_sigma"]), 0.48)
+        self.assertAlmostEqual(float(buy["y_τc_z"]), 0.4)
+        self.assertEqual(buy["y_oo_source"], "transformer")
+
+        sell, err = _apply_one_leg(
+            paper,
+            {
+                "side": "sell",
+                "stock_code": "600519",
+                "shares": 200,
+                "price": 11.0,
+                "action": "exit",
+                **z_bits,
+            },
+            as_of="2026-03-11",
+        )
+        self.assertIsNone(err, err)
+        self.assertAlmostEqual(float(sell["y_oo_z"]), 1.25)
+        self.assertAlmostEqual(float(sell["y_τc_z_sigma"]), 0.375)
+
 class TestWatchingMatrixUniverseFitTiers(unittest.TestCase):
     def test_tier_filter_is_unrestricted(self):
         from core.paper.rebalance.watching_matrix import _apply_universe_fit_tier_filter

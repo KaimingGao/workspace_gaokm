@@ -1,6 +1,6 @@
 # 策略调仓产品文档
 
-> A 股 T+1 **rank_lots** 调仓：每个交易日 fill_clock（默认 09:30）用 y_oo_fuse 做入场，过线后按 **rank_score**=`0.6·y_oo_rank_score+0.4·y_tc_rank_score` 买（排序头后端不同时先用当日分位，明细仍写原始分；缺分才按 fuse；权重固定，不进配置），可选 rank 名次 / **y_*>0**（只看 ŷ_oo / ŷ_τc）；按已保存金额换算股数开仓或加仓（缺省 1 万/2 万）。高阈旁路与单头 `y_τc_gt0` 已退役。非实盘、不代客下单。
+> A 股 T+1 **rank_lots** 调仓：每个交易日 fill_clock（默认 09:30）用 y_oo_fuse 做入场，过线后按 **rank_score**=`0.6·y_oo_rank_score+0.4·y_tc_rank_score` 买（排序头后端不同时先用当日分位，明细仍写原始分；缺分才按 fuse；权重固定，不进配置），可选 rank 名次 / **y_*>0**（只看 ŷ_oo / ŷ_τc）；按已保存金额换算股数开仓或加仓（缺省 5 万/6 万）。高阈旁路与单头 `y_τc_gt0` 已退役。非实盘、不代客下单。
 
 ---
 
@@ -8,7 +8,7 @@
 
 ### 1.1 一句话定义
 
-每个交易日 **fill_clock（默认 09:30）**，对当日名单打 **y_oo_fuse**（UI fuse；某一 τ：`fusion_w_oo·((ŷ_oo+1)/(1+rot)−1)+fusion_w_oc·ŷ_τc`，开盘 rot=0 即 `fusion_w_oo·ŷ_oo+fusion_w_oc·ŷ_τc`），fuse 过入场（可选 **y_*>0** 只看 ŷ_oo / ŷ_τc；名次门槛默认 ≤6，fuse>强档改看 ≤12）后按 **rank_score** 买序（排序头后端不同时先用当日分位，明细仍写原始分），并按已保存 **lot_base_amount / lot_strong_amount** 建仓/加仓（缺省 1 万 / 2 万；股数=金额/价向下取整到一手，不够一手则跳过；单票市值上限 = 强档 × 120%；live 开/加不按 `max_positions` 截断，另受观察池容量与组合持仓市值上限约束，默认 15 万；**历史回测** 按所选股票池（默认沪深300），本金默认 20 万，不套 15 万帽）；已持仓且 **未过入场、缺 y_oo_fuse 或 hard_reject** 则清仓（仅 T+1 可卖部分）。无「持」动作。现金用完即止，不够整手则缩到整百（最少一手），不另留地板。旧高阈旁路（`fuse_high` / `lot_high_amount` / `oo_tc_score_high_min`）与单头 `y_τc_gt0` 已退役。
+每个交易日 **fill_clock（默认 09:30）**，对当日名单打 **y_oo_fuse**（UI fuse；某一 τ：`fusion_w_oo·((ŷ_oo+1)/(1+rot)−1)+fusion_w_oc·ŷ_τc`，开盘 rot=0 即 `fusion_w_oo·ŷ_oo+fusion_w_oc·ŷ_τc`），fuse 过入场（可选 **y_*>0** 只看 ŷ_oo / ŷ_τc；名次：强档优先 fuse+名次同档，不过退入场≤6 / 强档默认≤6）后按 **rank_score** 买序（排序头后端不同时先用当日分位，明细仍写原始分），并按已保存 **lot_base_amount / lot_strong_amount** 建仓/加仓（缺省 5 万 / 6 万；股数=金额/价向下取整到一手，不够一手则跳过；单票市值上限 = 强档 × 120%；live 开/加不按 `max_positions` 截断，另受观察池容量与组合持仓市值上限约束，默认 15 万；**历史回测** 按所选股票池（默认沪深300），本金默认 20 万，不套 15 万帽）；已持仓且 **未过入场、缺 y_oo_fuse 或 hard_reject** 则清仓（仅 T+1 可卖部分）。无「持」动作。现金用完即止，不够整手则缩到整百（最少一手），不另留地板。旧高阈旁路（`fuse_high` / `lot_high_amount` / `oo_tc_score_high_min`）与单头 `y_τc_gt0` 已退役。
 
 ### 1.2 与底仓做 T 的边界
 
@@ -17,7 +17,7 @@
 | 决策问题 | 持有什么、每次加几手 | 既有底仓上日内往返 |
 | 信号头 | 某一 τ 的 y_oo_fuse=`fusion_w_oo·((ŷ_oo+1)/(1+rot)−1)+fusion_w_oc·ŷ_τc`；开盘 rot=0 | 纯 ŷ_τw 选向与金额，现价开第一腿 |
 | 持仓寿命 | 未过入场 / 缺分 / hard_reject 清仓；过入场则开或加 | 当日往返 |
-| 仓位单位 | 已保存 lot_base_amount / lot_strong_amount（缺省 1 万 / 2 万；按价换算整手） | `origin=t0`（`t0_batch`） |
+| 仓位单位 | 已保存 lot_base_amount / lot_strong_amount（缺省 5 万 / 6 万；按价换算整手） | `origin=t0`（`t0_batch`） |
 | 频率 | 每个交易日在已保存「启动时间」`live_fill_clock`～10:00 打分并现价一次（默认 09:30；与回测 `fill_clock` 分立） | 每 5 分钟扫至已保存「前缀时间」（默认 11:00；与回测「前缀」分立） |
 
 调仓是选股 Alpha 的载体；做 T 是调仓底仓上的 timing overlay。两者可独立运行。
@@ -52,17 +52,17 @@
 
 历史回测成交明细列序为股数 / 开盘价 / 收盘价 / 成交价 / 收益率（卖出总额/买入总额−1；未卖完时剩余按收盘市值计入卖出总额）/ **fuse** 预估(真实)（真实=open[T+1]/price(τ)−1）/ y_oo / y_τc / **rank**（ŷ_oo_rank 1..n）。不挂 R_τ / y_τw / y_τ30 / y_τ60 / y_τ90。缺模型/缺分显示 —。
 
-未过入场（含可选 y_*>0 / 入场 rank；fuse>强档改看强档 rank）的已持仓 → **清仓**。过入场则开仓或加仓。当日打不上分（缺 y_oo_fuse）不能假装过门槛，按清仓处理。无「持」动作。
+未过入场（含可选 y_*>0 / 入场 rank；强档优先验 fuse+名次，不过再验入场）的已持仓 → **清仓**。过入场则开仓或加仓。当日打不上分（缺 y_oo_fuse）不能假装过门槛，按清仓处理。无「持」动作。
 
 ### 3.2 核心门槛（rank_lots）
 
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `fuse_enter` | 0.001 | fuse 入场下限（0.1%；旧 1.01 / 101% 自动换成净收益） |
-| `fuse_strong` | 0.005 | 超过则买 lot_strong_amount，否则 lot_base_amount；缺省 2 万 / 1 万。须高于 fuse_enter，否则双档塌缩。与历史回测表单同一键 |
+| `fuse_strong` | 0.001 | 与强档名次同档：都过才买 lot_strong_amount，否则退入场金额；缺省 6 万 / 5 万。须高于 fuse_enter，否则双档 fuse 塌缩（仍可靠名次倒挂区分档）。与历史回测表单同一键 |
 | `y_oo_gt0` | 关 | 开则入场须 y_*>0（只看 ŷ_oo / ŷ_τc）；关=不看。缺分不拦。rank 原始分不进这道闸。旧 `y_τc_gt0` 读盘并入后丢弃 |
-| `oo_rank_max` | 6 | 未过强档时入场另须 max(oo_rank, τc_rank) ≤ N（UI「rank 名次」；**不是** y_oo / y_τc，也不是原始分）；显式 null=关；两头都缺不拦 |
-| `oo_rank_strong_max` | 12 | fuse&gt;fuse_strong 后改看强档名次（仍看 max(oo_rank, τc_rank)）；显式 null=关；缺键=12 |
+| `oo_rank_max` | 10 | 入场名次：强档未过时须 max(oo_rank, τc_rank) ≤ N（UI「rank 名次」；**不是** y_oo / y_τc，也不是原始分）；显式 null=关；两头都缺不拦 |
+| `oo_rank_strong_max` | 6 | 与 fuse_strong 同档验；过则强档金额，不过退入场名次/金额（仍看 max(oo_rank, τc_rank)）；显式 null=关；缺键=12 |
 | `fusion_w_oo` | 0.6 | ŷ_oo 融合权重；历史回测表单配置，live 自动调仓共用 |
 | `fusion_w_oc` | 0.4 | ŷ_τc 头权重（键名历史遗留 `oc`）；历史回测表单配置，live 自动调仓共用 |
 | `cash_floor` | 0 | 不留现金地板。现金不够该手则缩到整百（最少一手）；仍买不起才跳过。强档买不下先试基础手数。 |
@@ -86,7 +86,7 @@ live 调仓宇宙是整份观察池；历史回测调仓宇宙是工具条所选
 2. `y_oo_fuse` 是某一 τ 的 fuse：`fusion_w_oo × ((ŷ_oo+1)/(1+rot)−1) + fusion_w_oc × ŷ_τc`，`rot = price(τ)/open[T]−1`。两项都在 **τ→open[T+1]**；ŷ_τc 已是 τ→close，不再整段减 rot。τ=开盘时 rot=0。真实 label = `open[T+1]/price(τ)−1`。净收益=落盘百分点÷100。缺 `y_spec_tau` 的旧行才退回开盘基准融合再减 rot。
 3. 已持仓且未过入场、缺 y_oo_fuse、hard_reject → 清仓（T+1 可卖手数）。过热不因此清仓。
 4. fuse 过入场的票按 rank_score 买，缺分才按 fuse 从高到低（live 受观察池容量与 `holdings_mv_cap`；历史回测按所选股票池、不套市值帽）：建仓或加仓。没有 ŷ_τc 的票没有 fuse：新开跳过，已持仓清仓。
-5. 金额：fuse &gt; fuse强 → lot_strong_amount，否则 lot_base_amount（缺省 2 万 / 1 万）。按成交价换算整手；不够一手则跳过。买不下则缩到整百，最少一手。
+5. 金额：fuse&gt;fuse强 **且** 名次过强档闸 → lot_strong_amount，否则 lot_base_amount（缺省 6 万 / 5 万）。按成交价换算整手；不够一手则跳过。买不下则缩到整百，最少一手。
 6. 单票持仓市值上限 = `lot_strong_amount × 120%`。买后该票市值将超过则跳过，防单票过重。
 7. 计划阶段现金只扣手数×成交价，不含佣金和滑点。落地时缩到一手后若 `amount+费用` 仍超出现金 → 该笔记 cash 跳过（apply_skips）。live 与回测同一路径。
 
@@ -97,15 +97,15 @@ live 调仓宇宙是整份观察池；历史回测调仓宇宙是工具条所选
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `fuse_enter` | 0.001 | fuse 入场（0.1%） |
-| `fuse_strong` | 0.005 | 超过买 lot_strong_amount，否则 lot_base_amount；默认高于入场 |
-| `lot_base_amount` | 10000 | 入场金额（元）；按价换算整手，不够一手则跳过；与历史回测表单同一键 |
-| `lot_strong_amount` | 20000 | 强档金额；不少于 lot_base_amount |
+| `fuse_strong` | 0.001 | 与强档名次同档：都过买 lot_strong_amount，否则退入场；默认高于入场 |
+| `lot_base_amount` | 50000 | 入场金额（元）；按价换算整手，不够一手则跳过；与历史回测表单同一键 |
+| `lot_strong_amount` | 60000 | 强档金额；不少于 lot_base_amount |
 | `stock_mv_cap` | 强档×120% | 派生：单票持仓市值上限（不落盘；跟 `lot_strong_amount`） |
 | `fusion_w_oo` | 0.6（回测表单） | ŷ_oo 权重；live 自动调仓共用 |
 | `fusion_w_oc` | 0.4（回测表单） | ŷ_τc 头权重（键名历史遗留 `oc`）；live 自动调仓共用 |
 | `y_oo_gt0` | 关 | 开则入场须 y_*>0（只看 ŷ_oo / ŷ_τc）；旧 `y_τc_gt0` 并入后丢弃 |
-| `oo_rank_max` | 6 | 未过强档时另须 max(oo_rank, τc_rank) ≤ N（UI「rank 名次」；**不是** y_oo / y_τc；两头都缺不拦）；显式 null=关 |
-| `oo_rank_strong_max` | 12 | fuse&gt;fuse_strong 后改看强档名次（仍看名次；与强档手数同一比较）；显式 null=关；缺键=12 |
+| `oo_rank_max` | 10 | 入场名次：强档未过时须 max(oo_rank, τc_rank) ≤ N（UI「rank 名次」；**不是** y_oo / y_τc；两头都缺不拦）；显式 null=关 |
+| `oo_rank_strong_max` | 6 | 与 fuse_strong 同档；过则强档金额，不过退入场；显式 null=关；缺键=12 |
 | `cash_floor` | 0 | 不留现金地板；现金不够该手则缩到整百（最少一手） |
 | `holdings_mv_cap` | 150_000 | live 持仓市值上限；历史回测为 0 |
 | `fill_clock` | 09:30 | **仅历史回测**：成交钟 09:30–10:00；09:30 日开盘不读整池 5m；>09:30 加载分钟，ŷ_τc+τc_rank 走前缀刷新 |

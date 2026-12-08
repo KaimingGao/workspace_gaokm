@@ -57,6 +57,11 @@ class TestReplayArmStamp(unittest.TestCase):
                         "y_τc": 0.2,
                         "y_oo_rank_score": 0.9,
                         "y_tc_rank_score": 0.1,
+                        "y_oo_z": 1.5,
+                        "y_oo_z_sigma": 0.03,
+                        "y_oo_z_mu": 0.05,
+                        "y_τc_z": -0.8,
+                        "y_τc_z_sigma": 0.02,
                     },
                 }
             },
@@ -81,6 +86,12 @@ class TestReplayArmStamp(unittest.TestCase):
         self.assertEqual(by_code["600000"]["y_tc_rank"], 1)
         self.assertEqual(by_code["600001"]["y_tc_rank"], 2)
         self.assertEqual(by_code["600000"]["y_oo_rank_score"], 0.4)
+        self.assertAlmostEqual(by_code["600001"]["y_oo_z"], 1.5)
+        self.assertAlmostEqual(by_code["600001"]["y_oo_z_sigma"], 0.03)
+        self.assertAlmostEqual(by_code["600001"]["y_oo_z_mu"], 0.05)
+        self.assertAlmostEqual(by_code["600001"]["y_τc_z"], -0.8)
+        self.assertAlmostEqual(by_code["600001"]["y_τc_z_sigma"], 0.02)
+        self.assertNotIn("y_oo_z", by_code["600000"])
 
     def test_stamp_uses_the_arm_on_each_head(self) -> None:
         items = [{"stock_code": "600000", "y_oo": 1.0, "y_τc": 1.0}]

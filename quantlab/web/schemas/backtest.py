@@ -62,7 +62,7 @@ class PaperReplayBacktestRequest(BaseModel):
         default=None,
         ge=0.0,
         le=10.0,
-        description="y_oo_fuse 强手门槛（净收益，默认 0.005=0.5%；须高于入场，否则双档塌缩）",
+        description="y_oo_fuse 强手门槛（净收益，默认 0.001=0.1%；可与入场同阈，靠更严名次区分）",
     )
     y_oo_gt0: bool = Field(
         default=False,
@@ -88,16 +88,16 @@ class PaperReplayBacktestRequest(BaseModel):
         ),
     )
     oo_rank_max: Optional[int] = Field(
+        default=10,
+        ge=2,
+        le=5000,
+        description="入场名次：max(oo_rank, τc_rank) 须 ≤ N。默认 10；None=关。两头都缺不拦。强档 fuse+oo_rank_strong_max 不过时退到本格。",
+    )
+    oo_rank_strong_max: Optional[int] = Field(
         default=6,
         ge=2,
         le=5000,
-        description="入场名次：max(oo_rank, τc_rank) 须 < N。默认 6；None=关。两头都缺不拦。过强档改看 oo_rank_strong_max。",
-    )
-    oo_rank_strong_max: Optional[int] = Field(
-        default=12,
-        ge=2,
-        le=5000,
-        description="强档名次：仍看 max(oo_rank, τc_rank) < N。默认 12；None=关。两头都缺不拦。",
+        description="强档名次：与 fuse_strong 同档验，max(oo_rank, τc_rank) ≤ N 才买强档额；不过退入场。默认 6；None=关。两头都缺不拦。",
     )
     initial_cash: float = Field(
         default=200_000.0,
@@ -110,16 +110,16 @@ class PaperReplayBacktestRequest(BaseModel):
         description="调仓成交钟 09:30–10:00 每 5 分钟；09:30 用日 K 开盘（不读整池 5m），其后用该档 5 分钟 K 收盘",
     )
     lot_base_amount: float = Field(
-        default=10_000.0,
+        default=50_000.0,
         ge=1_000.0,
         le=1_000_000.0,
-        description="调仓入场金额（元）。默认 1 万；按成交价换算整手，不够一手则跳过。保存规则同步到交易执行自动调仓",
+        description="调仓入场金额（元）。默认 5 万；按成交价换算整手，不够一手则跳过。保存规则同步到交易执行自动调仓",
     )
     lot_strong_amount: float = Field(
-        default=20_000.0,
+        default=60_000.0,
         ge=1_000.0,
         le=1_000_000.0,
-        description="调仓强档金额（元）。默认 2 万；不少于入场金额；单票持仓市值上限=此值×120%。保存规则同步到交易执行",
+        description="调仓强档金额（元）。默认 6 万；不少于入场金额；单票持仓市值上限=此值×120%。保存规则同步到交易执行",
     )
     price_space_gate: bool = Field(
         default=True,
@@ -135,7 +135,7 @@ class PaperReplayBacktestRequest(BaseModel):
         if self.fuse_enter is None:
             self.fuse_enter = 0.001
         if self.fuse_strong is None:
-            self.fuse_strong = 0.005
+            self.fuse_strong = 0.001
         self.fuse_enter = float(self.fuse_enter)
         self.fuse_strong = float(self.fuse_strong)
         if self.fuse_strong < self.fuse_enter:

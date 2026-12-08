@@ -24,6 +24,7 @@ export function createRebalanceReportController(deps) {
     formatFactorWeightsSection,
     formatFormulaTermsSection,
     formatScoreHero,
+    formatZRestoreSection,
     formatRemScoreSection,
     formatBlendScoreSection,
     formatSentimentGateSection,
@@ -691,7 +692,13 @@ function renderRebalanceReport(
       stock_code: r.stock_code || r.code || null,
       y_oo_fuse: r.y_oo_fuse,
       y_oo: r.y_oo,
+      y_oo_z: r.y_oo_z,
+      y_oo_z_sigma: r.y_oo_z_sigma,
+      y_oo_z_mu: r.y_oo_z_mu,
       "y_τc": r["y_τc"] != null ? r["y_τc"] : r.predicted_score_τc,
+      "y_τc_z": r["y_τc_z"],
+      "y_τc_z_sigma": r["y_τc_z_sigma"],
+      "y_τc_z_mu": r["y_τc_z_mu"],
       predicted_score_τc:
         r.predicted_score_τc != null ? r.predicted_score_τc : r["y_τc"],
       y_oc: r.y_oc,
@@ -800,6 +807,9 @@ function renderRebalanceReport(
     html += formatFormulaTermsSection(tipRaw, { key: "tau" });
     html += formatFactorWeightsSection(tipRaw, { key: "tau" });
     html += formatScoreHero(tipRaw);
+    if (typeof formatZRestoreSection === "function") {
+      html += formatZRestoreSection(tipRaw);
+    }
     html += formatFormulaTermsSection(tipRaw);
     html += formatFactorWeightsSection(tipRaw);
     html += formatFormulaTermsSection(tipRaw, { key: "oo_rank" });

@@ -31,6 +31,9 @@ _ARM_CLEAR = {
         "predicted_score",
         "predicted_score_oo",
         "y_oo_source",
+        "y_oo_z",
+        "y_oo_z_sigma",
+        "y_oo_z_mu",
         "formula_terms",
         "score_formula_terms",
         "factor_coefficients",
@@ -39,6 +42,9 @@ _ARM_CLEAR = {
         "y_τc",
         "predicted_score_τc",
         "y_τc_source",
+        "y_τc_z",
+        "y_τc_z_sigma",
+        "y_τc_z_mu",
         "formula_terms_tau",
         "score_formula_terms_tau",
         "formula_terms_r",
@@ -241,6 +247,16 @@ def stamp_replay_arm_day(items: Sequence[dict], table: Mapping[str, Any], day: s
         if row.get("y_tc_rank_score") is not None:
             it["y_tc_rank_score"] = row.get("y_tc_rank_score")
             it["y_tc_rank_source"] = _arm_score_source(table, "tc_rank")
+        # z 化回归头：带上预估 z、反标准化 μ/σ，供成交 tip 展示
+        for key in ("y_oo", "y_τc"):
+            z_val = row.get(f"{key}_z")
+            if z_val is None:
+                continue
+            it[f"{key}_z"] = z_val
+            for suf in ("mu", "sigma"):
+                val = row.get(f"{key}_z_{suf}")
+                if val is not None:
+                    it[f"{key}_z_{suf}"] = val
         tip = _arm_tip(table, row)
         if tip:
             it["arm_t"] = tip

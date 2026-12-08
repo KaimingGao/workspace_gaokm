@@ -15,6 +15,8 @@ from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 
 from core.paper.rebalance.rank_lots import (
     AUX_YHAT_KEYS,
+    Z_RESTORE_KEYS,
+    _SCORE_SOURCE_KEYS,
     _TAU_TIP_PIN,
     _Y_HEAD_FACTOR_N,
     tip_explain_fields,
@@ -1760,6 +1762,8 @@ _SCORE_PASSTHROUGH_KEYS = (
     "y_oo",
     "y_τc",
     *AUX_YHAT_KEYS,
+    *Z_RESTORE_KEYS,
+    *_SCORE_SOURCE_KEYS,
     "y_oo_fuse",
     "residual",
     "y_oo_fuse_score",
@@ -1878,6 +1882,8 @@ def _apply_one_leg(
             "y_oo_fuse_score",
             "reason",
             *AUX_YHAT_KEYS,
+            *Z_RESTORE_KEYS,
+            *_SCORE_SOURCE_KEYS,
             "rank_i",
             "rank_n",
             "lot_kind",

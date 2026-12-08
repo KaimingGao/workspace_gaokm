@@ -25,8 +25,8 @@ DEFAULT_PATH_MATRIX: Dict[str, Any] = {
     "enabled": True,
     "mode": "rank_lots",
     "fuse_enter": 0.001,
-    # 高于 fuse_enter，保留入场金额档与名次≤6；相等则双档塌缩
-    "fuse_strong": 0.005,
+    # 与入场同阈：靠强档名次更严区分；强档 fuse+名次不过退入场
+    "fuse_strong": 0.001,
     "cash_floor": 0.0,
     "holdings_mv_cap": 150_000.0,
     "fusion_w_oo": 0.6,
@@ -34,9 +34,9 @@ DEFAULT_PATH_MATRIX: Dict[str, Any] = {
     "residual_w_oc": 0.5,
     # y_*>0：只看 ŷ_oo / ŷ_τc；旧 y_τc_gt0 读盘并入后丢弃
     "y_oo_gt0": False,
-    # 名次门槛：max(oo_rank, τc_rank) ≤ N。缺键=6 / 12；显式 null=关
-    "oo_rank_max": 6,
-    "oo_rank_strong_max": 12,
+    # 名次门槛：max(oo_rank, τc_rank) ≤ N。缺键=10 / 6；显式 null=关
+    "oo_rank_max": 10,
+    "oo_rank_strong_max": 6,
     # 历史回测成交钟（/replay）；不驱动 live 自动调仓。
     "fill_clock": "09:30",
     # Live 自动调仓 / 手动预演窗口起点；止于 10:00。与回测 fill_clock 分立。
@@ -44,9 +44,9 @@ DEFAULT_PATH_MATRIX: Dict[str, Any] = {
     "score_backend": "ridge",
     # 历史回测页股票池。保存后即 live 调仓宇宙。缺省沪深300，与回测页默认一致。
     "feature_set": "hs300",
-    # 手数：按金额/价换算整手，不够一手则跳过；保存规则写入交易执行。缺省 live 1万/2万。
-    "lot_base_amount": 10_000.0,
-    "lot_strong_amount": 20_000.0,
+    # 手数：按金额/价换算整手，不够一手则跳过；保存规则写入交易执行。缺省 5万/6万。
+    "lot_base_amount": 50_000.0,
+    "lot_strong_amount": 60_000.0,
     # 形态硬闸（默认关）；门槛在 morph_gate 写死，不进配置
     "morph_gate_enabled": False,
     # 规则栏已下掉舆情软先验；键保留恒 false，读盘强制关
@@ -190,8 +190,8 @@ def get_path_matrix_cfg(
             out["oo_rank_strong_max"] = oo_rank_strong_max_from_cfg(out)
     except Exception:  # noqa: BLE001
         logger.debug("oo_rank_max coerce failed", exc_info=True)
-        out["oo_rank_max"] = 6
-        out["oo_rank_strong_max"] = 12
+        out["oo_rank_max"] = 10
+        out["oo_rank_strong_max"] = 6
 
     for _dead_score in ("oo_tc_score_min", "oo_tc_score_strong_min"):
         out.pop(_dead_score, None)
@@ -199,7 +199,7 @@ def get_path_matrix_cfg(
         out.pop(_dead_rank, None)
 
     enter = _pick_fuse_threshold(raw, out, "fuse_enter", 0.001)
-    strong = _pick_fuse_threshold(raw, out, "fuse_strong", 0.005)
+    strong = _pick_fuse_threshold(raw, out, "fuse_strong", 0.001)
     enter = max(0.0, min(_normalize_fuse_threshold(float(enter)), 10.0))
     strong = max(0.0, min(_normalize_fuse_threshold(float(strong)), 10.0))
     if strong < enter:
@@ -254,8 +254,8 @@ def get_path_matrix_cfg(
     except Exception:  # noqa: BLE001
         logger.debug("clamp score_backend failed", exc_info=True)
         out["score_backend"] = "ridge"
-    base = _clamp_lot_amount(out.get("lot_base_amount"), 10_000.0)
-    strong_amt = _clamp_lot_amount(out.get("lot_strong_amount"), 20_000.0)
+    base = _clamp_lot_amount(out.get("lot_base_amount"), 50_000.0)
+    strong_amt = _clamp_lot_amount(out.get("lot_strong_amount"), 60_000.0)
     if strong_amt < base:
         strong_amt = base
     out["lot_base_amount"] = base

@@ -470,6 +470,50 @@ export function formatScoreHero(raw) {
   );
 }
 
+/** z 化回归头：模型 z 预估、反标准化 μ/σ 与还原后的收益分。
+ *  ``heads`` 可限 ``"oo"`` / ``"tc"``；缺省两头都有则都画。 */
+export function formatZRestoreSection(raw, { heads } = {}) {
+  if (!raw || typeof raw !== "object") return "";
+  const allow =
+    heads == null
+      ? null
+      : new Set(
+          (Array.isArray(heads) ? heads : [heads])
+            .map((h) => String(h || "").trim().toLowerCase())
+            .filter(Boolean)
+        );
+  const want = (h) => !allow || allow.has(h);
+  const line = (k, v) =>
+    `<div class="score-layer-row"><span>${escapeText(k)}</span><span class="num">${escapeText(
+      v
+    )}</span></div>`;
+  const bits = [];
+  const push = (head, zKey, sdKey, muKey, pctKey) => {
+    const z = Number(raw[zKey]);
+    const sd = Number(raw[sdKey]);
+    if (!Number.isFinite(z) || !Number.isFinite(sd)) return;
+    bits.push(line(`${head} z-label 预估`, z.toFixed(3)));
+    bits.push(line(`${head} 反标准化 σ`, sd.toFixed(4)));
+    const mu = Number(raw[muKey]);
+    if (Number.isFinite(mu)) bits.push(line(`${head} 反标准化 μ`, mu.toFixed(4)));
+    const pct = Number(raw[pctKey]);
+    if (Number.isFinite(pct)) {
+      bits.push(line(`${head} 反标准化分数`, `${fmtSigned(pct, 3)}%`));
+    }
+  };
+  if (want("oo")) push("ŷ_oo", "y_oo_z", "y_oo_z_sigma", "y_oo_z_mu", "y_oo");
+  if (want("tc") || want("τc") || want("tau")) {
+    push("ŷ_τc", "y_τc_z", "y_τc_z_sigma", "y_τc_z_mu", "y_τc");
+  }
+  if (!bits.length) return "";
+  return (
+    `<div class="score-layer score-layer-eod">` +
+    `<div class="score-section-title">回归 z → 收益还原</div>` +
+    `<div class="score-layer-compose">${bits.join("")}</div>` +
+    `</div>`
+  );
+}
+
 /** 交易明细 tip 因子表：单元格显示英文特征名（与模型 key 对齐）。 */
 function termFeatLabel(t, _key) {
   const k = t && t.key;
@@ -2620,6 +2664,7 @@ export function createScoreTooltipController() {
     if (tipMode === "eod") {
       const parts = [
         formatCompactEodTip(raw),
+        formatZRestoreSection(raw, { heads: "oo" }),
         formatFormulaTermsSection(raw),
         formatFactorWeightsSection(raw),
       ].filter(Boolean);
@@ -2630,6 +2675,7 @@ export function createScoreTooltipController() {
     if (tipMode === "tau") {
       const parts = [
         formatCompactTauTip(raw),
+        formatZRestoreSection(raw, { heads: "tc" }),
         formatFormulaTermsSection(raw, { key: "tau" }),
         formatFactorWeightsSection(raw, { key: "tau" }),
       ].filter(Boolean);
@@ -2821,6 +2867,7 @@ export function createScoreTooltipController() {
     html += formatFormulaTermsSection(raw, { key: "tau" });
     html += formatFactorWeightsSection(raw, { key: "tau" });
     html += formatScoreHero(raw);
+    html += formatZRestoreSection(raw);
     html += formatFormulaTermsSection(raw);
     html += formatFactorWeightsSection(raw);
     if (formula && !hasTerms) {

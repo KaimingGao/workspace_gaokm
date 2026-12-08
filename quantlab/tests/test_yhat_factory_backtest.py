@@ -329,6 +329,71 @@ class TestFactoryBacktestSuite(unittest.TestCase):
         self.assertEqual(seen, [("oo", 20), ("tc", 40), ("oo_rank", 32), ("tc_rank", 50)])
         self.assertEqual(table["by_day"], {})
 
+    def test_replay_table_carries_z_restore_detail(self):
+        specs = [
+            _spec("oo", "aoo_full"),
+            _spec("tc", "atc_full"),
+            _spec("oo_rank", "aoo_full"),
+            _spec("tc_rank", "atc_full"),
+        ]
+
+        def _full(stock_bars, head):
+            return SimpleNamespace(
+                feature_names=["f"],
+                X=np.ones((1, 1)),
+                dates=["2024-01-02"],
+                codes=["600000"],
+                y=np.zeros(1),
+            )
+
+        def _seq(stock_bars, head, feat_set, seq_len, full, with_age=False):
+            return SimpleNamespace(n=1)
+
+        def _align(seq, panel):
+            fac = SimpleNamespace(
+                dates=["2024-01-02"],
+                codes=["600000"],
+                feature_names=["f"],
+                X=np.ones((1, 1)),
+                y=np.zeros(1),
+            )
+            return seq, fac
+
+        def _scores(bundle, panel, seq, start, end, score_codes=None, detail=None):
+            head = str(bundle["head"])
+            if detail is not None:
+                detail[("600000", "2024-01-02")] = {"z": 1.2, "mu": 0.1, "sd": 0.02}
+            val = {"oo": 2.0, "tc": 0.5, "oo_rank": 0.9, "tc_rank": 0.1}[head]
+            return {("600000", "2024-01-02"): val}
+
+        bars = {"600000": [{"date": "2024-01-02", "open": 1.0, "close": 1.0}]}
+        with mock.patch(
+            "core.research.yhat_factory_backtest.enabled_replay_specs",
+            return_value=specs,
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._full_factor_panel",
+            side_effect=_full,
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._factor_seq_panel",
+            side_effect=_seq,
+        ), mock.patch(
+            "core.research.yhat_transformer.factor_panel.align_seq_and_factor",
+            side_effect=_align,
+        ), mock.patch(
+            "scripts.run_yhat_transformer_holdout._drop_aligned_rows_without_cube",
+            side_effect=lambda seq, fac: (seq, fac),
+        ), mock.patch(
+            "core.research.yhat_factory_backtest._scores_for_head",
+            side_effect=_scores,
+        ):
+            table = score_enabled_replay_heads(bars)
+        row = table["by_day"]["2024-01-02"]["600000"]
+        self.assertAlmostEqual(row["y_oo"], 2.0)
+        self.assertAlmostEqual(row["y_oo_z"], 1.2)
+        self.assertAlmostEqual(row["y_oo_z_mu"], 0.1)
+        self.assertAlmostEqual(row["y_oo_z_sigma"], 0.02)
+        self.assertAlmostEqual(row["y_τc_z"], 1.2)
+
     def test_sample_mismatch_rejected(self):
         specs = [
             _spec("oo", "aoo_core", sample=10),
@@ -939,11 +1004,15 @@ class TestScoreHelpers(unittest.TestCase):
             "core.research.feature_standardize.rolling_cross_section_y_stats",
             return_value={"2024-01-02": {"mu": 2.0, "sd": 3.0}},
         ):
+            detail = {}
             out = _scores_for_head(
-                bundle, panel, None, "2024-01-02", "2024-01-02"
+                bundle, panel, None, "2024-01-02", "2024-01-02", detail=detail
             )
         self.assertAlmostEqual(out[("600001", "2024-01-02")], 6.5)
         self.assertAlmostEqual(out[("600002", "2024-01-02")], 0.5)
+        self.assertAlmostEqual(detail[("600001", "2024-01-02")]["z"], 1.5)
+        self.assertAlmostEqual(detail[("600001", "2024-01-02")]["sd"], 3.0)
+        self.assertAlmostEqual(detail[("600001", "2024-01-02")]["mu"], 2.0)
 
         with mock.patch(
             "core.research.yhat_factory_backtest._zscore",

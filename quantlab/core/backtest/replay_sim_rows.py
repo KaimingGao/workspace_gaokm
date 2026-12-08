@@ -130,6 +130,22 @@ def _gate_sentiment(
     return {"sentiment_label": label, "sentiment_basis": "gate"}
 
 
+def _z_restore_fields(src: Optional[dict]) -> Dict[str, Any]:
+    """z 化回归头中间量：模型 z 预估、反标准化 μ/σ；缺则不写。"""
+    s = src if isinstance(src, dict) else {}
+    out: Dict[str, Any] = {}
+    for key in ("y_oo", "y_τc"):
+        z = s.get(f"{key}_z")
+        if z is None:
+            continue
+        out[f"{key}_z"] = z
+        for suf in ("mu", "sigma"):
+            val = s.get(f"{key}_z_{suf}")
+            if val is not None:
+                out[f"{key}_z_{suf}"] = val
+    return out
+
+
 def _skip_to_sim(sk: dict, day: str) -> dict:
     side = _infer_skip_side(sk)
     row = {
@@ -156,6 +172,7 @@ def _skip_to_sim(sk: dict, day: str) -> dict:
         "lot_kind": sk.get("lot_kind"),
         "reason": sk.get("reason") or "跳过",
         **_gate_sentiment(sk),
+        **_z_restore_fields(sk),
     }
     _copy_r_tau_pred(row, sk)
     return _merge_aux_yhat(row, sk, include_tips=False)
@@ -220,6 +237,7 @@ def _hold_to_sim(
         "reason": (plan_h or {}).get("reason") or "续持",
         "open_date": open_date,
         **_gate_sentiment(plan_h, plan=plan, code=code),
+        **_z_restore_fields(plan_h),
     }
     _copy_r_tau_pred(row, plan_h)
     return _merge_aux_yhat(row, plan_h)
@@ -317,6 +335,7 @@ def _ledger_trades_to_sim(trades: Sequence[dict]) -> List[dict]:
             "rebalance_px": t.get("rebalance_px"),
             "day_open": t.get("day_open"),
             **_gate_sentiment(t),
+            **_z_restore_fields(t),
         }
         _copy_r_tau_pred(row, t)
         _merge_aux_yhat(row, t)

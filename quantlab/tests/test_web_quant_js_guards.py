@@ -1390,7 +1390,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         oo_max_inp = replay[replay.find('name="pm_oo_rank_max"') :][
             : replay[replay.find('name="pm_oo_rank_max"') :].find("/>") + 2
         ]
-        self.assertIn('value="6"', oo_max_inp)
+        self.assertIn('value="10"', oo_max_inp)
         self.assertNotIn('name="pm_oo_rank_top50"', replay)
         self.assertNotIn('name="pm_oo_rank_lt30"', replay)
         self.assertNotIn(">rank &lt; 30</span>", replay)
@@ -1432,7 +1432,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         strong_inp = strong[strong.find('name="pm_oo_rank_strong_max"') :][
             : strong[strong.find('name="pm_oo_rank_strong_max"') :].find("/>") + 2
         ]
-        self.assertIn('value="12"', strong_inp)
+        self.assertIn('value="6"', strong_inp)
         self.assertLess(strong.find('name="pm_fuse_strong"'), strong.find('name="pm_oo_rank_strong_max"'))
         self.assertLess(strong.find('name="pm_oo_rank_strong_max"'), strong.find('name="pm_lot_strong_amount"'))
         # 高阈已退役
@@ -1440,7 +1440,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn('name="pm_fuse_high"', replay)
         self.assertNotIn('name="pm_oo_tc_score_high_min"', replay)
         self.assertNotIn('name="pm_lot_high_amount"', replay)
-        self.assertIn("过强档改金额与 rank 阈", replay)
+        self.assertIn("强档 fuse+名次同档，不过退入场", replay)
         self.assertNotIn('name="pm_fusion_w_oo_rank"', replay)
         self.assertNotIn('name="pm_fusion_w_tc_rank"', replay)
         self.assertNotIn(">w_oo_rank</span>", replay)
@@ -1925,7 +1925,7 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertNotIn("Math.max(30, Math.min(500, Math.round(n)))", bt_js)
         self.assertIn("fusePctToScore", bt_js)
         self.assertIn("FUSE_PCT_DEFAULT = 0.1", bt_js)
-        self.assertIn("FUSE_STRONG_PCT_DEFAULT = 0.5", bt_js)
+        self.assertIn("FUSE_STRONG_PCT_DEFAULT = 0.1", bt_js)
         self.assertIn("pct / 100", bt_js)
         self.assertIn("fuse_enter", bt_js)
         self.assertIn("fuse_strong", bt_js)
@@ -2676,6 +2676,27 @@ class TestWebQuantJsGuards(unittest.TestCase):
         self.assertIn('data-score-tip="fuse"', bt_js)
         self.assertIn('"eod"', bt_js)
         self.assertIn('"tau"', bt_js)
+        # z-label 回归头 tip：预估 z + 反标准化 σ/μ + 反标准化分数
+        self.assertIn("function _zRestoreTip", bt_js)
+        self.assertIn("y_oo_z_mu", bt_js)
+        self.assertIn('r["y_τc_z_mu"]', bt_js)
+        self.assertIn("export function formatZRestoreSection", tip_js)
+        self.assertIn('formatZRestoreSection(raw, { heads: "oo" })', tip_js)
+        self.assertIn('formatZRestoreSection(raw, { heads: "tc" })', tip_js)
+        self.assertIn("z-label 预估", tip_js)
+        self.assertIn("反标准化 σ", tip_js)
+        self.assertIn("反标准化 μ", tip_js)
+        self.assertIn("反标准化分数", tip_js)
+        self.assertIn("y_oo_z: it && it.y_oo_z", render)
+        self.assertIn("y_oo_z_mu: it && it.y_oo_z_mu", render)
+        # 交易执行页 · 手动执行 tip：payload + 展开明细接 z 还原
+        report_js = self._read("web", "static", "js", "paper", "rebalance_report.js")
+        self.assertIn("y_oo_z: r.y_oo_z", report_js)
+        self.assertIn("y_oo_z_mu: r.y_oo_z_mu", report_js)
+        self.assertIn('"y_τc_z_mu": r["y_τc_z_mu"]', report_js)
+        self.assertIn("formatZRestoreSection(tipRaw)", report_js)
+        paper_js = self._read("web", "static", "js", "paper.js")
+        self.assertIn("formatZRestoreSection,", paper_js)
         self.assertNotIn('"on"', bt_js)
         self.assertNotIn('"hl"', bt_js)
         self.assertNotIn('"rtau"', bt_js)

@@ -461,19 +461,19 @@ export function installBacktest(q) {
     if (Object.prototype.hasOwnProperty.call(req, "oo_rank_max")) {
       const sc = req.oo_rank_max;
       if (sc == null || sc === "") setName("pm_oo_rank_max", "", { allowEmpty: true });
-      else setName("pm_oo_rank_max", clampRank(sc, 6));
+      else setName("pm_oo_rank_max", clampRank(sc, 10));
     } else {
-      setName("pm_oo_rank_max", 6);
+      setName("pm_oo_rank_max", 10);
     }
     if (Object.prototype.hasOwnProperty.call(req, "oo_rank_strong_max")) {
       const sc = req.oo_rank_strong_max;
       if (sc == null || sc === "") {
         setName("pm_oo_rank_strong_max", "", { allowEmpty: true });
       } else {
-        setName("pm_oo_rank_strong_max", clampRank(sc, 12));
+        setName("pm_oo_rank_strong_max", clampRank(sc, 6));
       }
     } else {
-      setName("pm_oo_rank_strong_max", 12);
+      setName("pm_oo_rank_strong_max", 6);
     }
   }
 
@@ -728,7 +728,7 @@ export function installBacktest(q) {
       const el = form && form.querySelector(`[name="${name}"]`);
       return clampReplayAmount(el && el.value, fallback);
     };
-    let lot_base_amount = val("pm_lot_base_amount", 10000);
+    let lot_base_amount = val("pm_lot_base_amount", 50000);
     let lot_strong_amount = val("pm_lot_strong_amount", lot_base_amount);
     if (lot_strong_amount < lot_base_amount) lot_strong_amount = lot_base_amount;
     const setIf = (name, v) => {
@@ -766,7 +766,7 @@ export function installBacktest(q) {
   }
 
   const FUSE_PCT_DEFAULT = 0.1;
-  const FUSE_STRONG_PCT_DEFAULT = 0.5;
+  const FUSE_STRONG_PCT_DEFAULT = 0.1;
 
   /** 表单为百分数（0.1 → 0.1%）；引擎仍用 0.001。 */
   function fusePctToScore(raw, fallbackPct = FUSE_PCT_DEFAULT) {
@@ -802,8 +802,8 @@ export function installBacktest(q) {
           y_oo_gt0: lots.y_oo_gt0 === true,
           morph_gate_enabled: lots.morph_gate_enabled === true,
           sentiment_gate_enabled: false,
-          oo_rank_max: clampRk(lots.oo_rank_max, 6),
-          oo_rank_strong_max: clampRk(lots.oo_rank_strong_max, 12),
+          oo_rank_max: clampRk(lots.oo_rank_max, 10),
+          oo_rank_strong_max: clampRk(lots.oo_rank_strong_max, 6),
         };
       }
     }
@@ -812,8 +812,8 @@ export function installBacktest(q) {
     return {
       fuse_enter: enter,
       fuse_strong: Math.max(enter, strong),
-      oo_rank_max: 6,
-      oo_rank_strong_max: 12,
+      oo_rank_max: 10,
+      oo_rank_strong_max: 6,
       morph_gate_enabled: false,
       sentiment_gate_enabled: false,
     };
@@ -1541,8 +1541,8 @@ export function installBacktest(q) {
         y_oo_gt0: y_oo_gt0 === true,
         morph_gate_enabled: morph_gate_enabled === true,
         sentiment_gate_enabled: false,
-        oo_rank_max: clampRk(oo_rank_max, 6),
-        oo_rank_strong_max: clampRk(oo_rank_strong_max, 12),
+        oo_rank_max: clampRk(oo_rank_max, 10),
+        oo_rank_strong_max: clampRk(oo_rank_strong_max, 6),
         initial_cash,
         fill_clock,
         lot_base_amount,

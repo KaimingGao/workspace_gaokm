@@ -1675,6 +1675,7 @@ def _scores_for_head(
     window_start: str,
     window_end: str,
     score_codes: Optional[Collection[str]] = None,
+    detail: Optional[Dict[Tuple[str, str], Dict[str, float]]] = None,
 ) -> Dict[Tuple[str, str], float]:
     meta = bundle.get("meta") if isinstance(bundle.get("meta"), dict) else {}
     backend = str(bundle.get("backend") or meta.get("backend") or "")
@@ -1758,13 +1759,19 @@ def _scores_for_head(
         if not np.isfinite(val):
             continue
         day = dates[row_i]
+        code = str(panel.codes[row_i])
         if restore_stats is not None:
             stat = restore_stats.get(day)
             if stat is None:
                 skipped_restore += 1
                 continue
+            if detail is not None:
+                detail[(code, day)] = {
+                    "z": val,
+                    "mu": float(stat["mu"]),
+                    "sd": float(stat["sd"]),
+                }
             val = val * float(stat["sd"]) + float(stat["mu"])
-        code = str(panel.codes[row_i])
         out[(code, day)] = val
     if skipped_restore:
         logger.warning(
@@ -1890,6 +1897,7 @@ def score_open_window(
         raise ValueError("价量序列已下线，只用 seq_core / seq_full")
     panels: Dict[tuple, Any] = {}
     scores: Dict[str, Dict[Tuple[str, str], float]] = {}
+    details: Dict[str, Dict[Tuple[str, str], Dict[str, float]]] = {}
     for head in HEADS:
         spec = specs.get(head) or {}
         meta = spec.get("meta") if isinstance(spec.get("meta"), dict) else {}
@@ -1969,7 +1977,18 @@ def score_open_window(
             "meta": meta,
             "factory": _spec_factory(spec, fac),
         }
-        scores[head] = _scores_for_head(bundle, fac_a, seq_a, start, end, score_codes=score_codes)
+        det = {} if head in ("oo", "tc") else None
+        scores[head] = _scores_for_head(
+            bundle,
+            fac_a,
+            seq_a,
+            start,
+            end,
+            score_codes=score_codes,
+            detail=det,
+        )
+        if det:
+            details[head] = det
         if suite.get("mix"):
             print(
                 f"预估 {head} {bundle['factory']} {head_backend} {len(scores[head])} 条",
@@ -1995,17 +2014,23 @@ def score_open_window(
         )
         bucket["prices"][code] = px
         bucket["marks"][code] = mark
-        bucket["scored"].append(
-            {
-                "stock_code": code,
-                "y_oo": scores["oo"][(code, date)],
-                "y_τc": scores["tc"][(code, date)],
-                "predicted_score": scores["oo"][(code, date)],
-                "predicted_score_τc": scores["tc"][(code, date)],
-                "y_oo_rank_score": scores["oo_rank"][(code, date)],
-                "y_tc_rank_score": scores["tc_rank"][(code, date)],
-            }
-        )
+        row = {
+            "stock_code": code,
+            "y_oo": scores["oo"][(code, date)],
+            "y_τc": scores["tc"][(code, date)],
+            "predicted_score": scores["oo"][(code, date)],
+            "predicted_score_τc": scores["tc"][(code, date)],
+            "y_oo_rank_score": scores["oo_rank"][(code, date)],
+            "y_tc_rank_score": scores["tc_rank"][(code, date)],
+        }
+        # z 化回归头的中间量：z 预估、反标准化 μ/σ，供成交 tip 展示
+        for head, key in (("oo", "y_oo"), ("tc", "y_τc")):
+            d = (details.get(head) or {}).get((code, date))
+            if d:
+                row[f"{key}_z"] = d["z"]
+                row[f"{key}_z_mu"] = d["mu"]
+                row[f"{key}_z_sigma"] = d["sd"]
+        bucket["scored"].append(row)
     out = [days[k] for k in sorted(days)]
     print(f"可交易日 {len(out)}", flush=True)
     if not out:
@@ -2326,6 +2351,7 @@ def score_enabled_replay_heads(
         raise ValueError("价量序列已下线，只用 seq_core / seq_full")
     panels: Dict[str, Any] = {}
     scored: Dict[str, Dict[Tuple[str, str], float]] = {}
+    details: Dict[str, Dict[Tuple[str, str], Dict[str, float]]] = {}
     for spec in specs:
         head = str(spec.get("head") or "")
         try:
@@ -2405,13 +2431,17 @@ def score_enabled_replay_heads(
                 window_start = window_end = day_only
             else:
                 window_start, window_end = min(dates), max(dates)
+            det = {} if head in ("oo", "tc") else None
             scored[head] = _scores_for_head(
                 spec,
                 fac_a,
                 seq_a,
                 window_start,
                 window_end,
+                detail=det,
             )
+            if det:
+                details[head] = det
         except Exception as exc:  # noqa: BLE001
             from core.research.materialize.consumer import MaterializeRequired
 
@@ -2433,6 +2463,15 @@ def score_enabled_replay_heads(
             bucket = by_day.setdefault(date, {})
             row = bucket.setdefault(code, {})
             row[field] = val
+    # z 化回归头中间量：z 预估 + 反标准化 μ/σ，供成交 tip 展示
+    for head, field in (("oo", "y_oo"), ("tc", "y_τc")):
+        for (code, date), det in (details.get(head) or {}).items():
+            row = (by_day.get(date) or {}).get(code)
+            if not isinstance(row, dict):
+                continue
+            row[f"{field}_z"] = det["z"]
+            row[f"{field}_z_mu"] = det["mu"]
+            row[f"{field}_z_sigma"] = det["sd"]
     table["by_day"] = by_day
     table["lookback"] = lookback
     return table
@@ -2790,13 +2829,13 @@ def _default_rules() -> Dict[str, Any]:
         "w_oo": 0.6,
         "w_tc": 0.4,
         "fuse_enter": 0.001,
-        "fuse_strong": 0.005,
-        "oo_rank_max": 6,
-        "oo_rank_strong_max": 12,
+        "fuse_strong": 0.001,
+        "oo_rank_max": 10,
+        "oo_rank_strong_max": 6,
         "y_oo_gt0": False,
         "morph_gate_enabled": False,
-        "lot_base_amount": 10_000.0,
-        "lot_strong_amount": 20_000.0,
+        "lot_base_amount": 50_000.0,
+        "lot_strong_amount": 60_000.0,
         "fill_clock": FILL_CLOCK,
         "start_cash": START_CASH,
         "cost_model": "simple_cn",
@@ -2911,7 +2950,7 @@ def rules_to_planner(brief: Mapping[str, Any]) -> Dict[str, Any]:
             return float(default)
         return float(raw)
 
-    strong = num("lot_strong_amount", 20_000.0)
+    strong = num("lot_strong_amount", 60_000.0)
     return {
         "fusion_w_oo": num("w_oo", 0.6),
         "fusion_w_oc": num("w_tc", 0.4),
@@ -2919,7 +2958,7 @@ def rules_to_planner(brief: Mapping[str, Any]) -> Dict[str, Any]:
         "fuse_strong": num("fuse_strong", 0.0),
         "oo_rank_max": brief.get("oo_rank_max"),
         "oo_rank_strong_max": brief.get("oo_rank_strong_max"),
-        "lot_base_amount": num("lot_base_amount", 10_000.0),
+        "lot_base_amount": num("lot_base_amount", 50_000.0),
         "lot_strong_amount": strong,
         "y_oo_gt0": bool(brief.get("y_oo_gt0")),
         "morph_gate_enabled": bool(brief.get("morph_gate_enabled")),

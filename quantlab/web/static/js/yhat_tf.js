@@ -2147,8 +2147,8 @@ function fillBacktestForm(rules) {
   setBtNumber("fuse_enter_pct", Number(rules.fuse_enter) * 100, 2);
   setBtNumber("fuse_strong_pct", Number(rules.fuse_strong) * 100, 2);
   // 缺键用 6 / 12。旧回包没有这两项时，空值会把框刷成占位「关」，离焦保存再刷一次。
-  setBtRank("oo_rank_max", rules, "oo_rank_max", 6);
-  setBtRank("oo_rank_strong_max", rules, "oo_rank_strong_max", 12);
+  setBtRank("oo_rank_max", rules, "oo_rank_max", 10);
+  setBtRank("oo_rank_strong_max", rules, "oo_rank_strong_max", 6);
   setBtNumber("lot_base_amount", rules.lot_base_amount, 0);
   setBtNumber("lot_strong_amount", rules.lot_strong_amount, 0);
   setBtNumber("start_cash", rules.start_cash, 0);

@@ -2,8 +2,8 @@
 
 对照：
   live          — data/paper.json 当前 rank_lots
-  code_defaults — 旧塌缩默认（fuse_enter==fuse_strong==0.001，显式传入）
-  audit_fix  — 现行建议默认：fuse_strong=0.005，金额 1万/2万
+  code_defaults — 代码默认（fuse 0.1%/0.1%，名次 10/6，金额 5万/6万）
+  audit_fix  — 旧建议对照：fuse_strong=0.005，名次 6/12，金额 1万/2万
   live_cash20   — 现网规则 + min_cash_pct=0.20（live 现金底仓口径）
 
 只读日线 / L2；不写 paper.json、不落权重、不调 worker。
@@ -128,13 +128,13 @@ def _variants(live: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
 
     live_kw = {
         "fuse_enter": float(_b(live.get("fuse_enter"), 0.003)),
-        "fuse_strong": float(_b(live.get("fuse_strong"), 0.005)),
+        "fuse_strong": float(_b(live.get("fuse_strong"), 0.001)),
         "lot_base_amount": float(_b(live.get("lot_base_amount"), 50_000)),
-        "lot_strong_amount": float(_b(live.get("lot_strong_amount"), 50_000)),
+        "lot_strong_amount": float(_b(live.get("lot_strong_amount"), 60_000)),
         "y_oo_gt0": bool(live.get("y_oo_gt0")),
         "morph_gate_enabled": bool(live.get("morph_gate_enabled")),
-        "oo_rank_max": live.get("oo_rank_max", 6),
-        "oo_rank_strong_max": live.get("oo_rank_strong_max", 12),
+        "oo_rank_max": live.get("oo_rank_max", 10),
+        "oo_rank_strong_max": live.get("oo_rank_strong_max", 6),
         "fusion_w_oo": float(_b(live.get("fusion_w_oo"), 0.6)),
         "fusion_w_oc": float(_b(live.get("fusion_w_oc"), 0.4)),
         "min_cash_pct": None,
@@ -144,16 +144,16 @@ def _variants(live: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "code_defaults": {
             "fuse_enter": 0.001,
             "fuse_strong": 0.001,
-            "lot_base_amount": 10_000.0,
-            "lot_strong_amount": 20_000.0,
+            "lot_base_amount": 50_000.0,
+            "lot_strong_amount": 60_000.0,
             "y_oo_gt0": False,
             "morph_gate_enabled": False,
-            "oo_rank_max": 6,
-            "oo_rank_strong_max": 12,
+            "oo_rank_max": 10,
+            "oo_rank_strong_max": 6,
             "fusion_w_oo": 0.6,
             "fusion_w_oc": 0.4,
             "min_cash_pct": None,
-            "note": "代码默认：fuse 双档塌缩",
+            "note": "代码默认：入场宽/强档严 · 金额 5万/6万",
         },
         "audit_fix": {
             "fuse_enter": 0.001,
@@ -167,7 +167,7 @@ def _variants(live: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             "fusion_w_oo": 0.6,
             "fusion_w_oc": 0.4,
             "min_cash_pct": None,
-            "note": "审计建议默认：强档 0.5%，金额 1万/2万",
+            "note": "旧建议对照：强档 0.5%，名次 6/12，金额 1万/2万",
         },
         "live_cash20": {
             **live_kw,

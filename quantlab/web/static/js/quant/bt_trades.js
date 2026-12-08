@@ -339,7 +339,7 @@ export const BT_LEDGER_TRADE_COLS = [
     widthMin: "5.6rem",
     num: true,
     sortable: true,
-    title: "ŷ_oo_rank 当日截面名次 · 1=相对分最高 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；名次门槛默认 ≤6；空=关；过强档改看 ≤12",
+    title: "ŷ_oo_rank 当日截面名次 · 1=相对分最高 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；入场名次默认 ≤10；空=关；强档默认 ≤6，fuse+名次同档，不过退入场",
   },
   {
     id: "y_tc_rank",
@@ -348,7 +348,7 @@ export const BT_LEDGER_TRADE_COLS = [
     widthMin: "5.6rem",
     num: true,
     sortable: true,
-    title: "ŷ_τc_rank 当日截面名次 · 1=相对分最高 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；名次门槛默认 ≤6；空=关；过强档改看 ≤12",
+    title: "ŷ_τc_rank 当日截面名次 · 1=相对分最高 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；入场名次默认 ≤10；空=关；强档默认 ≤6，fuse+名次同档，不过退入场",
   },
 ];
 
@@ -436,6 +436,22 @@ function _numOrNull(v) {
   if (v == null || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
+}
+
+/** z 化回归头：z-label 预估 · 反标准化 σ/μ · 反标准化分数；缺 z/σ 则不出。 */
+function _zRestoreTip(label, zRaw, sdRaw, muRaw, pctNum, fmtScore) {
+  const z = _numOrNull(zRaw);
+  const sd = _numOrNull(sdRaw);
+  if (z == null || sd == null) return "";
+  const mu = _numOrNull(muRaw);
+  const pct = _numOrNull(pctNum);
+  const bits = [
+    `${label} z-label ${z.toFixed(3)}`,
+    `反标准化 σ ${sd.toFixed(4)}`,
+  ];
+  if (mu != null) bits.push(`μ ${mu.toFixed(4)}`);
+  if (pct != null) bits.push(`反标准化 ${fmtScore(pct, { signed: true })}`);
+  return bits.join(" · ");
 }
 
 function _rankScoreTitleBit(score) {
@@ -624,6 +640,7 @@ function buildLedgerTradeRow(r, i, deps) {
   const actionTip = _legReason(r);
   const ooTip = [
     yf != null ? `ŷ_oo ${fmtScore(yf, { signed: true })}` : "ŷ_oo —",
+    _zRestoreTip("ŷ_oo", r.y_oo_z, r.y_oo_z_sigma, r.y_oo_z_mu, yf, fmtScore),
     rOo != null ? `真实 次日开/今日开 ${fmtScore(rOo, { signed: true })}` : "真实 —（待次日开）",
   ]
     .filter(Boolean)
@@ -631,6 +648,14 @@ function buildLedgerTradeRow(r, i, deps) {
   const tauTip = [
     `τ=${fillClock}`,
     ytau != null ? `ŷ_τc ${fmtScore(ytau, { signed: true })}` : "ŷ_τc —",
+    _zRestoreTip(
+      "ŷ_τc",
+      r["y_τc_z"],
+      r["y_τc_z_sigma"],
+      r["y_τc_z_mu"],
+      ytau,
+      fmtScore
+    ),
     rTau != null
       ? `真实 close/price(τ)−1 ${fmtScore(rTau, { signed: true })}`
       : "真实 —",

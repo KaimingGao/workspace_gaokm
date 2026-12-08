@@ -146,23 +146,23 @@ DEFAULT_REBALANCE_TIMING: Dict[str, Any] = {
     "open_fill_until_hm": "10:00",
     "pending_chase_interval_min": 10,
     "pending_chase_eod_hm": "14:50",
-    # 策略调仓：live_fill_clock～10:00；回测 fill_clock 分立（缺省金额 1万/2万）
+    # 策略调仓：live_fill_clock～10:00；回测 fill_clock 分立（缺省金额 5万/6万）
     "rank_lots": {
         "enabled": True,
         "mode": "rank_lots",
         "fuse_enter": 0.001,
-        "fuse_strong": 0.005,
+        "fuse_strong": 0.001,
         "cash_floor": 0.0,
         "holdings_mv_cap": 150000.0,
         "fusion_w_oo": 0.6,
         "fusion_w_oc": 0.4,
         "y_oo_gt0": False,
-        "oo_rank_max": 6,
-        "oo_rank_strong_max": 12,
+        "oo_rank_max": 10,
+        "oo_rank_strong_max": 6,
         "fill_clock": "09:30",
         "live_fill_clock": "09:30",
-        "lot_base_amount": 10000.0,
-        "lot_strong_amount": 20000.0,
+        "lot_base_amount": 50000.0,
+        "lot_strong_amount": 60000.0,
         "morph_gate_enabled": False,
         "sentiment_gate_enabled": False,
         "feature_set": "hs300",
@@ -208,7 +208,7 @@ def _merge_dict(base: dict, overlay: Optional[dict]) -> dict:
     return out
 
 
-# 名次门槛。显式 null=关，须能盖掉默认 6 / 12。
+# 名次门槛。显式 null=关，须能盖掉默认 10 / 6。
 _RANK_SCORE_GATE_KEYS = (
     "oo_rank_max",
     "oo_rank_strong_max",
@@ -253,7 +253,7 @@ _RETIRED_ENTER_KEYS = (
 
 
 def _apply_explicit_rank_score_nulls(timing: dict, overlay: Optional[dict]) -> dict:
-    """``_merge_dict`` 会跳过 None；名次门槛显式 null 须写回，否则 UI 保存关闸又变回 6 / 12。"""
+    """``_merge_dict`` 会跳过 None；名次门槛显式 null 须写回，否则 UI 保存关闸又变回 10 / 6。"""
     if not isinstance(timing, dict) or not isinstance(overlay, dict):
         return timing
     # path_matrix 旧镜像可能脏；以 rank_lots 为准
@@ -889,7 +889,7 @@ def validate_execution_patch(raw: Any) -> Tuple[bool, Dict[str, Any], List[str]]
                     "enabled": bool(pm.get("enabled")),
                     "mode": "rank_lots",
                     "fuse_enter": float(pm.get("fuse_enter") or 0.001),
-                    "fuse_strong": float(pm.get("fuse_strong") or 0.005),
+                    "fuse_strong": float(pm.get("fuse_strong") or 0.001),
                     "cash_floor": 0.0,
                     "holdings_mv_cap": float(
                         pm.get("holdings_mv_cap")
@@ -900,7 +900,7 @@ def validate_execution_patch(raw: Any) -> Tuple[bool, Dict[str, Any], List[str]]
                     "fusion_w_oc": float(pm.get("fusion_w_oc") or 0.4),
                     # get_path_matrix_cfg 已 coerce：y_*>0 只看 ŷ_oo / ŷ_τc
                     "y_oo_gt0": bool(pm.get("y_oo_gt0")),
-                    # 名次门槛：缺键默认 6 / 12；显式 null=关。
+                    # 名次门槛：缺键默认 10 / 6；显式 null=关。
                     "oo_rank_max": pm.get("oo_rank_max"),
                     "oo_rank_strong_max": pm.get("oo_rank_strong_max"),
                     "fill_clock": str(pm.get("fill_clock") or "09:30"),

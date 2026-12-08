@@ -14,7 +14,7 @@ z 缩可交易，避 B/C 开盘特征混 pool μ/σ）。对照列 ŷ_hl 走开�
 live Follow 不走此闸。
 
 与 ``topk_research``（独立腿聚合）并列。本金默认 20 万（表单可改）、不留现金地板（买到现金不够为止）；T+1 仍生效。
-历史回测金额默认 1 万 / 2 万（live 读已保存 lot_base_amount/lot_strong_amount，缺省 1 万/2 万）。
+历史回测金额默认 5 万 / 6 万（live 读已保存 lot_base_amount/lot_strong_amount，缺省同此）。
 """
 
 from __future__ import annotations
@@ -187,8 +187,8 @@ def backtest_paper_replay(
     y_τc_gt0: Optional[bool] = None,
     morph_gate_enabled: Optional[bool] = None,
     sentiment_gate_enabled: Optional[bool] = None,
-    oo_rank_max: Optional[int] = 6,
-    oo_rank_strong_max: Optional[int] = 12,
+    oo_rank_max: Optional[int] = 10,
+    oo_rank_strong_max: Optional[int] = 6,
     price_space_cfg: Optional[dict] = None,
     score_model_role: Optional[str] = None,
     score_backend: Optional[str] = None,
@@ -204,8 +204,8 @@ def backtest_paper_replay(
     live 与回测中心传同一个参数。
     ``tradable_codes`` 给定时：主头与排序头截面 z 仍用整池；ŷ 与名次只写这份名单。
     产品排序头拟合固定全池；旧落盘 ``train_universe`` / ``zscore_universe=tier_a`` 仅审计，打分不缩 z。
-    ``oo_rank_max`` 开则未过强档时另须 max(oo_rank, τc_rank) ≤ N（缺省 6；None=关）。
-    y_oo_fuse > fuse_strong 时改看 ``oo_rank_strong_max``（缺省 12；None=关）。
+    ``oo_rank_max`` 开则入场另须 max(oo_rank, τc_rank) ≤ N（缺省 10；None=关）。
+    强档优先验 fuse+``oo_rank_strong_max``（缺省 6；None=关），不过退入场。
     """
     from core.research.holdout import (
         current_scoring_model_role,

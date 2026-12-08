@@ -21,8 +21,10 @@
   - 舆情标签始终读本地新闻库并写入明细；规则栏已下掉软先验闸（配置恒关），不改 fuse/rank 阈值
   - 已持仓且未过入场、缺 y_oo_fuse、或 hard_reject → 清仓（T+1 可卖部分；形态闸不清仓）
     缺分不能假装过门槛续持；无「持」动作
-  - y_oo_fuse > fuse_strong → lot_strong_amount，否则 lot_base_amount（缺省 2 万 / 1 万）
-    同一比较：名次门槛看 max(oo_rank, τc_rank) ≤ N。入场默认 ≤6，过强档改看 ≤12（None=关）
+  - 强档优先、入场兜底（阈值与名次同档一起验）：
+      ① fuse>fuse_strong 且 max(oo_rank,τc_rank)≤oo_rank_strong_max → lot_strong_amount
+      ② 否则 fuse>fuse_enter 且 ≤oo_rank_max → lot_base_amount
+      ③ 否则跳过。入场默认 ≤10、强档默认 ≤6（None=关）；强档名次可比入场更严
     股数 = 金额/价 向下取整到一手；不够一手则跳过
   - 单票持仓市值上限 = 强档 × 120%；买后将超过则跳过（防单票过重）
   - 不留现金地板：现金不够该手则缩到整百（最少一手）；仍买不起才跳过。
@@ -40,22 +42,23 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 logger = logging.getLogger(__name__)
 
 DEFAULT_FUSE_ENTER = 0.001
-# 须高于 fuse_enter，否则入场即强档，lot_base / oo_rank_max 不可达
-DEFAULT_FUSE_STRONG = 0.005
+# 可与 fuse_enter 相等：靠强档名次更严区分档；强档 fuse+名次不过退入场
+DEFAULT_FUSE_STRONG = 0.001
 DEFAULT_CASH_FLOOR = 0.0
 DEFAULT_HOLDINGS_MV_CAP = 150_000.0
 DEFAULT_INITIAL_CASH = 1_000_000.0
-LOT_AMOUNT_BASE = 10_000.0
-LOT_AMOUNT_STRONG = 20_000.0
+LOT_AMOUNT_BASE = 50_000.0
+LOT_AMOUNT_STRONG = 60_000.0
 LOT_AMOUNT_MIN = 1_000.0
 LOT_AMOUNT_MAX = 1_000_000.0
 LOT_MIN = 100
 STOCK_MV_CAP_MULT = 1.2
 DEFAULT_FUSION_W_OO_RANK = 0.6
 DEFAULT_FUSION_W_TC_RANK = 0.4
-# 名次门槛：两头都有名次时取较差的一头，须小于等于 N。缺键=6 / 12；显式 null=关。
-DEFAULT_OO_RANK_MAX = 6
-DEFAULT_OO_RANK_STRONG_MAX = 12
+# 名次门槛：两头都有名次时取较差的一头，须小于等于 N。缺键=10 / 6；显式 null=关。
+# 强档可比入场更严（宽少 / 严多）；fuse+名次同档，不过退入场。
+DEFAULT_OO_RANK_MAX = 10
+DEFAULT_OO_RANK_STRONG_MAX = 6
 
 
 def _display_name(code: str, *cands: Any) -> str:
@@ -327,7 +330,7 @@ def _entry_rank_from_item(
 
 
 def _fuse_strong_met(rs: Optional[float], cfg: Optional[dict]) -> bool:
-    """与强档手数同一比较：y_oo_fuse > fuse_strong。缺分或非数不算过强档。"""
+    """fuse 是否过强档阈值：y_oo_fuse > fuse_strong。缺分或非数不算。"""
     if rs is None:
         return False
     try:
@@ -338,6 +341,21 @@ def _fuse_strong_met(rs: Optional[float], cfg: Optional[dict]) -> bool:
         return False
     strong = _cfg_fuse_threshold(cfg, "fuse_strong", DEFAULT_FUSE_STRONG)
     return score > float(strong)
+
+
+def rank_lot_strong_tier_met(
+    item: Optional[dict],
+    cfg: Optional[dict],
+    *,
+    rs: Optional[float],
+) -> bool:
+    """强档档位：fuse>fuse_strong 且名次过强档闸（关闸则只看 fuse）。
+
+    与金额档同一比较；不过强档名次时由入场档兜底，不直接跳过。
+    """
+    if not _fuse_strong_met(rs, cfg):
+        return False
+    return _rank_pos_skip(item, oo_rank_strong_max_from_cfg(cfg)) is None
 
 
 def _rank_score_from_item(
@@ -414,7 +432,7 @@ def _coerce_oo_rank_max(raw: Any, *, default: Optional[int]) -> Optional[int]:
 
 
 def oo_rank_max_from_cfg(cfg: Optional[dict]) -> Optional[int]:
-    """入场名次：max(oo_rank, τc_rank) 须 < 该值。缺键=6；显式 null=关。"""
+    """入场名次：max(oo_rank, τc_rank) 须 ≤ 该值。缺键=10；显式 null=关。"""
     d = cfg if isinstance(cfg, dict) else {}
     if "oo_rank_max" not in d:
         return DEFAULT_OO_RANK_MAX
@@ -422,7 +440,7 @@ def oo_rank_max_from_cfg(cfg: Optional[dict]) -> Optional[int]:
 
 
 def oo_rank_strong_max_from_cfg(cfg: Optional[dict]) -> Optional[int]:
-    """强档名次（更松）。缺键=12；显式 null=关。"""
+    """强档名次（可严于入场）。缺键=6；显式 null=关。"""
     d = cfg if isinstance(cfg, dict) else {}
     if "oo_rank_strong_max" not in d:
         return DEFAULT_OO_RANK_STRONG_MAX
@@ -457,7 +475,7 @@ def _rank_pos_skip(item: Optional[dict], limit: Optional[int]) -> Optional[str]:
 
 
 def _oo_rank_enter_skip(item: Optional[dict], cfg: Optional[dict]) -> Optional[str]:
-    """入场名次门槛：``oo_rank_max``（默认 6；None=关）。"""
+    """入场名次门槛：``oo_rank_max``（默认 10；None=关）。"""
     return _rank_pos_skip(item, oo_rank_max_from_cfg(cfg))
 
 
@@ -504,8 +522,9 @@ def _corridor_enter_skip_reason(
             morph_skip = morph_gate_skip_reason(item, cfg_d)
             if morph_skip is not None:
                 return morph_skip
-    if _fuse_strong_met(rs, cfg_d):
-        return _rank_pos_skip(item, oo_rank_strong_max_from_cfg(cfg_d))
+    # 强档优先（fuse+名次同档），不过再验入场名次；两边都不过才跳过。
+    if rank_lot_strong_tier_met(item, cfg_d, rs=rs):
+        return None
     return _oo_rank_enter_skip(item, cfg_d)
 
 
@@ -519,8 +538,8 @@ def rank_lot_enter_skip_reason(
     """入场：y_oo_fuse ≥ fuse_enter；可选 y_*>0（只看 ŷ_oo / ŷ_τc）。
 
     ``y_oo_gt0`` 开则 ŷ_oo / ŷ_τc 均须 >0。缺分不拦。rank 原始分不进这道闸。
-    未过强档时可选 ``oo_rank_max``（max(oo_rank, τc_rank) ≤ N，默认 6）。
-    y_oo_fuse > fuse_strong 时改看 ``oo_rank_strong_max``（缺键默认 12；None=关）。
+    顺序：先验强档（fuse>fuse_strong 且名次≤oo_rank_strong_max）；过则放行。
+    否则再验入场名次 ``oo_rank_max``（max(oo_rank, τc_rank) ≤ N，默认 10；None=关）。
     ``apply_morph_gate=False``：已持仓清仓判定用——形态闸只拦新开/加，不清仓。
     """
     return _corridor_enter_skip_reason(
@@ -1158,6 +1177,16 @@ _SCORE_SOURCE_KEYS = (
     "arm_t",
 )
 
+# z-label 回归头中间量：成交落账 / tip 透传；须进 _apply_one_leg 白名单
+Z_RESTORE_KEYS = (
+    "y_oo_z",
+    "y_oo_z_mu",
+    "y_oo_z_sigma",
+    "y_τc_z",
+    "y_τc_z_mu",
+    "y_τc_z_sigma",
+)
+
 
 def _score_source_fields(item: Optional[dict]) -> Dict[str, Any]:
     """模型来源是短字符串。跳过腿不挂因子表，仍要带出来源，tip 才不会写成套槽 LightGBM。"""
@@ -1233,6 +1262,17 @@ def _debug_scores(
         "predicted_score": y_oo,
         "predicted_score_eod": y_oo,
     }
+    # z 化回归头中间量：仅供成交/持仓 tip 展示，不参与 fuse
+    if isinstance(item, dict):
+        for key in ("y_oo", "y_τc"):
+            z_val = item.get(f"{key}_z")
+            if z_val is None:
+                continue
+            out[f"{key}_z"] = z_val
+            for suf in ("mu", "sigma"):
+                val = item.get(f"{key}_z_{suf}")
+                if val is not None:
+                    out[f"{key}_z_{suf}"] = val
     if y_τc is not None:
         out["predicted_score_tau"] = y_τc
     out.update(aux_yhat_fields(item))
@@ -1514,7 +1554,6 @@ def _plan_rank_lot_day(
     fuse_enter = _cfg_fuse_threshold(cfg, "fuse_enter", DEFAULT_FUSE_ENTER)
     fuse_strong = _cfg_fuse_threshold(cfg, "fuse_strong", DEFAULT_FUSE_STRONG)
     enter_cfg = cfg
-    fuse_strong_eff = fuse_strong
     cash_floor = _f(cfg.get("cash_floor")) or 0.0
     if cash_floor < 0 or cash_floor == float("inf"):
         cash_floor = 0.0
@@ -1962,7 +2001,7 @@ def _plan_rank_lot_day(
         if rs is None:
             continue
         rk_sc = combined_rank_score(eff_item, enter_cfg)
-        cand.append((float(rs), item, rp, rk_sc))
+        cand.append((float(rs), item, rp, rk_sc, eff_item))
     # 过门槛后买序：rank_score 降序；缺相对分回退 y_oo_fuse 降序
     cand.sort(
         key=lambda t: (
@@ -2025,7 +2064,7 @@ def _plan_rank_lot_day(
             turnover_on = True
     buys: List[dict] = []
     rank_n = len(cand)
-    for i, (rs, item, rp, _oo_rk) in enumerate(cand, start=1):
+    for i, (rs, item, rp, _oo_rk, eff_buy) in enumerate(cand, start=1):
         code = str(item.get("stock_code") or "").strip()
         if not code:
             continue
@@ -2052,7 +2091,12 @@ def _plan_rank_lot_day(
                 }
             )
             continue
-        is_strong = float(rs) > float(fuse_strong_eff)
+        # 强档金额：fuse+名次同档过才给；否则退入场金额（与入场闸顺序一致）
+        is_strong = rank_lot_strong_tier_met(
+            eff_buy if isinstance(eff_buy, dict) else item,
+            enter_cfg,
+            rs=rs,
+        )
         amt = amount_strong if is_strong else amount_base
         lot_kind = "strong" if is_strong else "base"
         lots = shares_from_amount(amt, px, LOT_MIN)
@@ -2319,6 +2363,7 @@ __all__ = [
     "LOT_MIN",
     "STOCK_MV_CAP_MULT",
     "AUX_YHAT_KEYS",
+    "Z_RESTORE_KEYS",
     "aux_yhat_fields",
     "tip_explain_fields",
     "clip_lot_to_cash",
@@ -2333,6 +2378,7 @@ __all__ = [
     "rank_fusion_weights_from_cfg",
     "stock_mv_cap_from_strong",
     "rank_lot_enter_skip_reason",
+    "rank_lot_strong_tier_met",
     "oo_rank_max_from_cfg",
     "oo_rank_strong_max_from_cfg",
     "y_oo_fuse_pct_of",

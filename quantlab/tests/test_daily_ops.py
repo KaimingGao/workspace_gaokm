@@ -178,7 +178,7 @@ class TestDailyWebPresets(unittest.TestCase):
         self.assertEqual(bt.get("engine"), "paper_replay")
         self.assertEqual(bt.get("lookback"), 30)
         self.assertAlmostEqual(float(bt.get("fuse_enter") or 0), 0.001)
-        self.assertAlmostEqual(float(bt.get("fuse_strong") or 0), 0.005)
+        self.assertAlmostEqual(float(bt.get("fuse_strong") or 0), 0.001)
         self.assertGreaterEqual(int(bt.get("paper_max_positions") or 0), 8)
         self.assertIn("paper_horizon_days", bt)
 

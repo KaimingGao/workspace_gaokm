@@ -1517,8 +1517,8 @@ class TestGetRankLotCfg(unittest.TestCase):
         cfg = get_rank_lot_cfg({"rules": {"max_positions": 20}})
         self.assertEqual(cfg["top_k"], WATCHING_MAX_SIZE)
         self.assertAlmostEqual(float(cfg["holdings_mv_cap"]), 150_000.0)
-        # 单票帽 = 强档2万×120% = 2.4 万（高阈已退役）
-        self.assertAlmostEqual(float(cfg["stock_mv_cap"]), 24_000.0)
+        # 单票帽 = 强档6万×120% = 7.2 万（高阈已退役）
+        self.assertAlmostEqual(float(cfg["stock_mv_cap"]), 72_000.0)
 
     def test_live_ignores_stored_cash_floor(self):
         from core.paper.rebalance.rank_lots import get_rank_lot_cfg
@@ -1575,12 +1575,12 @@ class TestGetRankLotCfg(unittest.TestCase):
         self.assertEqual(int(cfg["lot_base_amount"]), 30000)
         self.assertEqual(int(cfg["lot_strong_amount"]), 50000)
 
-    def test_live_lot_default_is_10000_20000(self):
+    def test_live_lot_default_is_50000_60000(self):
         from core.paper.rebalance.rank_lots import get_rank_lot_cfg
 
         cfg = get_rank_lot_cfg({"initial_cash": 1_000_000, "cash": 1_000_000})
-        self.assertEqual(int(cfg["lot_base_amount"]), 10000)
-        self.assertEqual(int(cfg["lot_strong_amount"]), 20000)
+        self.assertEqual(int(cfg["lot_base_amount"]), 50000)
+        self.assertEqual(int(cfg["lot_strong_amount"]), 60000)
 
 class TestYTauOf(unittest.TestCase):
     def test_reads_y_τc_not_y_tau(self):
@@ -1916,7 +1916,10 @@ class TestEnterGates(unittest.TestCase):
 
 
     def test_fuse_strong_uses_strong_score_gate(self):
-        from core.paper.rebalance.rank_lots import rank_lot_enter_skip_reason
+        from core.paper.rebalance.rank_lots import (
+            rank_lot_enter_skip_reason,
+            rank_lot_strong_tier_met,
+        )
 
         item = self._item(y_oo_rank=8, y_tc_rank=8)
         cfg = self._cfg(
@@ -1924,8 +1927,9 @@ class TestEnterGates(unittest.TestCase):
             oo_rank_strong_max=12,
             fuse_strong=0.01,
         )
-        # 过强档：改看 ≤12 → 放行
+        # 过强档：fuse+名次同档 ≤12 → 放行
         self.assertIsNone(rank_lot_enter_skip_reason(item, cfg, rs=0.02))
+        self.assertTrue(rank_lot_strong_tier_met(item, cfg, rs=0.02))
         # 显式关掉强档名次
         open_cfg = dict(cfg, oo_rank_strong_max=None)
         self.assertIsNone(
@@ -1939,6 +1943,7 @@ class TestEnterGates(unittest.TestCase):
         skip_eq = rank_lot_enter_skip_reason(item, cfg, rs=0.01)
         self.assertIsNotNone(skip_eq)
         self.assertIn("须≤6", skip_eq or "")
+        self.assertFalse(rank_lot_strong_tier_met(item, cfg, rs=0.01))
         # 未过强档仍拦；y_oo>0 不因强档放行
         skip_base = rank_lot_enter_skip_reason(
             self._item(predicted_score=-0.05, y_oo_rank=1, y_tc_rank=1),
@@ -1947,6 +1952,35 @@ class TestEnterGates(unittest.TestCase):
         )
         self.assertIsNotNone(skip_base)
         self.assertIn("y_oo", skip_base or "")
+
+    def test_strong_tier_falls_back_to_enter_rank(self):
+        """强档 fuse+名次不过 → 再验入场；宽入场/严强档可退入场档。"""
+        from core.paper.rebalance.rank_lots import (
+            rank_lot_enter_skip_reason,
+            rank_lot_strong_tier_met,
+        )
+
+        item = self._item(y_oo_rank=7, y_tc_rank=3)
+        cfg = self._cfg(
+            fuse_enter=0.001,
+            fuse_strong=0.001,  # 双档 fuse 塌缩也仍可退入场名次
+            oo_rank_max=10,
+            oo_rank_strong_max=6,
+        )
+        self.assertFalse(rank_lot_strong_tier_met(item, cfg, rs=0.0033))
+        self.assertIsNone(rank_lot_enter_skip_reason(item, cfg, rs=0.0033))
+        # 入场名次也不过 → 跳过（原因写最终入场闸）
+        skip = rank_lot_enter_skip_reason(
+            self._item(y_oo_rank=12, y_tc_rank=2),
+            cfg,
+            rs=0.0059,
+        )
+        self.assertIsNotNone(skip)
+        self.assertIn("须≤10", skip or "")
+        # 强档 fuse+名次都过 → 强档档
+        strong_item = self._item(y_oo_rank=4, y_tc_rank=2)
+        self.assertTrue(rank_lot_strong_tier_met(strong_item, cfg, rs=0.008))
+        self.assertIsNone(rank_lot_enter_skip_reason(strong_item, cfg, rs=0.008))
 
 
 # --- from test_path_matrix.py ---
@@ -2041,7 +2075,7 @@ class TestPathMatrix(unittest.TestCase):
         self.assertNotIn("fusion_w_trade", lots)
         self.assertNotIn("fusion_w_nowcast", lots)
         self.assertAlmostEqual(float(lots.get("fuse_enter")), 0.001)
-        self.assertAlmostEqual(float(lots.get("fuse_strong")), 0.005)
+        self.assertAlmostEqual(float(lots.get("fuse_strong")), 0.001)
         self.assertNotIn("fuse_high", lots)
         self.assertNotIn("rank_exit", lots)
         self.assertNotIn("lot_reduce", lots)
@@ -2052,8 +2086,8 @@ class TestPathMatrix(unittest.TestCase):
         self.assertNotIn("y_hl_gt0", lots)
         self.assertFalse(lots.get("y_oo_gt0"))
         self.assertNotIn("y_τc_gt0", lots)
-        self.assertEqual(int(lots.get("oo_rank_max")), 6)
-        self.assertEqual(int(lots.get("oo_rank_strong_max")), 12)
+        self.assertEqual(int(lots.get("oo_rank_max")), 10)
+        self.assertEqual(int(lots.get("oo_rank_strong_max")), 6)
         self.assertNotIn("oo_tc_score_min", lots)
         self.assertNotIn("oo_tc_score_strong_min", lots)
         self.assertNotIn("oo_tc_score_high_min", lots)
@@ -2062,20 +2096,20 @@ class TestPathMatrix(unittest.TestCase):
         self.assertNotIn("oo_rank_high_max", lots)
         self.assertNotIn("oo_rank_top_frac", lots)
         self.assertEqual(lots.get("fill_clock"), "09:30")
-        self.assertEqual(int(lots.get("lot_base_amount") or 0), 10000)
-        self.assertEqual(int(lots.get("lot_strong_amount") or 0), 20000)
+        self.assertEqual(int(lots.get("lot_base_amount") or 0), 50000)
+        self.assertEqual(int(lots.get("lot_strong_amount") or 0), 60000)
         self.assertNotIn("lot_high_amount", lots)
         self.assertFalse(lots.get("sentiment_gate_enabled"))
         # 旧键仍与 rank_lots 同结构，读盘兼容
         pm = DEFAULT_REBALANCE_TIMING.get("path_matrix") or {}
         self.assertEqual(pm.get("mode"), "rank_lots")
         self.assertAlmostEqual(float(pm.get("holdings_mv_cap")), 150000.0)
-        self.assertEqual(int(pm.get("lot_base_amount") or 0), 10000)
-        self.assertEqual(int(pm.get("lot_strong_amount") or 0), 20000)
+        self.assertEqual(int(pm.get("lot_base_amount") or 0), 50000)
+        self.assertEqual(int(pm.get("lot_strong_amount") or 0), 60000)
         self.assertNotIn("lot_high_amount", pm)
         self.assertNotIn("fuse_high", pm)
-        self.assertEqual(int(pm.get("oo_rank_max")), 6)
-        self.assertEqual(int(pm.get("oo_rank_strong_max")), 12)
+        self.assertEqual(int(pm.get("oo_rank_max")), 10)
+        self.assertEqual(int(pm.get("oo_rank_strong_max")), 6)
         self.assertNotIn("fusion_w_oo_rank", pm)
         self.assertNotIn("oo_tc_score_min", pm)
         self.assertNotIn("oo_rank_high_max", pm)
@@ -2163,7 +2197,7 @@ class TestPathMatrix(unittest.TestCase):
         lots2 = paper["rules"]["execution"]["rebalance_timing"]["rank_lots"]
         self.assertIsNone(lots2.get("oo_rank_max"))
 
-        # 显式 null=关须能盖过默认 6，否则 UI 保存关闸后回读又变回 6
+        # 显式 null=关须能盖过默认 10，否则 UI 保存关闸后回读又变回 10
         from core.execution import resolve_effective_execution
 
         bundle = resolve_effective_execution(
@@ -2321,8 +2355,8 @@ class TestPathMatrix(unittest.TestCase):
         self.assertEqual(cfg_clip["lot_base_amount"], 1000)
         self.assertEqual(cfg_clip["lot_strong_amount"], 1000)
         cfg0 = self._cfg()
-        self.assertEqual(cfg0["lot_base_amount"], 10000)
-        self.assertEqual(cfg0["lot_strong_amount"], 20000)
+        self.assertEqual(cfg0["lot_base_amount"], 50000)
+        self.assertEqual(cfg0["lot_strong_amount"], 60000)
 
     def test_old_y_on_alpha_is_dropped(self):
         cfg = self._cfg(y_on_alpha=0.4)
