@@ -127,15 +127,17 @@ def _eval_pack(
         pooled_pearson,
         holdout_mse,
         sign_hit,
+        scale_aware_deadband,
     )
 
     out = daily_cs_ic_report(preds, ys, metas)
     out["pooled_ic"] = pooled_pearson(preds, ys)
-    out["sign_hit"] = (
-        sign_hit(preds, ys)
-        if sign_hit_deadband is None
-        else sign_hit(preds, ys, deadband=float(sign_hit_deadband))
-    )
+    if sign_hit_deadband is None:
+        out["sign_hit"] = sign_hit(preds, ys)
+    else:
+        band = scale_aware_deadband(preds, float(sign_hit_deadband))
+        out["sign_hit"] = sign_hit(preds, ys, deadband=band)
+        out["sign_hit_deadband"] = band
     out["cs_ndcg_30"] = mean_daily_ndcg(preds, ys, metas, k=30)
     out["n"] = len(ys)
     if level:
@@ -143,8 +145,8 @@ def _eval_pack(
     return out
 
 
-# sign_hit 死区：回归头预测/标签都是日截面 z，0.05（原百分点口径）在 z 下几乎不过滤。
-# 0.5σ 以内视为无方向，与 z 单位匹配；排序头不调用本常量。
+# sign_hit 死区：回归头预测/标签都是日截面 z。强正则后 |ŷ| 可能整体远小于 0.5，
+# 固定绝对死区会把所有行过滤掉。这里 0.5 表示「半个预测标准差」，由调用处换算。
 SIGN_HIT_Z_DEADBAND = 0.5
 
 
@@ -2498,6 +2500,9 @@ def _factor_panel_build_line(
 
 def _run_holdout(args: argparse.Namespace) -> int:
     _install_stop_handlers()
+    # 本函数后段存在分支内的 import gc；若先在某分支外调用 gc.collect()，
+    # 会因 gc 被判定为局部变量而抛 UnboundLocalError。这里先绑定一次。
+    import gc
     from core.research.yhat_transformer.heads import assert_trainable, get_head
 
     head_spec = get_head(args.head)

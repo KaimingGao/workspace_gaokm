@@ -84,6 +84,46 @@ def _group_by_section(
     return buckets
 
 
+def summarize_regression_oos(
+    preds: Sequence[Optional[float]],
+    ys: Sequence[float],
+) -> Dict[str, Any]:
+    """回归头 OOS 误差指标：MSE / MAE / R²（有限值对齐后计算）。
+
+    标签若已按日截面 z，这里的单位是「截面标准差」，不是收益百分点；
+    调用方用 ``oos_metric_unit`` 标注，避免与收益口径混读。
+    """
+    pairs: List[Tuple[float, float]] = []
+    for p, y in zip(preds, ys):
+        try:
+            pf = float(p)  # type: ignore[arg-type]
+            yf = float(y)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(pf) or not math.isfinite(yf):
+            continue
+        pairs.append((pf, yf))
+    n = len(pairs)
+    if n < 5:
+        return {
+            "oos_metric_n": n,
+            "oos_mse": None,
+            "oos_mae": None,
+            "oos_r2": None,
+        }
+    mse = sum((pf - yf) ** 2 for pf, yf in pairs) / float(n)
+    mae = sum(abs(pf - yf) for pf, yf in pairs) / float(n)
+    my = sum(yf for _, yf in pairs) / float(n)
+    ss_tot = sum((yf - my) ** 2 for _, yf in pairs)
+    r2 = 1.0 - (mse * float(n) / ss_tot) if ss_tot > 1e-12 else None
+    return {
+        "oos_metric_n": n,
+        "oos_mse": round(float(mse), 6),
+        "oos_mae": round(float(mae), 6),
+        "oos_r2": round(float(r2), 4) if r2 is not None else None,
+    }
+
+
 def summarize_daily_cs_ic(
     preds: Sequence[Optional[float]],
     ys: Sequence[float],
@@ -179,6 +219,7 @@ def summarize_cs_quantile_proxy(
     bot_daily: List[float] = []
     ls_daily: List[float] = []
     gt0_daily: List[float] = []
+    mono_daily: List[float] = []
     daily_rows: List[Dict[str, Any]] = []
     for sec in sorted(by_sec):
         xs, zs = by_sec[sec]
@@ -198,6 +239,18 @@ def summarize_cs_quantile_proxy(
         bot_daily.append(mb)
         ls_daily.append(ls)
         gt0_daily.append(1.0 if mt > 0.0 else 0.0)
+        # 分位单调性：从低到高切至多 10 桶，平均实现收益应随预测分位上升。
+        n_bins = min(10, n)
+        asc = list(reversed(order))
+        means: List[float] = []
+        for b in range(n_bins):
+            idx = asc[b * n // n_bins : (b + 1) * n // n_bins]
+            if idx:
+                means.append(sum(zs[i] for i in idx) / float(len(idx)))
+        if len(means) >= 3:
+            mono = _spearman(list(range(len(means))), means)
+            if mono is not None:
+                mono_daily.append(float(mono))
         daily_rows.append(
             {
                 "date": sec.split("|", 1)[0],
@@ -215,6 +268,16 @@ def summarize_cs_quantile_proxy(
             return None
         return float(sum(xs) / float(len(xs)))
 
+    def _tstat(xs: Sequence[float]) -> Optional[float]:
+        n = len(xs)
+        if n < 3:
+            return None
+        m = float(sum(xs) / float(n))
+        var = sum((float(x) - m) ** 2 for x in xs) / float(n - 1)
+        if var <= 1e-18:
+            return None
+        return m / math.sqrt(var / float(n))
+
     n_days = len(top_daily)
     return {
         "ok": n_days > 0,
@@ -222,7 +285,10 @@ def summarize_cs_quantile_proxy(
         "cs_top_mean_y": _mean(top_daily),
         "cs_bot_mean_y": _mean(bot_daily),
         "cs_ls_mean_y": _mean(ls_daily),
+        "cs_ls_t_stat": _tstat(ls_daily),
+        "cs_ls_win_ratio": _mean([1.0 if v > 0.0 else 0.0 for v in ls_daily]),
         "cs_top_gt0_ratio": _mean(gt0_daily),
+        "cs_decile_monotonicity": _mean(mono_daily),
         "cs_proxy_day_count": n_days,
         "cs_proxy_note": (
             f"日截面按 ŷ 取头/尾 {frac:.0%} 实现收益再对日平均；"
@@ -240,8 +306,14 @@ def attach_daily_cs_ic(
     *,
     min_names: int = 5,
     top_frac: float = 0.1,
+    regression: bool = False,
+    y_unit: str = "",
 ) -> Dict[str, Any]:
-    """把日频截面 IC + 分位收益 proxy 写入 oos；标注既有 ``ic`` 为 chrono_pearson。"""
+    """把日频截面 IC + 分位收益 proxy 写入 oos；标注既有 ``ic`` 为 chrono_pearson。
+
+    ``regression=True`` 时另挂 OOS MSE / MAE / R²（回归头本职指标）；
+    ``y_unit`` 标注这些误差的单位（如 ``cross_section_z`` / ``pct``）。
+    """
     out = oos if isinstance(oos, dict) else {}
     if out.get("ic") is not None and out.get("ic_kind") is None:
         annotated = annotate_ic_block(
@@ -271,4 +343,8 @@ def attach_daily_cs_ic(
             out["cs_proxy_ok"] = val
         elif key.startswith("cs_"):
             out[key] = val
+    if regression:
+        out.update(summarize_regression_oos(preds, ys))
+        if y_unit:
+            out["oos_metric_unit"] = str(y_unit)
     return out

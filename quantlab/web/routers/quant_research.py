@@ -383,7 +383,7 @@ def quant_roll_gate_progress() -> Dict[str, Any]:
 @router.get("/api/quant/roll-gate/last")
 def quant_roll_gate_last() -> Dict[str, Any]:
     """读取上次滚动回测结果（含逐日明细）。"""
-    from core.research.roll_gate import attach_saved_at, last_path, load_last
+    from core.research.roll_gate import last_path, load_last, prepare_roll_gate_doc
 
     try:
         last = load_last()
@@ -395,7 +395,7 @@ def quant_roll_gate_last() -> Dict[str, Any]:
                 "path": path,
                 "note": "尚无滚动回测结果；请点「滚动回测」",
             }
-        out = attach_saved_at(dict(last), path)
+        out = prepare_roll_gate_doc(last, path)
         out["exists"] = True
         out["path"] = path
         return out
@@ -432,10 +432,10 @@ def quant_roll_gate_history() -> Dict[str, Any]:
 def quant_roll_gate_history_one(run_id: str) -> Dict[str, Any]:
     """按 run_id 读取某次历史结果（含逐日明细）；``last`` 表示当前 last。"""
     from core.research.roll_gate import (
-        attach_saved_at,
         history_path,
         last_path,
         load_history,
+        prepare_roll_gate_doc,
     )
 
     rid = str(run_id or "").strip()
@@ -444,7 +444,7 @@ def quant_roll_gate_history_one(run_id: str) -> Dict[str, Any]:
         if not doc:
             raise HTTPException(status_code=404, detail="无此滚动回测历史记录")
         path = last_path() if rid == "last" else history_path(rid)
-        out = attach_saved_at(dict(doc), path)
+        out = prepare_roll_gate_doc(doc, path)
         out["exists"] = True
         out["path"] = path
         out["run_id"] = rid

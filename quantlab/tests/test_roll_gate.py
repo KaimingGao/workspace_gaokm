@@ -31,6 +31,52 @@ class TestRollGateHardening(unittest.TestCase):
                 # NaN/Inf 不得让 json.load 失败；json_safe 后应为可序列化值
                 self.assertTrue(doc.get("success"))
 
+    def test_enrich_stock_names_fills_missing(self):
+        from core.research import roll_gate as rg
+
+        doc = {
+            "folds": [
+                {
+                    "fold": 1,
+                    "oo": {
+                        "days": [
+                            {
+                                "date": "2026-11-24",
+                                "all_stocks": [
+                                    {"rank": 1, "code": "300394", "y_true": -1.0},
+                                    {
+                                        "rank": 2,
+                                        "code": "000001",
+                                        "name": "平安银行",
+                                        "y_true": 0.5,
+                                    },
+                                ],
+                            }
+                        ]
+                    },
+                }
+            ]
+        }
+        with mock.patch.object(
+            rg,
+            "enrich_stock_names",
+            wraps=rg.enrich_stock_names,
+        ):
+            with mock.patch(
+                "core.t0.intraday._load_a_code_name_map",
+                return_value={"300394": "天孚通信", "000001": "平安银行"},
+            ):
+                with mock.patch(
+                    "core.t0.intraday.resolve_stock_name",
+                    side_effect=lambda code, name_by_code=None, **_k: (
+                        name_by_code or {}
+                    ).get(str(code), ""),
+                ):
+                    out = rg.enrich_stock_names(doc)
+        stocks = out["folds"][0]["oo"]["days"][0]["all_stocks"]
+        self.assertEqual(stocks[0].get("name"), "天孚通信")
+        self.assertEqual(stocks[1].get("name"), "平安银行")
+
     def test_attach_saved_at_keeps_finished_and_fills_mtime(self):
         from core.research.roll_gate import attach_saved_at
 

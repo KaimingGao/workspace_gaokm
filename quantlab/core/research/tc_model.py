@@ -473,13 +473,25 @@ def fit_tau_model_report(
     by_theme = _oos_by_theme(preds_te, ys_te, metas_te) if ys_te else {}
     by_tau = _oos_by_tau(preds_te, ys_te, metas_te) if ys_te and use_minute else {}
     bucket_pack = _oos_sign_buckets(preds_te, ys_te) if ys_te else {}
+    from core.research.yhat_transformer.metrics import scale_aware_deadband
+
     oos = {
         "n_train": len(ys_tr),
         "n_test": len(ys_te),
         "n_label_nan": n_label_nan(ys_te),
         "n_valid": bucket_pack.get("n_valid"),
         "ic": _ic(preds_te, ys_te) if ys_te else None,
-        "sign_hit": _sign_hit(preds_te, ys_te) if ys_te else None,
+        "sign_hit": (
+            _sign_hit(
+                preds_te,
+                ys_te,
+                min_abs=(
+                    scale_aware_deadband(preds_te, 0.5) if y_cs_z else 0.05
+                ),
+            )
+            if ys_te
+            else None
+        ),
         "residual_var": _residual_var(preds_te, ys_te) if ys_te else None,
         "by_theme": by_theme,
         "by_tau": by_tau,
@@ -507,7 +519,14 @@ def fit_tau_model_report(
         try:
             from core.research.daily_cs_ic import attach_daily_cs_ic
 
-            attach_daily_cs_ic(oos, preds_te, ys_te, metas_te)
+            attach_daily_cs_ic(
+                oos,
+                preds_te,
+                ys_te,
+                metas_te,
+                regression=True,
+                y_unit="cross_section_z" if y_cs_z else "pct",
+            )
         except Exception:  # noqa: BLE001
             logger.debug("tau attach_daily_cs_ic failed", exc_info=True)
 

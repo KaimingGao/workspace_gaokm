@@ -40,6 +40,26 @@ HORIZON_LGB = {
     "lambda_l2": 20.0,
     "min_data_in_leaf": 20,
 }
+# 回归头（ŷ_oo / ŷ_τc）专用：低学习率 + 强正则 + 早停决定树数。
+# 与 Horizon 概率头解耦，避免把 τ30…90 的既有口径一起改掉。
+RETURN_LGB = {
+    "n_estimators": 1000,
+    "max_depth": 5,
+    "num_leaves": 31,
+    "learning_rate": 0.05,
+    "subsample": 0.85,
+    "colsample_bytree": 0.8,
+    "lambda_l1": 20.0,
+    "lambda_l2": 50.0,
+    "min_data_in_leaf": 50,
+}
+DEFAULT_EARLY_STOPPING_ROUNDS = 50
+
+
+def clamp_min_data_in_leaf(value: int, n_rows: int) -> int:
+    """小训练集上按行数收紧叶子最小样本，避免固定 50 直接把树压成单叶。"""
+    return max(5, min(int(value), max(5, int(n_rows) // 20)))
+
 DEFAULT_N_ESTIMATORS = int(HORIZON_LGB["n_estimators"])
 DEFAULT_MAX_DEPTH = int(HORIZON_LGB["max_depth"])
 DEFAULT_LEARNING_RATE = float(HORIZON_LGB["learning_rate"])
@@ -494,6 +514,10 @@ def _fit_lightgbm(
     num_threads: Optional[int] = None,
     callbacks: Optional[Sequence[Any]] = None,
     release_hold: Optional[List[Any]] = None,
+    valid_x: Optional[np.ndarray] = None,
+    valid_y: Optional[np.ndarray] = None,
+    valid_w: Optional[np.ndarray] = None,
+    early_stopping_rounds: Optional[int] = None,
 ) -> Tuple[Any, np.ndarray]:
     import gc
 
@@ -506,6 +530,20 @@ def _fit_lightgbm(
     n_bytes = int(getattr(x, "nbytes", 0) or 0)
     # free_raw_data=True：Dataset 建完后释放传入缓冲，降低峰值内存
     dtrain = lgb.Dataset(x, label=y, weight=w, free_raw_data=True)
+    valid_set = None
+    if (
+        valid_x is not None
+        and valid_y is not None
+        and int(np.asarray(valid_y).size) >= 8
+    ):
+        valid_set = lgb.Dataset(
+            valid_x,
+            label=valid_y,
+            weight=valid_w,
+            reference=dtrain,
+            free_raw_data=True,
+        )
+        valid_x = valid_y = valid_w = None
     # release_hold 是调用方唯一的外部引用；建完直方图就丢掉原始矩阵再开训。
     if release_hold is not None:
         release_hold.clear()
@@ -553,14 +591,31 @@ def _fit_lightgbm(
         **lgb_reproducible_train_params(42),
     }
     train_kw: Dict[str, Any] = {}
-    if callbacks:
-        train_kw["callbacks"] = list(callbacks)
+    cbs = list(callbacks or [])
+    if valid_set is not None:
+        train_kw["valid_sets"] = [valid_set]
+        rounds = int(early_stopping_rounds or DEFAULT_EARLY_STOPPING_ROUNDS)
+        if rounds > 0:
+            cbs.append(lgb.early_stopping(rounds, verbose=False))
+    if cbs:
+        train_kw["callbacks"] = cbs
     booster = lgb.train(
         params=params,
         train_set=dtrain,
         num_boost_round=max(1, int(n_estimators)),
         **train_kw,
     )
+    best = int(getattr(booster, "best_iteration", 0) or 0)
+    # best_iteration 是 boosting 轮次，可能大于实际树数（某轮无分裂不产树），
+    # 因此用 current_iteration 比较，不能拿 num_trees 当轮次。
+    total_rounds = int(getattr(booster, "current_iteration", lambda: 0)() or 0)
+    if 0 < best < total_rounds:
+        # 物理截断到最优迭代，保证 save/load 后推理也用同一批树。
+        booster = lgb.Booster(model_str=booster.model_to_string(num_iteration=best))
+    try:
+        booster._ql_best_iteration = best  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        pass
     return booster, _gain_from_booster(booster, n_feat)
 
 

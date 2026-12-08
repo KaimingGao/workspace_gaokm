@@ -399,6 +399,67 @@ def split_by_holdout_days(
     return train_idx, test_idx, meta
 
 
+def split_internal_validation(
+    dates: Sequence[str],
+    *,
+    valid_ratio: float = 0.15,
+    min_valid_days: int = 5,
+    max_valid_days: int = 20,
+    min_train_days: int = 10,
+    embargo_days: int = 1,
+) -> Tuple[List[bool], List[bool], Dict[str, Any]]:
+    """训练窗内再切一段**时间序**验证集，供 LightGBM 早停。
+
+    与 Holdout 不同：这里只动训练窗内部，验证段取训练窗最后若干交易日，
+    并在验证段前隔离 ``embargo_days`` 个交易日（标签 horizon 未实现）。
+    样本或交易日太少时返回全训练掩码，调用方退回固定树数。
+    """
+    row_days = [str(d)[:10] for d in dates]
+    uniq = sorted({d for d in row_days if d})
+    n = len(row_days)
+    meta: Dict[str, Any] = {
+        "enabled": False,
+        "n_dates": len(uniq),
+        "valid_ratio": float(valid_ratio),
+        "embargo_days": int(max(0, embargo_days)),
+    }
+    if n == 0 or len(uniq) < max(1, min_train_days) + max(1, min_valid_days):
+        return [True] * n, [False] * n, meta
+
+    try:
+        ratio = float(valid_ratio)
+    except (TypeError, ValueError):
+        ratio = 0.15
+    if not (0.0 < ratio < 0.5):
+        ratio = 0.15
+    n_valid = int(round(len(uniq) * ratio))
+    n_valid = max(int(min_valid_days), min(int(max_valid_days), n_valid))
+    embargo = max(0, int(embargo_days))
+    valid_start = len(uniq) - n_valid
+    train_end = valid_start - embargo
+    if train_end < max(1, min_train_days):
+        return [True] * n, [False] * n, meta
+
+    train_days = set(uniq[:train_end])
+    valid_days = set(uniq[valid_start:])
+    train_mask = [d in train_days for d in row_days]
+    valid_mask = [d in valid_days for d in row_days]
+    if not any(train_mask) or not any(valid_mask):
+        return [True] * n, [False] * n, meta
+    meta.update(
+        {
+            "enabled": True,
+            "n_train_days": len(train_days),
+            "n_valid_days": len(valid_days),
+            "fit_end": uniq[train_end - 1],
+            "valid_start": uniq[valid_start],
+            "valid_end": uniq[-1],
+            "embargo_days": embargo,
+        }
+    )
+    return train_mask, valid_mask, meta
+
+
 def resolve_holdout_split(
     *args: Any,
     **kwargs: Any,

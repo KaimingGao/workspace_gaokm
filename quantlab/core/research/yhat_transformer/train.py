@@ -773,13 +773,18 @@ def train_arm_t(
     day_s = [str(d)[:10] for d in seq_panel.dates]
     # 回归头：日截面 z-label（L2 宇宙），与 Arm·R/L 对齐；排序头保留原始 y。
     y_zscore_applied = False
+    label_winsor_q = 0.0
     if not rank_task:
-        from core.research.feature_standardize import cross_section_zscore_y_panel
+        from core.research.feature_standardize import (
+            DEFAULT_LABEL_WINSOR_Q,
+            cross_section_zscore_y_panel,
+        )
 
         z_y, y_zscore_applied = cross_section_zscore_y_panel(
             y, list(seq_panel.dates), l2_clock="open"
         )
         y = np.asarray(z_y, dtype=np.float32).reshape(-1)
+        label_winsor_q = float(DEFAULT_LABEL_WINSOR_Q)
     try:
         half = float(recency_half_life or 0.0)
     except (TypeError, ValueError):
@@ -1075,6 +1080,7 @@ def train_arm_t(
         from core.research.yhat_transformer.metrics import (
             daily_cs_ic_report,
             holdout_mse,
+            scale_aware_deadband,
             sign_hit,
         )
 
@@ -1107,11 +1113,14 @@ def train_arm_t(
             for i in row_ids.tolist()
         ]
         pack = daily_cs_ic_report(preds.tolist(), ys.tolist(), metas)
-        # 回归头（not grouped）评估 z 标签，sign_hit 死区用 z 口径（0.5σ 内视为无方向）；
-        # 排序头保留原 0.05 死区，行为不变。
-        pack["sign_hit"] = sign_hit(
-            preds.tolist(), ys.tolist(), deadband=0.5 if not grouped else 0.05
-        )
+        # 回归头评估 z 标签，强正则后预测幅度可能整体 <0.5；死区改按预测 std 自适应。
+        # 排序头保留原 0.05 绝对死区，行为不变。
+        if not grouped:
+            band = scale_aware_deadband(preds.tolist(), 0.5)
+            pack["sign_hit"] = sign_hit(preds.tolist(), ys.tolist(), deadband=band)
+            pack["sign_hit_deadband"] = band
+        else:
+            pack["sign_hit"] = sign_hit(preds.tolist(), ys.tolist(), deadband=0.05)
         if not grouped:
             pack["mse"] = holdout_mse(preds.tolist(), ys.tolist())
         pack["n"] = int(ys.shape[0])
@@ -1360,6 +1369,7 @@ def train_arm_t(
         "val_by_epoch": val_by_epoch,
         "seq_clip": seq_clip,
         "y_cross_section_zscore": bool(y_zscore_applied),
+        "label_winsor_q": label_winsor_q,
         "Xseq": Xseq,
         "gap": gap,
         "y": y,

@@ -23,6 +23,10 @@ TRAIN_UNIVERSE_POOL = "pool"
 TRAIN_TIER_LABELS = ("A", "B", "C")
 # 打分端把日截面 z 还原成收益单位时，使用最近 20 个已实现历史截面。
 ROLLING_Y_STATS_WINDOW = 20
+# 回归标签在日截面 z 之前先按分位 winsorize，压制单票极端收益对 μ/σ 的污染。
+DEFAULT_LABEL_WINSOR_Q = 0.01
+# 单日样本太少时不做 winsorize，避免小池把有效极值直接裁掉。
+LABEL_WINSOR_MIN_NAMES = 20
 
 
 def resolve_feature_zscore(
@@ -321,8 +325,13 @@ def cross_section_zscore_y(
     groups: Optional[Sequence[Any]] = None,
     *,
     eps: float = 1e-12,
+    winsor_q: float = DEFAULT_LABEL_WINSOR_Q,
+    winsor_min_names: int = LABEL_WINSOR_MIN_NAMES,
 ) -> Any:
     """按日截面对 1D ``y`` 做总体 z-score；单日内样本太少或 σ≈0 时记 0（落在当天均值上）。
+
+    截面内先按 ``winsor_q`` 分位裁剪（默认 1%/99%），再算 μ/σ 与 z。裁剪只在
+    单日有效样本数 ≥ ``winsor_min_names`` 时生效，避免小池误伤有效极值。
 
     返回 ``(z, stats)``，其中 ``stats`` 是 ``{group_key: {"mu": float, "sd": float}}``。
     选股/排序只消费相对分，一般不必反变换；``stats`` 供审计或研究反标准化。
@@ -346,6 +355,13 @@ def cross_section_zscore_y(
             n,
         )
         return out, {}
+    try:
+        q = float(winsor_q)
+    except (TypeError, ValueError):
+        q = DEFAULT_LABEL_WINSOR_Q
+    if not math.isfinite(q) or q <= 0.0 or q >= 0.5:
+        q = 0.0
+    min_names = max(2, int(winsor_min_names or LABEL_WINSOR_MIN_NAMES))
     stats: Dict[str, Dict[str, float]] = {}
     buckets: Dict[str, List[int]] = {}
     for i, g in enumerate(groups):
@@ -360,6 +376,11 @@ def cross_section_zscore_y(
                 out[ix[finite]] = 0.0
             continue
         vals = col[finite]
+        if q > 0.0 and m >= min_names:
+            lo = float(np.quantile(vals, q))
+            hi = float(np.quantile(vals, 1.0 - q))
+            if math.isfinite(lo) and math.isfinite(hi) and hi > lo:
+                vals = np.clip(vals, lo, hi)
         mu = float(vals.mean())
         var = float(np.mean((vals - mu) ** 2))
         if (not math.isfinite(var)) or var <= eps:
@@ -382,6 +403,7 @@ def cross_section_zscore_y_panel(
     *,
     keep_mask: Optional[Sequence[Any]] = None,
     l2_clock: Optional[str] = "open",
+    winsor_q: float = DEFAULT_LABEL_WINSOR_Q,
 ) -> Any:
     """面板标签日截面 z（可选 L2 宇宙）。
 
@@ -421,11 +443,11 @@ def cross_section_zscore_y_panel(
         except Exception:  # noqa: BLE001
             mask = None
     if mask is None or bool(np.asarray(mask).all()):
-        z, stats = cross_section_zscore_y(ys_arr, dates)
+        z, stats = cross_section_zscore_y(ys_arr, dates, winsor_q=winsor_q)
     else:
         work = np.full(n, np.nan, dtype=np.float64)
         work[mask] = ys_arr[mask]
-        z, stats = cross_section_zscore_y(work, dates)
+        z, stats = cross_section_zscore_y(work, dates, winsor_q=winsor_q)
     # 长度不齐时 cross_section_zscore_y 返回空 stats 且未改写；其余情况视为已应用。
     applied = bool(stats) or (
         mask is not None and not bool(np.asarray(mask).all())
@@ -442,6 +464,7 @@ def cross_section_zscore_y_list(
     *,
     keep_mask: Optional[Sequence[Any]] = None,
     l2_clock: Optional[str] = "open",
+    winsor_q: float = DEFAULT_LABEL_WINSOR_Q,
 ) -> Any:
     """``cross_section_zscore_y_panel`` 的 list 形式；非有限值写 ``nan``。
 
@@ -450,7 +473,7 @@ def cross_section_zscore_y_list(
     import numpy as np
 
     z, applied = cross_section_zscore_y_panel(
-        y, dates, keep_mask=keep_mask, l2_clock=l2_clock
+        y, dates, keep_mask=keep_mask, l2_clock=l2_clock, winsor_q=winsor_q
     )
     out: List[float] = []
     for v in np.asarray(z, dtype=np.float64).reshape(-1).tolist():

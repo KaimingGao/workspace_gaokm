@@ -112,7 +112,11 @@ def _finite_pair(p: Any, y: Any) -> Optional[tuple]:
 
 
 def holdout_mse(preds: Sequence[float], ys: Sequence[float]) -> Optional[float]:
-    """Holdout 逐点均方误差。预测和标签都是百分点，不截断。"""
+    """Holdout 逐点均方误差；单位随传入标签。
+
+    回归头标签若为日截面 z，MSE 的单位是「截面标准差²」，不是百分点²；
+    此时基准线（预测 0）的 MSE≈1，MSE≈1 即 R²≈0、无幅度解释力。
+    """
     acc = 0.0
     n = 0
     for p, y in zip(preds, ys):
@@ -152,6 +156,28 @@ def sign_hit(
     if n <= 0:
         return None
     return round(ok / float(n), 4)
+
+
+def scale_aware_deadband(preds: Sequence[float], frac: float = 0.5) -> float:
+    """按预测分布标准差给 sign_hit 死区，避免强正则把 |ŷ| 压小后全被过滤。
+
+    回归头标签是日截面 z，模型经 L1/L2 收缩后预测幅度可能远小于 0.5，
+    固定 0.5 绝对死区会让 n=0、命中率变 nan。这里取 ``frac × std(ŷ)``，
+    语义仍是「半个预测标准差以内视为无方向」。
+    """
+    vals: List[float] = []
+    for p in preds:
+        try:
+            pf = float(p)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(pf):
+            vals.append(pf)
+    if len(vals) < 2:
+        return 0.0
+    mu = sum(vals) / float(len(vals))
+    var = sum((v - mu) ** 2 for v in vals) / float(len(vals))
+    return max(0.0, float(frac) * math.sqrt(var))
 
 
 def hard_gate_vs_baseline(

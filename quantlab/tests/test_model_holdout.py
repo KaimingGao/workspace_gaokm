@@ -574,5 +574,31 @@ class TestTauDeskPrefersHoldout(unittest.TestCase):
         self.assertFalse(use_last)
         self.assertEqual(doc.get("holdout_trading_days"), 30)
 
+class TestInternalValidationSplit(unittest.TestCase):
+    def test_last_days_become_valid_with_embargo(self):
+        from core.research.holdout import split_internal_validation
+
+        dates = [f"2026-01-{i:02d}" for i in range(1, 31) for _ in range(2)]
+        tr, va, meta = split_internal_validation(
+            dates, valid_ratio=0.2, embargo_days=1
+        )
+        self.assertTrue(meta["enabled"])
+        self.assertEqual(meta["n_valid_days"], 6)
+        # 验证段是最后 6 天，训练段截止到验证段前再隔离 1 天
+        self.assertEqual(meta["valid_start"], "2026-01-25")
+        self.assertEqual(meta["fit_end"], "2026-01-23")
+        self.assertTrue(all(not tr[i] for i in range(len(dates)) if dates[i] >= "2026-01-25"))
+        self.assertTrue(all(not va[i] for i in range(len(dates)) if dates[i] <= "2026-01-23"))
+
+    def test_too_few_dates_disables(self):
+        from core.research.holdout import split_internal_validation
+
+        dates = [f"2026-01-0{i}" for i in range(1, 8)]
+        tr, va, meta = split_internal_validation(dates)
+        self.assertFalse(meta["enabled"])
+        self.assertTrue(all(tr))
+        self.assertFalse(any(va))
+
+
 if __name__ == "__main__":
     unittest.main()

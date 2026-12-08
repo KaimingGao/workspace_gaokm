@@ -13196,6 +13196,50 @@ button.quant-integrity-cell:hover,
   margin-top: 0;
 }
 
+/* 逐日轨迹 summary：自绘三角与其它折叠区一致，右侧计数靠右，去掉浏览器默认 marker */
+.quant-page .quant-rg-days > summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  margin: -0.15rem -0.25rem 0;
+  padding: 0.15rem 0.25rem;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  border-radius: var(--sys-r-tier4);
+  font-size: var(--sys-fs-body);
+  font-weight: 650;
+  color: var(--ink-2);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.quant-page .quant-rg-days > summary::-webkit-details-marker {
+  display: none;
+}
+
+.quant-page .quant-rg-days > summary::before {
+  content: "▸";
+  color: var(--ink-3);
+  font-size: 0.68em;
+  line-height: 1;
+  transition: transform 0.18s ease;
+}
+
+.quant-page .quant-rg-days[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.quant-page .quant-rg-days > summary:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent, #2563eb) 7%, transparent);
+}
+
+.quant-page .quant-rg-days > summary .quant-rg-block-hint {
+  margin-left: auto;
+  font-weight: 500;
+}
+
 .quant-page .quant-rg-fold-row {
   display: grid;
   grid-template-columns: 5.5rem minmax(0, 1fr);
@@ -13241,8 +13285,8 @@ button.quant-integrity-cell:hover,
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.75rem 1rem;
-  margin: 0.55rem 0 0.45rem;
+  gap: 0.7rem 1rem;
+  margin: 0.7rem 0 0.55rem;
   flex-wrap: wrap;
 }
 
@@ -13269,16 +13313,24 @@ button.quant-integrity-cell:hover,
   background: transparent;
   cursor: pointer;
   line-height: 1.3;
+  transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
 .quant-page .quant-rg-day-tab:hover {
   color: var(--ink);
+  background: color-mix(in srgb, var(--accent, #2563eb) 8%, transparent);
+}
+
+.quant-page .quant-rg-day-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #2563eb) 45%, transparent);
+  outline-offset: 1px;
 }
 
 .quant-page .quant-rg-day-tab.is-active {
   color: var(--ink);
   background: var(--panel, #fff);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent),
+    0 1px 2px color-mix(in srgb, var(--ink-3) 18%, transparent);
   font-weight: 600;
 }
 
@@ -13295,13 +13347,14 @@ button.quant-integrity-cell:hover,
 
 .quant-page .quant-rg-dot {
   display: inline-block;
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   padding: 0;
   border: 0;
-  border-radius: 1.5px;
+  border-radius: 2px;
   background: color-mix(in srgb, var(--line) 70%, var(--ink-3));
   vertical-align: middle;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
 button.quant-rg-dot {
@@ -13310,6 +13363,7 @@ button.quant-rg-dot {
 
 button.quant-rg-dot:hover,
 button.quant-rg-dot:focus-visible {
+  transform: scale(1.3);
   outline: 1px solid color-mix(in srgb, var(--accent, #2563eb) 55%, transparent);
   outline-offset: 1px;
 }
@@ -13330,10 +13384,12 @@ button.quant-rg-dot:focus-visible {
 .quant-page .quant-rg-dot-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-top: 0.35rem;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  margin-top: 0.4rem;
   font-size: var(--sys-fs-micro);
   color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .quant-page .quant-rg-dot-legend .quant-rg-dot {
@@ -13342,11 +13398,33 @@ button.quant-rg-dot:focus-visible {
 }
 
 .quant-page .quant-rg-day-wrap {
-  max-height: 22rem;
+  max-height: 24rem;
   overflow: auto;
   border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   border-radius: var(--sys-r-tier2);
   background: var(--panel, #fff);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink-3) 35%, transparent) transparent;
+}
+
+.quant-page .quant-rg-day-wrap::-webkit-scrollbar {
+  width: 0.45rem;
+  height: 0.45rem;
+}
+
+.quant-page .quant-rg-day-wrap::-webkit-scrollbar-thumb {
+  border-radius: var(--sys-r-full);
+  background: color-mix(in srgb, var(--ink-3) 30%, transparent);
+}
+
+.quant-page .quant-rg-day-wrap::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink-3) 45%, transparent);
+}
+
+.quant-page .quant-rg-day-wrap .quant-empty {
+  margin: 0;
+  padding: 1.1rem 0.8rem;
+  text-align: center;
 }
 
 .quant-page .quant-rg-day-wrap:has(.quant-empty) {
@@ -13357,61 +13435,114 @@ button.quant-rg-dot:focus-visible {
 
 .quant-page .quant-rg-day-table {
   margin: 0;
+  width: 100%;
+  table-layout: fixed;
   font-size: var(--sys-fs-body);
   border-collapse: separate;
   border-spacing: 0;
 }
 
+.quant-page .quant-rg-day-table .quant-rg-col-toggle { width: 1.6rem; }
+.quant-page .quant-rg-day-table .quant-rg-col-fold { width: 2.4rem; }
+.quant-page .quant-rg-day-table .quant-rg-col-date { width: 3.4rem; }
+.quant-page .quant-rg-day-table .quant-rg-col-out { width: 3.6rem; }
+.quant-page .quant-rg-day-table .quant-rg-col-stock { width: auto; }
+.quant-page .quant-rg-day-table .quant-rg-col-score { width: 5.2rem; }
+.quant-page .quant-rg-day-table .quant-rg-col-ret { width: 6.2rem; }
+.quant-page .quant-rg-day-table .quant-rg-col-rank { width: 3.6rem; }
+
 .quant-page .quant-rg-day-table thead th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: color-mix(in srgb, var(--panel, #fff) 92%, var(--ink-3));
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--line) 75%, transparent);
+  padding: 0.38rem 0.45rem;
+  background: color-mix(in srgb, var(--panel, #fff) 90%, var(--ink-3));
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--line) 80%, transparent),
+    0 1px 2px color-mix(in srgb, var(--ink-3) 8%, transparent);
   font-size: var(--sys-fs-micro);
   font-weight: 600;
   color: var(--ink-3);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   white-space: nowrap;
+}
+
+.quant-page .quant-rg-day-table thead th.num {
+  text-align: right;
 }
 
 .quant-page .quant-rg-day-table th,
 .quant-page .quant-rg-day-table td {
   padding: 0.28rem 0.45rem;
   vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .quant-page .quant-rg-day-table .quant-rg-day-fold {
-  width: 2.4rem;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   font-size: var(--sys-fs-micro);
 }
 
 .quant-page .quant-rg-day-table .quant-rg-day-date {
-  width: 3.4rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* 每天首行：折/日期加深，作为当天分组的视觉锚点 */
+.quant-page .quant-rg-day-table tbody tr[data-day-idx] td {
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick[data-day-idx]:not(.is-empty-day) .quant-rg-day-fold {
+  color: var(--ink-2);
+  font-weight: 700;
+}
+
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick[data-day-idx]:not(.is-empty-day) .quant-rg-day-date {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.quant-page .quant-rg-day-table .quant-rg-day-stock {
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.quant-page .quant-rg-day-table .quant-rg-day-stock-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
 }
 
-.quant-page .quant-rg-day-table .quant-rg-day-out {
-  width: 4.6rem;
-}
-
-.quant-page .quant-rg-day-table .quant-rg-day-code {
-  width: 5.2rem;
+.quant-page .quant-rg-day-table .quant-rg-day-stock-code {
+  display: block;
+  margin-top: 0.05rem;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-variant-numeric: tabular-nums;
+  font-size: var(--sys-fs-micro);
+  color: var(--ink-3);
   letter-spacing: 0.01em;
 }
 
-.quant-page .quant-rg-day-table .quant-rg-day-y,
-.quant-page .quant-rg-day-table .quant-rg-day-rank {
-  width: 4.8rem;
+.quant-page .quant-rg-day-table .quant-rg-day-score,
+.quant-page .quant-rg-day-table .quant-rg-day-rank-col,
+.quant-page .quant-rg-day-table .quant-rg-day-ret {
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--sys-fs-caption);
+}
+
+.quant-page .quant-rg-day-table .quant-rg-day-ret.is-up {
+  color: var(--quant-up, #dc2626);
+}
+
+.quant-page .quant-rg-day-table .quant-rg-day-ret.is-down {
+  color: var(--quant-down, #16a34a);
 }
 
 .quant-page .quant-rg-day-table tbody tr.is-hit td:first-child {
@@ -13428,6 +13559,76 @@ button.quant-rg-dot:focus-visible {
 
 .quant-page .quant-rg-day-table tbody tr.is-empty-day td:first-child {
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--line) 80%, transparent);
+}
+
+/* ---- ▶ 展开：同表子行，列与外表对齐 ---- */
+.quant-page .quant-rg-day-toggle-cell {
+  padding: 0 0.25rem;
+  text-align: center;
+  vertical-align: middle;
+  overflow: visible;
+}
+.quant-page .quant-rg-day-toggle {
+  width: 1.2rem;
+  height: 1.2rem;
+  padding: 0;
+  font-size: 0.6rem;
+  line-height: 1;
+  color: var(--ink-3);
+  background: transparent;
+  border: none;
+  border-radius: 0.2rem;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, transform 0.15s;
+}
+.quant-page .quant-rg-day-toggle:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent);
+}
+.quant-page .quant-rg-day-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #2563eb) 45%, transparent);
+  outline-offset: 1px;
+}
+.quant-page .quant-rg-day-toggle[aria-expanded="true"] {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick.is-picked {
+  background: color-mix(in srgb, var(--accent, #3b82f6) 8%, transparent);
+}
+
+/* 当天首行用略深的底色，6 只股票里一眼能定位到「新的一天」 */
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick[data-day-idx]:not(.is-empty-day) {
+  background: color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent);
+}
+
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick.is-picked .quant-rg-day-stock,
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick.is-picked .quant-rg-day-rank-col {
+  font-weight: 700;
+  color: var(--accent, #3b82f6);
+}
+
+/* 行悬停微高亮，便于在长表里横向跟读 */
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick:hover,
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-child:hover,
+.quant-page .quant-rg-day-table tbody tr.is-empty-day:hover {
+  background: color-mix(in srgb, var(--accent, #2563eb) 10%, transparent);
+}
+
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-pick[data-day-idx]:hover:not(.is-empty-day) {
+  background: color-mix(in srgb, var(--accent, #3b82f6) 16%, transparent);
+}
+
+.quant-page .quant-rg-day-table tbody tr.quant-rg-day-child {
+  background: color-mix(in srgb, var(--bg-1, #f8fafc) 88%, transparent);
+  font-size: var(--sys-fs-caption);
+  color: var(--ink-2);
+}
+
+.quant-page .quant-rg-day-table tbody tr {
+  /* 点阵跳转时给吸顶表头留出空间，避免目标行被压住 */
+  scroll-margin-top: 1.9rem;
 }
 
 .quant-page .quant-rg-day-table tbody tr.is-fold-break td {

@@ -108,13 +108,17 @@ def fit_tc_lgb_matrix(
 ) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
     """在 τc 面板完整行上拟合回归 LightGBM。返回 ``(model_blob|None, report)``。"""
     from core.research.feature_standardize import (
+        DEFAULT_LABEL_WINSOR_Q,
         dates_for_complete_rows,
         stamp_cross_section_zscore,
     )
     from core.research.horizon_lgb import (
+        DEFAULT_EARLY_STOPPING_ROUNDS,
         HORIZON_LGB,
+        RETURN_LGB,
         _fit_lightgbm,
         _gain_from_booster,
+        clamp_min_data_in_leaf,
     )
     from core.research.horizon_tree import _means_dict, pack_tree_return_model
     from core.research.oo_model_compact import _align_row_weights, _prepare_matrix
@@ -217,22 +221,60 @@ def fit_tc_lgb_matrix(
     else:
         w = np.ones(n_z, dtype=np.float64)
 
-    hyper = dict(HORIZON_LGB)
+    # 训练窗内部时间序验证集（只用于早停，与最终 Holdout 隔离）。
+    from core.research.holdout import split_internal_validation
+
+    valid_mask = None
+    valid_meta: Dict[str, Any] = {"enabled": False}
+    if dates_c is not None and len(dates_c) == n_z and n_z >= 200:
+        tr_mask, va_mask, valid_meta = split_internal_validation(
+            list(dates_c), embargo_days=1
+        )
+        if valid_meta.get("enabled"):
+            valid_mask = np.asarray(va_mask, dtype=bool)
+
+    hyper = dict(RETURN_LGB)
+    explicit_min_data = bool(extra_params and "min_data_in_leaf" in extra_params)
     if extra_params:
         hyper.update({k: v for k, v in extra_params.items() if k in hyper or k in (
             "min_data_in_leaf", "max_depth", "num_leaves", "lambda_l1", "lambda_l2",
             "learning_rate", "subsample", "colsample_bytree", "n_estimators",
         )})
     stamp_cross_section_zscore(hyper)
-    y_fit = np.asarray(y_c, dtype=np.float64)
-    hold = [x_z]
+    y_all = np.asarray(y_c, dtype=np.float64)
+    x_fit, y_fit, w_fit = x_z, y_all, w
+    fit_kwargs: Dict[str, Any] = {}
+    n_trees = int(hyper["n_estimators"])
+    if valid_mask is not None:
+        tr = ~valid_mask
+        x_fit = np.ascontiguousarray(x_z[tr])
+        y_fit = y_all[tr]
+        w_fit = w[tr]
+        fit_kwargs = {
+            "valid_x": np.ascontiguousarray(x_z[valid_mask]),
+            "valid_y": y_all[valid_mask],
+            "valid_w": w[valid_mask],
+            "early_stopping_rounds": int(DEFAULT_EARLY_STOPPING_ROUNDS),
+        }
+        if not explicit_min_data:
+            hyper["min_data_in_leaf"] = clamp_min_data_in_leaf(
+                hyper["min_data_in_leaf"], int(x_fit.shape[0])
+            )
+    else:
+        n_trees = min(n_trees, int(HORIZON_LGB["n_estimators"]))
+        if not explicit_min_data:
+            hyper["min_data_in_leaf"] = clamp_min_data_in_leaf(
+                hyper["min_data_in_leaf"], n_fit
+            )
+    hold = [x_fit]
+    x_fit = None
     x_z = None
     x_c = None
     booster, gain = _fit_lightgbm(
         hold[0],
         y_fit,
-        w,
-        n_estimators=int(hyper["n_estimators"]),
+        w_fit,
+        n_estimators=n_trees,
         max_depth=int(hyper["max_depth"]),
         learning_rate=float(hyper["learning_rate"]),
         subsample=float(hyper["subsample"]),
@@ -244,7 +286,10 @@ def fit_tc_lgb_matrix(
         min_data_in_leaf=int(hyper["min_data_in_leaf"]),
         callbacks=callbacks,
         release_hold=hold,
+        **fit_kwargs,
     )
+    trees_used = int(getattr(booster, "num_trees", lambda: 0)() or 0)
+    best_iter = int(getattr(booster, "_ql_best_iteration", 0) or trees_used)
     y_label = "close[T]/price[τ]-1"
     if y_zscore_applied:
         y_label = f"cross_section_z({y_label})"
@@ -271,6 +316,11 @@ def fit_tc_lgb_matrix(
     blob["intercept"] = 0.0
     blob["horizon_mode"] = "tau_to_close"
     blob["y_cross_section_zscore"] = bool(y_zscore_applied)
+    blob["label_winsor_q"] = float(DEFAULT_LABEL_WINSOR_Q)
+    blob["early_stopping"] = bool(valid_mask is not None)
+    blob["best_iteration"] = int(best_iter)
+    blob["trees_used"] = int(trees_used)
+    blob["internal_valid"] = dict(valid_meta)
     if fitted_as_of:
         blob["fitted_as_of"] = str(fitted_as_of)
     report: Dict[str, Any] = {
@@ -282,6 +332,11 @@ def fit_tc_lgb_matrix(
         "hyperparams": hyper,
         "feature_importance": fi,
         "y_cross_section_zscore": bool(y_zscore_applied),
+        "label_winsor_q": float(DEFAULT_LABEL_WINSOR_Q),
+        "early_stopping": bool(valid_mask is not None),
+        "best_iteration": int(best_iter),
+        "trees_used": int(trees_used),
+        "internal_valid": dict(valid_meta),
     }
     return blob, report
 

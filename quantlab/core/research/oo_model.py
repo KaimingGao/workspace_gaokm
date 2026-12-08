@@ -883,13 +883,19 @@ def _oo_ic(preds: List[Optional[float]], ys: List[float]) -> Optional[float]:
     return round(num / (dx * dy), 4)
 
 
-def _oo_sign_hit(preds: List[Optional[float]], ys: List[float]) -> Optional[float]:
+def _oo_sign_hit(
+    preds: List[Optional[float]],
+    ys: List[float],
+    *,
+    min_abs: float = 0.05,
+) -> Optional[float]:
     hits = 0
     n = 0
+    thr = max(0.0, float(min_abs))
     for p, y in zip(preds, ys):
         if not finite_xy(p, y):
             continue
-        if abs(float(p)) < 0.05:
+        if thr > 0.0 and abs(float(p)) < thr:
             continue
         n += 1
         if (float(p) > 0 and float(y) > 0) or (float(p) < 0 and float(y) < 0):
@@ -909,6 +915,7 @@ def _oo_side_oos(
     split_meta: Dict[str, Any],
     hold_n: int,
     horizon_days: int,
+    y_unit: str = "",
 ) -> Dict[str, Any]:
     oos: Dict[str, Any] = {
         "n_train": len(train_idx),
@@ -921,13 +928,28 @@ def _oo_side_oos(
     }
     if ys_te:
         oos["ic"] = _oo_ic(preds_te, ys_te)
-        oos["sign_hit"] = _oo_sign_hit(preds_te, ys_te)
+        # z 标签下 0.05 个百分点死区几乎不起作用；回归头按 0.5×预测σ 判方向。
+        if y_unit == "cross_section_z":
+            from core.research.yhat_transformer.metrics import scale_aware_deadband
+
+            min_abs = scale_aware_deadband(preds_te, 0.5)
+        else:
+            min_abs = 0.05
+        oos["sign_hit"] = _oo_sign_hit(preds_te, ys_te, min_abs=min_abs)
+        oos["sign_hit_deadband"] = min_abs
         oos["n_valid"] = sum(1 for p in preds_te if p is not None)
         try:
             from core.research.daily_cs_ic import attach_daily_cs_ic
 
             metas_te = [{"date": str(all_dates[i])[:10]} for i in test_idx]
-            attach_daily_cs_ic(oos, preds_te, ys_te, metas_te)
+            attach_daily_cs_ic(
+                oos,
+                preds_te,
+                ys_te,
+                metas_te,
+                regression=True,
+                y_unit=y_unit,
+            )
         except Exception:  # noqa: BLE001
             logger.debug("oo attach_daily_cs_ic failed", exc_info=True)
     return oos
@@ -1201,6 +1223,7 @@ def fit_watching_return_model(
             split_meta=split_meta,
             hold_n=hold_n,
             horizon_days=horizon_days,
+            y_unit="cross_section_z" if y_cs_z else "pct",
         )
         oos["recommended_backend"] = "lightgbm"
         oos["y_cross_section_zscore"] = bool(y_cs_z)

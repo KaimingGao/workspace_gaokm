@@ -8,6 +8,29 @@ import unittest
 import numpy as np
 
 
+class TestLabelWinsorize(unittest.TestCase):
+    def test_extreme_labels_clipped_before_cross_section_z(self):
+        """极端收益先被分位裁剪，再参与 μ/σ 与 z。"""
+        from core.research.feature_standardize import cross_section_zscore_y
+
+        y = [-1.0, 0.0, 1.0] * 32 + [50.0, -50.0]
+        z, _ = cross_section_zscore_y(y, ["2024-01-02"] * len(y))
+        z_raw, _ = cross_section_zscore_y(
+            y, ["2024-01-02"] * len(y), winsor_q=0.0
+        )
+        self.assertLess(float(np.max(np.abs(z))), float(np.max(np.abs(z_raw))))
+        self.assertGreater(float(np.max(np.abs(z))), 1.5)
+
+    def test_small_group_is_not_winsorized(self):
+        """单日样本不足 min_names 时保留原值，避免小池裁掉有效极值。"""
+        from core.research.feature_standardize import cross_section_zscore_y
+
+        y = [0.0, 1.0, 100.0]
+        z, _ = cross_section_zscore_y(y, ["2024-01-02"] * 3)
+        z_raw, _ = cross_section_zscore_y(y, ["2024-01-02"] * 3, winsor_q=0.0)
+        np.testing.assert_allclose(z, z_raw, rtol=1e-12)
+
+
 class TestFeatureZscore(unittest.TestCase):
     def test_reject_global_zscore(self):
         from core.research.feature_standardize import (

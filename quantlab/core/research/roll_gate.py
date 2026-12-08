@@ -158,6 +158,58 @@ def attach_saved_at(doc: Dict[str, Any], path: str) -> Dict[str, Any]:
     return out
 
 
+def enrich_stock_names(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """给 folds[*].*.days[*].all_stocks 补中文名（旧落盘缺 name；不改盘）。"""
+    if not isinstance(doc, dict):
+        return doc
+    try:
+        from core.t0.intraday import _load_a_code_name_map, resolve_stock_name
+
+        name_map = _load_a_code_name_map() or {}
+    except Exception:  # noqa: BLE001
+        return doc
+    if not name_map:
+        return doc
+    folds = doc.get("folds")
+    if not isinstance(folds, list):
+        return doc
+    for fold in folds:
+        if not isinstance(fold, dict):
+            continue
+        for arm in ("oo", "tc", "oo_rank", "tc_rank"):
+            pack = fold.get(arm)
+            if not isinstance(pack, dict):
+                continue
+            days = pack.get("days")
+            if not isinstance(days, list):
+                continue
+            for day in days:
+                if not isinstance(day, dict):
+                    continue
+                stocks = day.get("all_stocks")
+                if not isinstance(stocks, list):
+                    continue
+                for stock in stocks:
+                    if not isinstance(stock, dict):
+                        continue
+                    code = str(stock.get("code") or "").strip()
+                    if not code:
+                        continue
+                    cur = str(stock.get("name") or "").strip()
+                    if cur and cur != code:
+                        continue
+                    name = resolve_stock_name(code, name_by_code=name_map)
+                    if name and name != code:
+                        stock["name"] = name
+    return doc
+
+
+def prepare_roll_gate_doc(doc: Dict[str, Any], path: str) -> Dict[str, Any]:
+    """API 出站：补 saved_at + 股票中文名。"""
+    out = attach_saved_at(dict(doc) if isinstance(doc, dict) else {}, path)
+    return enrich_stock_names(out)
+
+
 def persist_last(doc: Dict[str, Any]) -> str:
     path = last_path()
     payload = dict(doc) if isinstance(doc, dict) else {"success": False}
@@ -803,10 +855,10 @@ def _pick_head_top_n(
 ) -> Dict[str, Any]:
     """单头独立选股：按各自排序信号取前 ``top_n`` 等权。
 
-    ``mode="return"``（回归头 oo / tc）：排序信号 = ``ŷ_*``。
-    ``mode="rank"``（排序头 oo_rank / tc_rank）：排序信号 = 排序分。
-    名次 1 = 该头排序信号最高。返回结构与前端逐日表兼容：``y_hat`` 始终带回归 ŷ、
-    ``rank_score`` 始终带排序分，``rank`` 为该头排序信号下的名次。
+    ``mode="return"``（回归头 oo / tc）：排序信号 = ``ŷ_*``，前端应显示"回归分"。
+    ``mode="rank"``（排序头 oo_rank / tc_rank）：排序信号 = 排序分，前端应显示"排序分"。
+    返回里 ``mode`` 字段告诉前端当前头的类型，``signal`` 是本头的排序信号值
+    （回归头下=ŷ，排序头下=排序分），避免跨头显示。
     """
     codes = [str(c) for c in (day.get("codes") or [])]
     ys = list(day.get("ys") or [])
@@ -818,6 +870,7 @@ def _pick_head_top_n(
             "pick_hits": 0,
             "pick_n": 0,
             "pick_hit_pct": None,
+            "mode": mode,
         }
     rows: List[Tuple[str, float, float, float]] = []
     for code, p_y, p_rk, y in zip(codes, y_preds, rank_preds, ys):
@@ -837,28 +890,63 @@ def _pick_head_top_n(
             "pick_hits": 0,
             "pick_n": 0,
             "pick_hit_pct": None,
+            "mode": mode,
         }
     is_return = mode == "return"
+    # 本头排序信号：回归头用 ŷ，排序头用排序分
+    def _sig(y_hat: float, score: float) -> float:
+        return y_hat if is_return else score
     # 回归头按 ŷ 降序，排序头按排序分降序
-    sort_key = (lambda t: (-t[1], t[0])) if is_return else (lambda t: (-t[2], t[0]))
+    sort_key = (lambda t: -_sig(t[1], t[2]))
     rows.sort(key=sort_key)
     k = max(1, int(top_n or HEAD_TOP_N))
     ranked = [
-        (i, code, y_hat, score, lab)
+        (i, code, y_hat, score, lab, _sig(y_hat, score))
         for i, (code, y_hat, score, lab) in enumerate(rows, start=1)
     ]
     passed = ranked
     picked = passed[:k]
-    labs = [lab for _r, _c, _y, _s, lab in picked]
+    labs = [lab for _r, _c, _y, _s, lab, _sg in picked]
     mean_lab = sum(labs) / len(labs)
     pick_hits = sum(1 for lab in labs if float(lab) > 1e-12)
     pick_n = len(labs)
-    top_rank, top_code, top_y, top_score, _ = picked[0]
-    return {
+    top_rank, top_code, top_y, top_score, _, top_sig = picked[0]
+    # 懒加载代码→名称映射（展示用，拿不到不报错）
+    try:
+        from core.t0.intraday import _load_a_code_name_map
+
+        _name_map = _load_a_code_name_map()
+    except Exception:  # noqa: BLE001
+        _name_map = {}
+    # 完整股票明细：每条只带本头信号，不再跨头携带另一头的分数。
+    if is_return:
+        all_stocks = [
+            {
+                "rank": int(i),
+                "code": str(code),
+                "name": str(_name_map.get(str(code), "")),
+                "signal": float(sig),
+                "y_true": float(lab),
+            }
+            for i, code, _y_hat, _score, lab, sig in ranked
+        ]
+    else:
+        all_stocks = [
+            {
+                "rank": int(i),
+                "code": str(code),
+                "name": str(_name_map.get(str(code), "")),
+                "signal": float(sig),
+                "y_true": float(lab),
+            }
+            for i, code, _y_hat, _score, lab, sig in ranked
+        ]
+    # 返回里只带本头的分：回归头不带 rank_score，排序头不带 y_hat。
+    ret: Dict[str, Any] = {
         "empty": False,
+        "mode": mode,
         "code": top_code,
-        "y_hat": top_y,
-        "rank_score": top_score,
+        "signal": top_sig,
         "rank": top_rank,
         "label": mean_lab,
         "hit": 1 if mean_lab > 1e-12 else 0,
@@ -866,8 +954,14 @@ def _pick_head_top_n(
         "pick_hits": pick_hits,
         "pick_n": pick_n,
         "pick_hit_pct": round(100.0 * pick_hits / pick_n, 2) if pick_n else None,
-        "codes": [c for _r, c, _y, _s, _lab in picked],
+        "codes": [c for _r, c, _y, _s, _lab, _sg in picked],
+        "all_stocks": all_stocks,
     }
+    if is_return:
+        ret["y_hat"] = top_y              # 回归头：留 y_hat，删 rank_score
+    else:
+        ret["rank_score"] = top_score     # 排序头：留 rank_score，删 y_hat
+    return ret
 
 
 def _arm_stats(day_rows: Sequence[dict]) -> Dict[str, Any]:
@@ -1246,12 +1340,12 @@ def _run_roll_gate(
                 else:
                     y_preds = _ensemble_predict_return((oo_models, oo_ws), head_arg="oo", x_arg=xx, names_arg=names, date_arg=date)
                     rk_preds = _ensemble_predict_rank((oo_rks, oo_rk_ws), day_arg=od)
-                    # oo 回归头：按 ŷ 排序、ŷ>0 取前 6
+                    # oo 回归头：按 ŷ 降序取前 6（无 y 闸）
                     oo_day_rows.append({
                         **base,
                         **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
                     })
-                    # oo_rank 排序头：按排序分取前 6，不过 y 闸
+                    # oo_rank 排序头：按排序分降序取前 6
                     oo_rank_day_rows.append({
                         **base,
                         **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),
@@ -1270,12 +1364,12 @@ def _run_roll_gate(
                 else:
                     y_preds = _ensemble_predict_return((tc_models, tc_ws), head_arg="tc", x_arg=xx, names_arg=names, date_arg=date)
                     rk_preds = _ensemble_predict_rank((tc_rks, tc_rk_ws), day_arg=td)
-                    # τc 回归头：按 ŷ 排序、ŷ>0 取前 6
+                    # τc 回归头：按 ŷ 降序取前 6（无 y 闸）
                     tc_day_rows.append({
                         **base,
                         **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
                     })
-                    # τc_rank 排序头：按排序分取前 6，不过 y 闸
+                    # τc_rank 排序头：按排序分降序取前 6
                     tc_rank_day_rows.append({
                         **base,
                         **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),

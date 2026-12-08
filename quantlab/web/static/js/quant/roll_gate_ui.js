@@ -5,6 +5,10 @@ import {
   fmtDuration,
   jobTimings,
 } from "./cluster_job_ui.js";
+import {
+  resolveStockDisplayName,
+  truncateStockName,
+} from "./names.js";
 
 /** 回测中心 · 滚动回测（沪深300 walk-forward，四头各自取 top6，不写模型） */
 export function installRollGateUi(q) {
@@ -304,7 +308,7 @@ export function installRollGateUi(q) {
       if (!el || !Number.isInteger(n) || n < min || n > max) return;
       el.value = String(n);
     };
-    apply(lookbackEl, p.lookback, 100, 1000);
+    apply(lookbackEl, p.lookback, 300, 1000);
     apply(holdoutEl, p.holdout, 1, 10);
     apply(foldsEl, p.folds, 1, 30);
     apply(ensemblesEl, p.ensembles, 1, 3);
@@ -382,16 +386,16 @@ export function installRollGateUi(q) {
     const folds = Number(foldsEl.value);
     const ensembles = Number(ensemblesEl.value);
     const arms = readRollArms();
-    const validLookback = (n) => Number.isInteger(n) && n >= 100 && n <= 1000;
+    const validLookback = (n) => Number.isInteger(n) && n >= 300 && n <= 1000;
     const validHoldout = (n) => Number.isInteger(n) && n >= 1 && n <= 10;
     const validFolds = (n) => Number.isInteger(n) && n >= 1 && n <= 30;
     const validEnsembles = (n) => Number.isInteger(n) && n >= 1 && n <= 3;
     if (!validLookback(lookback) || !validHoldout(holdout) || !validFolds(folds) || !validEnsembles(ensembles)) {
       let invalidEl = lookbackEl;
-      let errMsg = "训练窗需为 100–1000 的整数";
+      let errMsg = "训练窗需为 300–1000 的整数";
       if (!validLookback(lookback)) {
         invalidEl = lookbackEl;
-        errMsg = "训练窗需为 100–1000 的整数";
+        errMsg = "训练窗需为 300–1000 的整数";
       } else if (!validHoldout(holdout)) {
         invalidEl = holdoutEl;
         errMsg = "Holdout 需为 1–10 的整数";
@@ -832,6 +836,43 @@ export function installRollGateUi(q) {
     return Number(v).toFixed(3);
   }
 
+  /** 真实涨跌幅：面板 ys 是百分点。 */
+  function fmtDayRet(v) {
+    if (v == null || !Number.isFinite(Number(v))) return "—";
+    const n = Number(v);
+    const sign = n > 0 ? "+" : "";
+    return `${sign}${n.toFixed(2)}%`;
+  }
+
+  function retToneClass(v) {
+    if (v == null || !Number.isFinite(Number(v))) return "";
+    const n = Number(v);
+    if (n > 1e-12) return "is-up";
+    if (n < -1e-12) return "is-down";
+    return "";
+  }
+
+  /** 表格股票格：上行名称、下行代码。 */
+  function stockCellHtml(s) {
+    const code = String(s?.code ?? "").trim();
+    const name = resolveStockDisplayName(code, s?.name);
+    if (!code && !name) {
+      return `<td class="quant-rg-day-stock">—</td>`;
+    }
+    const fullName = name || code;
+    const { display } = truncateStockName(fullName);
+    const title =
+      name && code && name !== code ? `${name} ${code}` : fullName;
+    return `<td class="quant-rg-day-stock" title="${escapeHtml(title)}">
+      <span class="quant-rg-day-stock-name">${escapeHtml(display)}</span>
+      ${
+        code
+          ? `<span class="quant-rg-day-stock-code">${escapeHtml(code)}</span>`
+          : ""
+      }
+    </td>`;
+  }
+
   function collectDays(doc, arm) {
     const folds = Array.isArray(doc?.folds) ? doc.folds : [];
     const out = [];
@@ -908,6 +949,80 @@ export function installRollGateUi(q) {
     }
   }
 
+  /** 判断当前 dayArm 是否为排序头。 */
+  function isRankArm(arm) {
+    return /_rank$/.test(String(arm || ""));
+  }
+
+  /**
+   * 本头排序信号：新落盘用 signal；旧落盘回退 y_hat / rank_score。
+   * 展开子表与日行共用，避免旧 all_stocks 无 signal 时整列变 —。
+   */
+  function headSignal(row, rankArm) {
+    if (!row || typeof row !== "object") return null;
+    if (row.signal != null && Number.isFinite(Number(row.signal))) {
+      return row.signal;
+    }
+    return rankArm ? row.rank_score : row.y_hat;
+  }
+
+  function fmtDayRank(v) {
+    if (v == null || v === "") return "—";
+    return String(v);
+  }
+
+  function dayPickStocks(d) {
+    const nPicks = Math.max(1, Number(d?.n_picks) || 6);
+    const all = Array.isArray(d?.all_stocks) ? d.all_stocks : [];
+    if (all.length) {
+      const picked = all.filter((s) => Number(s?.rank) <= nPicks);
+      if (picked.length) return picked.slice(0, nPicks);
+      return all.slice(0, nPicks);
+    }
+    // 旧落盘无 all_stocks：用 codes 兜底
+    const codes = Array.isArray(d?.codes) ? d.codes : [];
+    if (!codes.length && d?.code) {
+      return [
+        {
+          rank: d.rank ?? 1,
+          code: d.code,
+          name: "",
+          signal: d.signal,
+          y_hat: d.y_hat,
+          rank_score: d.rank_score,
+          y_true: d.label,
+        },
+      ];
+    }
+    return codes.slice(0, nPicks).map((code, idx) => ({
+      rank: idx + 1,
+      code,
+      name: "",
+      signal: idx === 0 ? d.signal : null,
+      y_hat: idx === 0 ? d.y_hat : null,
+      rank_score: idx === 0 ? d.rank_score : null,
+      y_true: null,
+    }));
+  }
+
+  function dayRestStocks(d) {
+    const nPicks = Math.max(1, Number(d?.n_picks) || 6);
+    const all = Array.isArray(d?.all_stocks) ? d.all_stocks : [];
+    return all.filter((s) => Number(s?.rank) > nPicks);
+  }
+
+  function stockDataCells(s, rankArm, scoreTitle) {
+    const ret = s?.y_true;
+    return `${stockCellHtml(s)}
+      <td class="num quant-rg-day-score" title="${escapeHtml(scoreTitle)}">${escapeHtml(fmtDayY(headSignal(s, rankArm)))}</td>
+      <td class="num quant-rg-day-ret ${retToneClass(ret)}" title="真实涨跌幅（百分点）">${escapeHtml(fmtDayRet(ret))}</td>
+      <td class="num quant-rg-day-rank-col" title="该头排序名次">${escapeHtml(fmtDayRank(s?.rank))}</td>`;
+  }
+
+  /**
+   * 逐日表：外表列出策略 top N；展开只补其余股票。同表列对齐。
+   * 列：▶ · 折 · 日期 · 结果 · 股票 · 预估分 · 真实涨跌幅 · 名次
+   */
   function paintDayTable(doc) {
     if (!dayHost) return;
     const days = collectDays(doc, dayArm);
@@ -917,6 +1032,11 @@ export function installRollGateUi(q) {
       paintDayStrip(doc);
       return;
     }
+    const rankArm = isRankArm(dayArm);
+    const scoreLabel = rankArm ? "排序分" : "ŷ";
+    const scoreTitle = rankArm
+      ? "排序模型预估分"
+      : "回归模型预估分（截面 z）";
     let prevFold = null;
     const rows = days
       .map((d, i) => {
@@ -926,18 +1046,8 @@ export function installRollGateUi(q) {
         const foldChanged =
           prevFold != null && String(d.fold) !== String(prevFold);
         prevFold = d.fold;
-        const nPicks = Number(d.n_picks) || (d.code && !empty ? 1 : 0);
-        const code = d.code
-          ? nPicks > 1
-            ? `${d.code}×${nPicks}`
-            : String(d.code)
-          : "—";
-        const codeTitle =
-          Array.isArray(d.codes) && d.codes.length
-            ? d.codes.join(" ")
-            : String(d.code || "");
-        const y = fmtDayY(d.y_hat);
-        const rank = fmtDayY(d.rank_score);
+        const picks = empty ? [] : dayPickStocks(d);
+        const rest = empty ? [] : dayRestStocks(d);
         const rowCls = [
           out.kind === "hit"
             ? "is-hit"
@@ -948,27 +1058,100 @@ export function installRollGateUi(q) {
         ]
           .filter(Boolean)
           .join(" ");
-        return `<tr class="${rowCls}" data-day-idx="${i}" title="${escapeHtml(
-          String(d.date || "")
-        )}">
-          <td class="quant-rg-day-fold">${escapeHtml(fold)}</td>
-          <td class="quant-rg-day-date">${escapeHtml(fmtDayDate(d.date))}</td>
-          <td class="quant-rg-day-out"><span class="quant-rg-out quant-rg-out--${out.kind}">${escapeHtml(
-            out.label
-          )}</span></td>
-          <td class="quant-rg-day-code" title="${escapeHtml(codeTitle)}">${escapeHtml(code)}</td>
-          <td class="num quant-rg-day-y">${escapeHtml(y)}</td>
-          <td class="num quant-rg-day-rank" title="Rank 预估值">${escapeHtml(rank)}</td>
-        </tr>`;
+        const toggleBtn = rest.length
+          ? `<button class="quant-rg-day-toggle" type="button" aria-expanded="false" data-toggle="${i}" title="展开其余股票">▶</button>`
+          : "";
+
+        if (empty || !picks.length) {
+          return `<tr class="${rowCls}" data-day-idx="${i}" title="${escapeHtml(String(d.date || ""))}">
+            <td class="quant-rg-day-toggle-cell"></td>
+            <td class="quant-rg-day-fold">${escapeHtml(fold)}</td>
+            <td class="quant-rg-day-date">${escapeHtml(fmtDayDate(d.date))}</td>
+            <td class="quant-rg-day-out"><span class="quant-rg-out quant-rg-out--${out.kind}">${escapeHtml(out.label)}</span></td>
+            <td class="quant-rg-day-stock">—</td>
+            <td class="num quant-rg-day-score">—</td>
+            <td class="num quant-rg-day-ret">—</td>
+            <td class="num quant-rg-day-rank-col">—</td>
+          </tr>`;
+        }
+
+        const pickRows = picks
+          .map((s, pickIdx) => {
+            const isHead = pickIdx === 0;
+            const cls = [
+              "quant-rg-day-pick",
+              isHead ? rowCls : "",
+              "is-picked",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            return `<tr class="${cls}" ${isHead ? `data-day-idx="${i}"` : ""} title="${escapeHtml(String(d.date || ""))}">
+              <td class="quant-rg-day-toggle-cell">${isHead ? toggleBtn : ""}</td>
+              <td class="quant-rg-day-fold">${isHead ? escapeHtml(fold) : ""}</td>
+              <td class="quant-rg-day-date">${isHead ? escapeHtml(fmtDayDate(d.date)) : ""}</td>
+              <td class="quant-rg-day-out">${
+                isHead
+                  ? `<span class="quant-rg-out quant-rg-out--${out.kind}">${escapeHtml(out.label)}</span>`
+                  : ""
+              }</td>
+              ${stockDataCells(s, rankArm, scoreTitle)}
+            </tr>`;
+          })
+          .join("");
+        const childRows = buildExpandedChildRows(rest, rankArm, i, scoreTitle);
+        return `${pickRows}${childRows}`;
       })
       .join("");
     dayHost.innerHTML = `<table class="quant-weight-table quant-rg-day-table">
+      <colgroup>
+        <col class="quant-rg-col-toggle" />
+        <col class="quant-rg-col-fold" />
+        <col class="quant-rg-col-date" />
+        <col class="quant-rg-col-out" />
+        <col class="quant-rg-col-stock" />
+        <col class="quant-rg-col-score" />
+        <col class="quant-rg-col-ret" />
+        <col class="quant-rg-col-rank" />
+      </colgroup>
       <thead><tr>
-        <th>折</th><th>日期</th><th>结果</th><th>代码</th><th title="Y 预估值">ŷ</th><th title="Rank 预估值">Rank</th>
+        <th></th><th>折</th><th>日期</th><th>结果</th><th>股票</th>
+        <th class="num" title="${escapeHtml(scoreTitle)}">${escapeHtml(scoreLabel)}</th>
+        <th class="num" title="真实涨跌幅（百分点）">真实涨跌幅</th>
+        <th class="num" title="该头排序名次">名次</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
+    // 绑定 ▶：只改 aria-expanded，展开态靠 CSS rotate(90deg)
+    dayHost.querySelectorAll("[data-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = btn.getAttribute("data-toggle");
+        const childRows = dayHost.querySelectorAll(
+          `tr[data-day-children="${idx}"]`
+        );
+        if (!childRows.length) return;
+        const open = childRows[0].hidden;
+        childRows.forEach((row) => {
+          row.hidden = !open;
+        });
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+    });
     paintDayStrip(doc);
+  }
+
+  /** 展开行：只含 top N 之外的其余股票；列与外表对齐。 */
+  function buildExpandedChildRows(rest, rankArm, dayIdx, scoreTitle) {
+    return (rest || [])
+      .map((s) => {
+        return `<tr class="quant-rg-day-child" data-day-children="${dayIdx}" hidden>
+          <td class="quant-rg-day-toggle-cell"></td>
+          <td class="quant-rg-day-fold"></td>
+          <td class="quant-rg-day-date"></td>
+          <td class="quant-rg-day-out"></td>
+          ${stockDataCells(s, rankArm, scoreTitle)}
+        </tr>`;
+      })
+      .join("");
   }
 
   function docHasFolds(doc) {
@@ -1030,7 +1213,13 @@ export function installRollGateUi(q) {
             }
             return cur;
           };
-          return { ...f, oo: mergeArm("oo"), tc: mergeArm("tc") };
+          return {
+            ...f,
+            oo: mergeArm("oo"),
+            tc: mergeArm("tc"),
+            oo_rank: mergeArm("oo_rank"),
+            tc_rank: mergeArm("tc_rank"),
+          };
         }),
       };
     }
