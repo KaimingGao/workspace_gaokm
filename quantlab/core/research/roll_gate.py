@@ -904,8 +904,7 @@ def _pick_head_top_n(
         (i, code, y_hat, score, lab, _sig(y_hat, score))
         for i, (code, y_hat, score, lab) in enumerate(rows, start=1)
     ]
-    passed = ranked
-    picked = passed[:k]
+    picked = ranked[:k]
     labs = [lab for _r, _c, _y, _s, lab, _sg in picked]
     mean_lab = sum(labs) / len(labs)
     pick_hits = sum(1 for lab in labs if float(lab) > 1e-12)
@@ -919,28 +918,16 @@ def _pick_head_top_n(
     except Exception:  # noqa: BLE001
         _name_map = {}
     # 完整股票明细：每条只带本头信号，不再跨头携带另一头的分数。
-    if is_return:
-        all_stocks = [
-            {
-                "rank": int(i),
-                "code": str(code),
-                "name": str(_name_map.get(str(code), "")),
-                "signal": float(sig),
-                "y_true": float(lab),
-            }
-            for i, code, _y_hat, _score, lab, sig in ranked
-        ]
-    else:
-        all_stocks = [
-            {
-                "rank": int(i),
-                "code": str(code),
-                "name": str(_name_map.get(str(code), "")),
-                "signal": float(sig),
-                "y_true": float(lab),
-            }
-            for i, code, _y_hat, _score, lab, sig in ranked
-        ]
+    all_stocks = [
+        {
+            "rank": int(i),
+            "code": str(code),
+            "name": str(_name_map.get(str(code), "")),
+            "signal": float(sig),
+            "y_true": float(lab),
+        }
+        for i, code, _y_hat, _score, lab, sig in ranked
+    ]
     # 返回里只带本头的分：回归头不带 rank_score，排序头不带 y_hat。
     ret: Dict[str, Any] = {
         "empty": False,

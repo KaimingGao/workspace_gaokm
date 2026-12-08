@@ -276,7 +276,7 @@ def fit_oo_lgb_matrix(
     valid_mask = None
     valid_meta: Dict[str, Any] = {"enabled": False}
     if dates_c is not None and len(dates_c) == n_fit and n_fit >= 200:
-        tr_mask, va_mask, valid_meta = split_internal_validation(
+        _, va_mask, valid_meta = split_internal_validation(
             list(dates_c),
             embargo_days=max(1, int(horizon_days or 1)),
         )

@@ -2743,8 +2743,6 @@ def _run_holdout(args: argparse.Namespace) -> int:
 
     # ----- 先对齐 T 面板，得到共享 (code,date)，Gate/OOS 用交集 -----
     if "T" in arms:
-        import gc
-
         seq_n = int(getattr(seq, "n", 0) or 0) if seq is not None else 0
         fac_n = int(getattr(fac_full, "n", 0) or 0) if fac_full is not None else 0
         if seq is None or fac_full is None or seq_n <= 0 or fac_n <= 0:
@@ -2828,7 +2826,6 @@ def _run_holdout(args: argparse.Namespace) -> int:
     for arm_tag in ("L", "R"):
         if arm_tag not in arms or fac_full is None or fac_full.n <= 0:
             continue
-        import gc
         label = "ArmL" if arm_tag == "L" else "ArmR"
 
         train_start = fit_cal[0] if fit_cal else None
@@ -2984,8 +2981,6 @@ def _run_holdout(args: argparse.Namespace) -> int:
 
     # ----- Arm·T 训练 -----
     if "T" in arms and seq_c is not None and fac_c is not None and seq_c.n > 0:
-        import gc
-
         try:
             del stock_bars
         except Exception:

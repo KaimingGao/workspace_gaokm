@@ -227,7 +227,7 @@ def fit_tc_lgb_matrix(
     valid_mask = None
     valid_meta: Dict[str, Any] = {"enabled": False}
     if dates_c is not None and len(dates_c) == n_z and n_z >= 200:
-        tr_mask, va_mask, valid_meta = split_internal_validation(
+        _, va_mask, valid_meta = split_internal_validation(
             list(dates_c), embargo_days=1
         )
         if valid_meta.get("enabled"):
