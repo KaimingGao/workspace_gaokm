@@ -1102,13 +1102,19 @@ class TestArmLLiveAligned(unittest.TestCase):
         self.assertEqual(days[0].get("clock"), "open")
         kw = fit_m.call_args.kwargs
         self.assertEqual(kw.get("feature_names"), ["a", "b", "c"])
-        self.assertEqual(kw.get("n_estimators"), 120)
-        self.assertEqual(kw.get("max_depth"), 5)
-        self.assertEqual(kw.get("num_leaves"), 32)
-        self.assertEqual(kw.get("subsample"), 0.85)
-        self.assertEqual(kw.get("colsample_bytree"), 0.9)
-        self.assertEqual(kw.get("l2"), 1.0)
-        self.assertEqual(kw.get("truncation_level"), 30)
+        # 工厂不再覆盖树超参，走 fit_lambdarank 库默认
+        for key in (
+            "n_estimators",
+            "max_depth",
+            "num_leaves",
+            "subsample",
+            "colsample_bytree",
+            "l2",
+            "truncation_level",
+        ):
+            self.assertNotIn(key, kw)
+        self.assertEqual(kw.get("embargo_days"), 1)
+        self.assertTrue(kw.get("strict_l2"))
 
     def test_arml_step_callback_prints(self):
         import io

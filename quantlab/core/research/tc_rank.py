@@ -379,6 +379,7 @@ def fit_tc_rank_report(
             l2=float(l2),
             cross_section_zscore=True,
             train_codes=train_allow,
+            embargo_days=0,
         )
     except Exception as exc:  # noqa: BLE001
         from core.research.materialize.consumer import MaterializeRequired

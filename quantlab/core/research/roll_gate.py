@@ -678,6 +678,8 @@ def _fit_oo_lgb(
 def _fit_rank_lambda(
     days: Sequence[dict],
     train_dates: Set[str],
+    *,
+    embargo_days: int = 1,
 ) -> Optional[dict]:
     from core.research.oo_rank_lambdarank import _collect_feature_names, fit_lambdarank
 
@@ -692,6 +694,7 @@ def _fit_rank_lambda(
         feature_names=names,
         cross_section_zscore=True,
         train_codes=None,
+        embargo_days=max(0, int(embargo_days)),
         **ROLL_GATE_LAMBDA_EXTRA,
     )
     if not isinstance(fit, dict) or not fit.get("success"):
@@ -793,11 +796,14 @@ def _fit_rank_model(
     train_dates: Set[str],
     *,
     arm: str,
+    embargo_days: int = 1,
 ) -> Tuple[str, Any]:
     """按调仓臂拟合排序头。Ridge 包可直接交给 ``_predict_oo_rank_matrix``。"""
     backend = _rank_backend(arm)
     if backend == "lambdarank":
-        fit = _fit_rank_lambda(days, train_dates)
+        fit = _fit_rank_lambda(
+            days, train_dates, embargo_days=max(0, int(embargo_days))
+        )
         return ("lambdarank", fit) if fit is not None else ("", None)
     if backend != "ridge":
         return "", None
@@ -1245,7 +1251,7 @@ def _run_roll_gate(
                     ws.append(float(ens_weights[sp_i]))
             return (models[0][0] if models else "", models, ws)
 
-        def _ensemble_fit_rank(days_arg, *, arm_arg):
+        def _ensemble_fit_rank(days_arg, *, arm_arg, embargo_days: int = 1):
             """对 splits 每段独立 fit 排序头，返回 (backend, [rank_fit_dicts], [weights])。"""
             fits, ws = [], []
             label = _rank_fit_label("", _rank_backend(arm_arg))
@@ -1254,16 +1260,25 @@ def _run_roll_gate(
                 if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
                     continue
                 _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
-                be, f = _fit_rank_model(days_arg, sub_train, arm=arm_arg)
+                be, f = _fit_rank_model(
+                    days_arg,
+                    sub_train,
+                    arm=arm_arg,
+                    embargo_days=embargo_days,
+                )
                 if be and f is not None:
                     fits.append((be, f))
                     ws.append(float(ens_weights[sp_i]))
             return (fits[0][0] if fits else "", fits, ws)
 
         oo_be_fit, oo_models, oo_ws = _ensemble_fit_return(oo_days, head_arg="oo", arm_arg=arms.get("oo") or "")
-        oo_rk_fit, oo_rks, oo_rk_ws = _ensemble_fit_rank(oo_days, arm_arg=arms.get("oo_rank") or "")
+        oo_rk_fit, oo_rks, oo_rk_ws = _ensemble_fit_rank(
+            oo_days, arm_arg=arms.get("oo_rank") or "", embargo_days=1
+        )
         tc_be_fit, tc_models, tc_ws = _ensemble_fit_return(tc_fold_days, head_arg="tc", arm_arg=arms.get("tc") or "")
-        tc_rk_fit, tc_rks, tc_rk_ws = _ensemble_fit_rank(tc_fold_days, arm_arg=arms.get("tc_rank") or "")
+        tc_rk_fit, tc_rks, tc_rk_ws = _ensemble_fit_rank(
+            tc_fold_days, arm_arg=arms.get("tc_rank") or "", embargo_days=0
+        )
         if not oo_be_fit or not oo_rk_fit or not tc_be_fit or not tc_rk_fit:
             fold_rows.append(
                 {

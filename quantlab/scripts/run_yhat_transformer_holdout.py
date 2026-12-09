@@ -36,16 +36,16 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-# 排序 Arm·L：截断用 LAMBDARANK_TRUNCATION_LEVEL，120 棵，深度 5，叶子 32，
-# subsample=0.85，colsample=0.9，L2=1。
-from core.research.oo_rank_lambdarank import LAMBDARANK_TRUNCATION_LEVEL as _ARM_L_RANK_TRUNCATION
-
-_ARM_L_RANK_N_ESTIMATORS = 120
-_ARM_L_RANK_MAX_DEPTH = 5
-_ARM_L_RANK_NUM_LEAVES = 32
-_ARM_L_RANK_SUBSAMPLE = 0.85
-_ARM_L_RANK_COLSAMPLE = 0.9
-_ARM_L_RANK_L2 = 1.0
+# 排序 Arm·L：树超参走 fit_lambdarank 库默认（含 bagging_freq / 窗内 NDCG 早停）。
+from core.research.oo_rank_lambdarank import (
+    LAMBDARANK_COLSAMPLE,
+    LAMBDARANK_L2,
+    LAMBDARANK_MAX_DEPTH,
+    LAMBDARANK_N_ESTIMATORS,
+    LAMBDARANK_NUM_LEAVES,
+    LAMBDARANK_SUBSAMPLE,
+    LAMBDARANK_TRUNCATION_LEVEL,
+)
 
 
 def _parse_codes(raw: Optional[str]) -> Optional[List[str]]:
@@ -721,10 +721,9 @@ def _run_arm_l_rank(
     head_id: str = "oo_rank",
     t0: float,
 ) -> Dict[str, Any]:
-    """排序 Arm·L（LambdaMART）：日包 ``fit_lambdarank``。
+    """排序 Arm·L（LambdaMART）：日包 ``fit_lambdarank``（库鲁棒默认）。
 
-    truncation=30，120 棵，深度 5，叶子 32，subsample=0.85，colsample=0.9，L2=1。
-    threads=1，至少 5 个交易日，特征走截面立方 z。
+    不在此覆盖树超参。threads=1，至少 5 个交易日，特征走截面立方 z。
 
     ŷ_τc_rank 的截面列已在 ``collect_tau_compact`` 里。这里只按枢纽列过滤
     （丢掉分钟列和别名，留下有限 raw_atc）。不把 booster 写入研究枢纽槽。
@@ -738,6 +737,8 @@ def _run_arm_l_rank(
     )
 
     hid = str(head_id or "oo_rank").strip() or "oo_rank"
+    # oo_rank 标签跨次日开盘 → embargo=1；τc_rank 当日闭合 → 0
+    embargo = 0 if hid == "tc_rank" else 1
     names = [str(n) for n in fac.feature_names]
     max_tr = _arm_l_max_train_rows()
     X = fac.X
@@ -770,10 +771,10 @@ def _run_arm_l_rank(
         )
     print(
         f"  ArmL fit start head={hid} objective=lambdarank "
-        f"truncation={_ARM_L_RANK_TRUNCATION} trees={_ARM_L_RANK_N_ESTIMATORS} "
-        f"depth={_ARM_L_RANK_MAX_DEPTH} leaves={_ARM_L_RANK_NUM_LEAVES} "
-        f"subsample={_ARM_L_RANK_SUBSAMPLE} colsample={_ARM_L_RANK_COLSAMPLE} "
-        f"l2={_ARM_L_RANK_L2:g} "
+        f"truncation={LAMBDARANK_TRUNCATION_LEVEL} trees={LAMBDARANK_N_ESTIMATORS} "
+        f"depth={LAMBDARANK_MAX_DEPTH} leaves={LAMBDARANK_NUM_LEAVES} "
+        f"subsample={LAMBDARANK_SUBSAMPLE} colsample={LAMBDARANK_COLSAMPLE} "
+        f"l2={LAMBDARANK_L2:g} "
         f"groups={len(days_tr)} F={len(names)} threads=1 rss={_rss_mb()}",
         flush=True,
     )
@@ -781,13 +782,7 @@ def _run_arm_l_rank(
         fit = fit_lambdarank(
             days_tr,
             feature_names=names,
-            n_estimators=_ARM_L_RANK_N_ESTIMATORS,
-            max_depth=_ARM_L_RANK_MAX_DEPTH,
-            num_leaves=_ARM_L_RANK_NUM_LEAVES,
-            subsample=_ARM_L_RANK_SUBSAMPLE,
-            colsample_bytree=_ARM_L_RANK_COLSAMPLE,
-            l2=_ARM_L_RANK_L2,
-            truncation_level=_ARM_L_RANK_TRUNCATION,
+            embargo_days=embargo,
             # holdout 缺立方必须失败，与 Arm·R 排序 / 项目硬约束同口径。
             strict_l2=True,
         )
@@ -820,6 +815,18 @@ def _run_arm_l_rank(
             "n_groups": (fit or {}).get("n_groups") if isinstance(fit, dict) else None,
             "note": "live fit_lambdarank day-pack",
         }
+    iv = fit.get("internal_valid") if isinstance(fit.get("internal_valid"), dict) else {}
+    print(
+        f"  ArmL early_stop={1 if fit.get('early_stopping') else 0} "
+        f"best_iter={fit.get('best_iteration')} "
+        f"trees={fit.get('trees_used')} "
+        f"bagging_freq={fit.get('bagging_freq')} "
+        f"n_groups_train={fit.get('n_groups_train', fit.get('n_groups'))} "
+        f"val_days={iv.get('n_valid_days')} "
+        f"train_days={iv.get('n_train_days')} "
+        f"rss={_rss_mb()}",
+        flush=True,
+    )
     days_te = _rank_day_packs(fac, test_idx, X, names)
     # 合格测试宇宙（日内 >=8 名的行），与 R 排序 n_test 同口径；n_eval 才是实际打分行。
     n_te_eligible = sum(len(d.get("ys") or []) for d in days_te)
@@ -887,22 +894,28 @@ def _run_arm_l_rank(
             "rss_mb": _rss_mb(),
             "note": (
                 "live fit_lambdarank day-pack · num_threads=1 · cube CS-z "
-                f"truncation={_ARM_L_RANK_TRUNCATION} "
-                f"trees={_ARM_L_RANK_N_ESTIMATORS} "
-                f"depth={_ARM_L_RANK_MAX_DEPTH} "
-                f"leaves={_ARM_L_RANK_NUM_LEAVES} "
-                f"subsample={_ARM_L_RANK_SUBSAMPLE} "
-                f"colsample={_ARM_L_RANK_COLSAMPLE} "
-                f"l2={_ARM_L_RANK_L2:g} "
+                f"truncation={LAMBDARANK_TRUNCATION_LEVEL} "
+                f"trees={LAMBDARANK_N_ESTIMATORS} "
+                f"depth={LAMBDARANK_MAX_DEPTH} "
+                f"leaves={LAMBDARANK_NUM_LEAVES} "
+                f"subsample={LAMBDARANK_SUBSAMPLE} "
+                f"colsample={LAMBDARANK_COLSAMPLE} "
+                f"l2={LAMBDARANK_L2:g} "
+                f"early_stop={bool(fit.get('early_stopping'))} "
+                f"best_iter={fit.get('best_iteration')} "
                 f"(head={hid})"
             ),
-            "lambdarank_truncation_level": int(_ARM_L_RANK_TRUNCATION),
-            "n_estimators": int(_ARM_L_RANK_N_ESTIMATORS),
-            "max_depth": int(_ARM_L_RANK_MAX_DEPTH),
-            "num_leaves": int(_ARM_L_RANK_NUM_LEAVES),
-            "subsample": float(_ARM_L_RANK_SUBSAMPLE),
-            "colsample_bytree": float(_ARM_L_RANK_COLSAMPLE),
-            "l2": float(_ARM_L_RANK_L2),
+            "lambdarank_truncation_level": int(LAMBDARANK_TRUNCATION_LEVEL),
+            "n_estimators": int(LAMBDARANK_N_ESTIMATORS),
+            "max_depth": int(LAMBDARANK_MAX_DEPTH),
+            "num_leaves": int(LAMBDARANK_NUM_LEAVES),
+            "subsample": float(LAMBDARANK_SUBSAMPLE),
+            "colsample_bytree": float(LAMBDARANK_COLSAMPLE),
+            "l2": float(LAMBDARANK_L2),
+            "early_stopping": bool(fit.get("early_stopping")),
+            "best_iteration": fit.get("best_iteration"),
+            "trees_used": fit.get("trees_used"),
+            "bagging_freq": fit.get("bagging_freq"),
             "max_train_cap": int(max_tr),
             "live_aligned": True,
         }
@@ -916,13 +929,17 @@ def _run_arm_l_rank(
             "factor_names": list(names),
             "solver": str(fit.get("solver") or "lambdarank"),
             "z_clip": fit.get("z_clip"),
-            "lambdarank_truncation_level": int(_ARM_L_RANK_TRUNCATION),
-            "n_estimators": int(_ARM_L_RANK_N_ESTIMATORS),
-            "max_depth": int(_ARM_L_RANK_MAX_DEPTH),
-            "num_leaves": int(_ARM_L_RANK_NUM_LEAVES),
-            "subsample": float(_ARM_L_RANK_SUBSAMPLE),
-            "colsample_bytree": float(_ARM_L_RANK_COLSAMPLE),
-            "l2": float(_ARM_L_RANK_L2),
+            "lambdarank_truncation_level": int(LAMBDARANK_TRUNCATION_LEVEL),
+            "n_estimators": int(LAMBDARANK_N_ESTIMATORS),
+            "max_depth": int(LAMBDARANK_MAX_DEPTH),
+            "num_leaves": int(LAMBDARANK_NUM_LEAVES),
+            "subsample": float(LAMBDARANK_SUBSAMPLE),
+            "colsample_bytree": float(LAMBDARANK_COLSAMPLE),
+            "l2": float(LAMBDARANK_L2),
+            "early_stopping": bool(fit.get("early_stopping")),
+            "best_iteration": fit.get("best_iteration"),
+            "trees_used": fit.get("trees_used"),
+            "bagging_freq": fit.get("bagging_freq"),
             "seed": None,
             **span,
         },

@@ -208,7 +208,7 @@ HeadSpec：回归锁 `mse`，排序锁 `lambdarank`（`task_type=rank`；训练�
 
 排序头序列因子列裁 ±`LAMBDARANK_Z_CLIP`（与 Arm·L 同裁剪边界）。Holdout / val 卡片打 NDCG@30（`ndcg_k=30`）。选权看 val NDCG@30：回撤小于 0.01 留较新一轮，差过 0.01 才计入 patience。
 
-Arm·L 排序树：截断 30、120 棵、`max_depth=5`、`num_leaves=32`、`subsample=0.85`、`colsample=0.9`、L2=1。
+Arm·L 排序树：截断 30、100 棵上限、`max_depth=4`、`num_leaves=16`、`subsample=0.75`、`colsample=0.8`、L2=5；`bagging_freq=1` 让 subsample 生效；训练窗内按 NDCG@30 早停。
 
 排序（及回归融合）损失只在训练日反传。每个 epoch 在 val 上打主指标用于选权（回归 MSE、排序 NDCG@30），Holdout 另打一套截面指标只记日志。训练结束后用 **best** 权重再打一次 Holdout。
 
@@ -369,6 +369,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 | 2026-11-19 | oo 因子面板不再覆盖已有 open 立方；缺 τc 列按缺列补日线物化 |
 | 2026-11-19 | 本页离线回测下线，同臂与跨厂都在 `/yhat-bt` |
 | 2026-11-19 | 工厂排序头 truncation 改为 30；Arm·L 树改为 120 棵、深度 5、叶子 32、subsample 0.85、colsample 0.9、L2=1。Holdout 改打 NDCG@30 |
+| 2026-12-09 | Arm·L 排序回到鲁棒默认（100 棵上限、depth4、leaves16、L2=5、subsample0.75）；`fit_lambdarank` 开 `bagging_freq` 与窗内 NDCG 早停 |
 | 2026-11-20 | 训练 batch 上限改为 1024。页面、`harden_fit_params` 和训练入口同一边界 |
 | 2026-11-20 | 四头因子明确读日线物化：oo 222、开盘 τc 218；不读分钟 322 列 |
 | 2026-11-20 | 排序头去掉日 z 保值。损失只留日内减均值后的 LambdaRank，不再写 `rank_value_weight` |

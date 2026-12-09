@@ -2,7 +2,7 @@
 
 训练：LambdaMART（LightGBM ``objective=lambdarank``）；标签为日截面收益稠密名次 ``0..n-1``（高收益 = 高 label）。
 鲁棒默认：``lambdarank_truncation_level`` 盯前 30、截面 z 裁 ±``LAMBDARANK_Z_CLIP``、
-更高 ``min_child`` / L2、略浅树，减轻换池/极端 z 切歪。
+更高 ``min_child`` / L2、略浅树；``bagging_freq`` 让 subsample 生效；窗内 NDCG 早停。
 推理：相对分 → 当日截面 1..n 名次（1=最高）。
 启用研究/执行：落盘 LambdaMART（``backend=auto`` / ``lambdarank`` 同义；``ridge`` 拒）。
 回测 / live 只消费已启用模型，无 backend 开关。
@@ -74,6 +74,8 @@ LAMBDARANK_SUBSAMPLE = 0.75
 LAMBDARANK_COLSAMPLE = 0.8
 LAMBDARANK_MIN_CHILD_SAMPLES = 50
 LAMBDARANK_L2 = 5.0
+# LightGBM 必须 bagging_freq>0 才吃 subsample / bagging_fraction
+LAMBDARANK_BAGGING_FREQ = 1
 
 _MODEL_BASENAME = "oo_rank_model.json"
 _LAST_REPORT_BASENAME = "oo_rank_last_report.json"
@@ -1087,6 +1089,19 @@ def _breadth_columns_all_dead(
     return [name for name, ok in seen.items() if not ok]
 
 
+def _stack_lambdarank_packs(
+    packs: Sequence[Dict[str, Any]],
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """把可用日包装成 LightGBM Dataset 所需的 X / y / group / weight。"""
+    X = np.vstack([p["Z"] for p in packs])
+    y = np.asarray(
+        [lab for p in packs for lab in p["labels"]], dtype=np.int32
+    )
+    group = np.asarray([len(p["labels"]) for p in packs], dtype=np.int32)
+    w = np.concatenate([p["w"] for p in packs])
+    return X, y, group, w
+
+
 def fit_lambdarank(
     days: Sequence[Dict[str, Any]],
     *,
@@ -1105,6 +1120,9 @@ def fit_lambdarank(
     z_clip: float = LAMBDARANK_Z_CLIP,
     sample_weights: Optional[Sequence[float]] = None,
     strict_l2: bool = False,
+    bagging_freq: int = LAMBDARANK_BAGGING_FREQ,
+    early_stopping_rounds: Optional[int] = None,
+    embargo_days: int = 1,
 ) -> Dict[str, Any]:
     """LightGBM LambdaMART：按日截面 group，优化 NDCG。
 
@@ -1115,7 +1133,9 @@ def fit_lambdarank(
     标签为稠密升序名次 ``0..n-1``；头部聚焦靠 ``truncation_level``。
     剩下不足 4 行，或标签只剩一种，跳过该日。NaN 不编成最高名次。
 
-    鲁棒默认：``truncation_level`` 盯前段配对、``z_clip`` 裁极端截面 z、更大叶子 / 更强 L2。
+    鲁棒默认：``truncation_level`` 盯前段配对、``z_clip`` 裁极端截面 z、更大叶子 / 更强 L2；
+    ``bagging_freq>0`` 才让 ``subsample`` 生效。训练日够时在窗内再切时间序 val，
+    按 NDCG@truncation 早停（``early_stopping_rounds=0`` 关闭；``None`` 自动）。
 
     输出与推理共用：
     - ``coefficients``：feature importance (gain)，仅诊断
@@ -1124,6 +1144,7 @@ def fit_lambdarank(
     - ``booster_b64``：LightGBM 模型
     - ``n_dense_labels``：稠密标签个数（``y_max+1``）
     - ``z_clip`` / ``lambdarank_truncation_level``：推理对齐
+    - ``early_stopping`` / ``best_iteration`` / ``internal_valid``：早停审计
 
     拟合固定日截面 Z；``cross_section_zscore=False`` 已下线。
     """
@@ -1132,6 +1153,11 @@ def fit_lambdarank(
     from core.research.feature_standardize import (
         reject_global_zscore,
         stamp_cross_section_zscore,
+    )
+    from core.research.holdout import split_internal_validation
+    from core.research.horizon_lgb import (
+        DEFAULT_EARLY_STOPPING_ROUNDS,
+        lgb_reproducible_train_params,
     )
 
     err_cs = reject_global_zscore(cross_section_zscore)
@@ -1159,10 +1185,7 @@ def fit_lambdarank(
             "error": "截面列全是 NaN，z 会写成 0，拒绝训练：" + ", ".join(dead),
             "dead_columns": dead,
         }
-    X_blocks: List[np.ndarray] = []
-    y_blocks: List[List[int]] = []
-    group_sizes: List[int] = []
-    w_blocks: List[np.ndarray] = []
+    packs: List[Dict[str, Any]] = []
     n_rank_rows_dropped = 0
     _day_w_iter = iter(sample_weights) if sample_weights is not None else None
     for day in days:
@@ -1187,19 +1210,24 @@ def fit_lambdarank(
         labels = _rank_labels(ys)
         if len(set(labels)) < 2:
             continue  # 单 group 全同 label 学不出排序
-        X_blocks.append(Z)
-        y_blocks.append(labels)
-        group_sizes.append(len(ys))
         if _day_w_iter is not None:
             try:
                 _dw = next(_day_w_iter)
             except StopIteration:
                 _dw = 1.0
             _dw = 1.0 if not np.isfinite(float(_dw)) or float(_dw) <= 0 else float(_dw)
-            w_blocks.append(np.full(len(ys), _dw, dtype=np.float64))
+            w_day = np.full(len(ys), _dw, dtype=np.float64)
         else:
-            w_blocks.append(np.ones(len(ys), dtype=np.float64))
-    n_groups = len(group_sizes)
+            w_day = np.ones(len(ys), dtype=np.float64)
+        packs.append(
+            {
+                "date": str(day.get("date") or "")[:10],
+                "Z": Z,
+                "labels": labels,
+                "w": w_day,
+            }
+        )
+    n_groups = len(packs)
     if n_groups < 5:
         return {
             "success": False,
@@ -1208,13 +1236,40 @@ def fit_lambdarank(
             "n_groups": n_groups,
             "n_rank_rows_dropped": n_rank_rows_dropped,
         }
-    X = np.vstack(X_blocks)
-    del X_blocks
-    y = np.asarray([lab for block in y_blocks for lab in block], dtype=np.int32)
-    del y_blocks
-    group = np.asarray(group_sizes, dtype=np.int32)
-    w_all = np.concatenate(w_blocks)
-    del w_blocks
+
+    # 早停：None=自动；0=关；>0=patience。窗内时间序 val，不碰 Holdout。
+    valid_meta: Dict[str, Any] = {"enabled": False}
+    try:
+        es_req = early_stopping_rounds
+        if es_req is None:
+            es_rounds = int(DEFAULT_EARLY_STOPPING_ROUNDS)
+            want_es = True
+        else:
+            es_rounds = int(es_req)
+            want_es = es_rounds > 0
+    except (TypeError, ValueError):
+        es_rounds = int(DEFAULT_EARLY_STOPPING_ROUNDS)
+        want_es = True
+    packs_tr = packs
+    packs_va: List[Dict[str, Any]] = []
+    if want_es and es_rounds > 0:
+        day_dates = [str(p.get("date") or "")[:10] for p in packs]
+        tr_mask, va_mask, valid_meta = split_internal_validation(
+            day_dates,
+            embargo_days=max(0, int(embargo_days)),
+        )
+        if valid_meta.get("enabled"):
+            packs_tr = [p for p, ok in zip(packs, tr_mask) if ok]
+            packs_va = [p for p, ok in zip(packs, va_mask) if ok]
+            if len(packs_tr) < 5 or len(packs_va) < 1:
+                packs_tr = packs
+                packs_va = []
+                valid_meta = {"enabled": False, "fallback": "groups_after_split"}
+        else:
+            packs_tr = packs
+            packs_va = []
+
+    X, y, group, w_all = _stack_lambdarank_packs(packs_tr)
     if X.shape[0] != y.shape[0] or X.shape[0] != int(group.sum()):
         return {
             "success": False,
@@ -1222,11 +1277,19 @@ def fit_lambdarank(
             "n_rank_rows_dropped": n_rank_rows_dropped,
         }
     lam = max(0.0, float(l2))
-    # label_gain 须覆盖全部 label。稠密线性 0..y_max；默认指数表只有 31 项，日池>31 会崩。
+    # label_gain 须覆盖全部 label（含 val）；稠密线性 0..y_max。
     y_max = int(y.max()) if y.size else 0
+    if packs_va:
+        y_va_peek = [lab for p in packs_va for lab in p["labels"]]
+        if y_va_peek:
+            y_max = max(y_max, int(max(y_va_peek)))
     n_labels = y_max + 1
     label_gain = [float(i) for i in range(n_labels)]
-    from core.research.horizon_lgb import lgb_reproducible_train_params
+    sub_f = min(1.0, max(0.4, float(subsample)))
+    try:
+        bag_f = max(0, int(bagging_freq))
+    except (TypeError, ValueError):
+        bag_f = int(LAMBDARANK_BAGGING_FREQ)
 
     params: Dict[str, Any] = {
         "objective": "lambdarank",
@@ -1235,7 +1298,7 @@ def fit_lambdarank(
         "max_depth": max(1, int(max_depth)),
         "num_leaves": int(num_leaves),
         "learning_rate": float(learning_rate),
-        "subsample": min(1.0, max(0.4, float(subsample))),
+        "subsample": sub_f,
         "colsample_bytree": min(1.0, max(0.4, float(colsample_bytree))),
         "min_data_in_leaf": int(min_child_samples),
         "lambda_l2": lam,
@@ -1246,22 +1309,55 @@ def fit_lambdarank(
     }
     if trunc > 0:
         params["lambdarank_truncation_level"] = int(trunc)
+        params["eval_at"] = [int(trunc)]
+    # subsample 只有 bagging_freq>0 才生效
+    if sub_f < 1.0 and bag_f > 0:
+        params["bagging_freq"] = int(bag_f)
+    use_es = bool(packs_va) and es_rounds > 0
     try:
-        # 原生 lgb.train（不依赖 sklearn），objective=lambdarank
         dtrain = lgb.Dataset(X, label=y, group=group, weight=w_all)
         del X
+        train_kw: Dict[str, Any] = {}
+        if use_es:
+            Xv, yv, gv, wv = _stack_lambdarank_packs(packs_va)
+            dvalid = lgb.Dataset(
+                Xv, label=yv, group=gv, weight=wv, reference=dtrain
+            )
+            del Xv
+            train_kw["valid_sets"] = [dvalid]
+            train_kw["valid_names"] = ["valid"]
+            train_kw["callbacks"] = [
+                lgb.early_stopping(int(es_rounds), verbose=False)
+            ]
         booster = lgb.train(
             params,
             dtrain,
             num_boost_round=max(1, int(n_estimators)),
+            **train_kw,
         )
         del dtrain
+        best_iter = int(getattr(booster, "best_iteration", 0) or 0)
+        if use_es:
+            total_rounds = int(
+                getattr(booster, "current_iteration", lambda: 0)() or 0
+            )
+            if 0 < best_iter < total_rounds:
+                # 物理截断到最优迭代，save/load 后推理同树数
+                booster = lgb.Booster(
+                    model_str=booster.model_to_string(num_iteration=best_iter)
+                )
     except Exception as exc:  # noqa: BLE001
         return {
             "success": False,
             "error": f"lightgbm_fit_failed: {exc}",
             "n_rank_rows_dropped": n_rank_rows_dropped,
         }
+    try:
+        trees_used = int(booster.num_trees())
+    except Exception:  # noqa: BLE001
+        trees_used = int(best_iter or n_estimators)
+    if best_iter <= 0:
+        best_iter = int(trees_used)
     # 序列化：lgb.Booster.save_model 只接受文件路径，用临时文件中转
     import tempfile
 
@@ -1303,13 +1399,19 @@ def fit_lambdarank(
         "booster_b64": booster_b64,
         "l2": lam,
         "sample_count": int(y.shape[0]),
-        "n_groups": n_groups,
+        "n_groups": int(n_groups),
+        "n_groups_train": int(len(packs_tr)),
         "n_rank_rows_dropped": n_rank_rows_dropped,
         "n_dense_labels": int(n_labels),
         "z_clip": float(z_clip_f),
         "lambdarank_truncation_level": int(trunc) if trunc > 0 else 0,
         "min_data_in_leaf": int(min_child_samples),
-        "num_boost_round": max(1, int(n_estimators)),
+        "num_boost_round": int(trees_used),
+        "bagging_freq": int(bag_f) if sub_f < 1.0 and bag_f > 0 else 0,
+        "early_stopping": bool(use_es),
+        "best_iteration": int(best_iter),
+        "trees_used": int(trees_used),
+        "internal_valid": dict(valid_meta),
     }
     stamp_cross_section_zscore(out)
     return out
@@ -2485,6 +2587,7 @@ def fit_oo_rank_report(
         lgb_kw["cross_section_zscore"] = True
         lgb_kw["train_codes"] = train_allow
     _prog(0, 1, f"ŷ_oo_rank LambdaMART · 训 {len(days_tr)} 日…")
+    lgb_kw.setdefault("embargo_days", max(1, int(horizon_days or 1)))
     fit_tr = fit_lambdarank(
         days_tr,
         feature_names=feat_names,
@@ -2698,6 +2801,7 @@ __all__ = [
     "LAMBDARANK_TRUNCATION_LEVEL",
     "LAMBDARANK_Z_CLIP",
     "LAMBDARANK_L2",
+    "LAMBDARANK_BAGGING_FREQ",
     "LAMBDARANK_MIN_CHILD_SAMPLES",
     "SCHEMA",
     "TASK",

@@ -85,16 +85,40 @@ class TestOoRankLightgbmLambda(unittest.TestCase):
                 learning_rate=0.08,
                 subsample=1.0,
                 min_child_samples=2,
+                early_stopping_rounds=0,
             )
         self.assertTrue(fit.get("success"), fit.get("error"))
         self.assertEqual(fit.get("solver"), "lambdarank")
         self.assertIn("booster_b64", fit)
         self.assertTrue(fit.get("booster_b64"))
+        self.assertFalse(fit.get("early_stopping"))
+        self.assertEqual(fit.get("bagging_freq"), 0)
         # coefficients 为 feature importance
         coefs = fit.get("coefficients") or {}
         self.assertIn("mom3", coefs)
         active = fit.get("active_features") or []
         self.assertIn("mom3", active)
+
+    def test_fit_enables_bagging_and_early_stop(self):
+        from core.research.oo_rank_lambdarank import fit_lambdarank
+
+        # ≥15 日才够 split_internal_validation 切出 val
+        days = _synth_days(40, 16, seed=9)
+        with _patch_rank_l2_as_batch():
+            fit = fit_lambdarank(
+                days,
+                n_estimators=80,
+                max_depth=3,
+                learning_rate=0.08,
+                subsample=0.75,
+                min_child_samples=2,
+                bagging_freq=1,
+            )
+        self.assertTrue(fit.get("success"), fit.get("error"))
+        self.assertEqual(fit.get("bagging_freq"), 1)
+        self.assertTrue(fit.get("early_stopping"), fit.get("internal_valid"))
+        self.assertGreaterEqual(int(fit.get("best_iteration") or 0), 1)
+        self.assertLessEqual(int(fit.get("trees_used") or 0), 80)
 
     def test_fit_refuses_all_nan_theme_column(self):
         from core.research.oo_rank_lambdarank import fit_lambdarank
@@ -110,8 +134,9 @@ class TestOoRankLightgbmLambda(unittest.TestCase):
         self.assertIn("z_τc_theme_day", str(fit.get("error")))
 
     def test_predict_round_trip(self):
-        """训练后 predict_oo_rank_from_features 对高/低 mom3 的排序方向正确。"""
+        """训练后同日截面上高 mom3 得分应高于低 mom3。"""
         from core.research.oo_rank_lambdarank import (
+            _predict_oo_rank_matrix,
             fit_lambdarank,
         )
 
@@ -124,37 +149,14 @@ class TestOoRankLightgbmLambda(unittest.TestCase):
                 learning_rate=0.08,
                 subsample=1.0,
                 min_child_samples=2,
+                early_stopping_rounds=0,
             )
-        self.assertTrue(fit.get("success"), fit.get("error"))
-        from core.research.oo_rank_lambdarank import apply_oo_rank_scores
-
-        ranked = apply_oo_rank_scores(
-            [
-                {
-                    "stock_code": "hi",
-                    "sub_scores": {
-                        "mom3": 80.0,
-                        "volume_ratio": 70.0,
-                        "vol_penalty_score": 30.0,
-                    },
-                },
-                {
-                    "stock_code": "lo",
-                    "sub_scores": {
-                        "mom3": 20.0,
-                        "volume_ratio": 40.0,
-                        "vol_penalty_score": 60.0,
-                    },
-                },
-            ],
-            fit=fit,
-            assign_day_ranks=False,
-        )
-        hi = ranked[0].get("y_oo_rank")
-        lo = ranked[1].get("y_oo_rank")
-        self.assertIsNotNone(hi)
-        self.assertIsNotNone(lo)
-        self.assertGreater(float(hi), float(lo))
+            self.assertTrue(fit.get("success"), fit.get("error"))
+            day = days[-1]
+            scored = _predict_oo_rank_matrix(fit, day)
+        self.assertEqual(len(scored), len(day.get("ys") or []))
+        # _synth_days：codes 按 i 升序，mom3 随 i 升 → 末名应高于首名
+        self.assertGreater(float(scored[-1]), float(scored[0]))
 
     def test_predict_handles_missing_features(self):
         """缺特征时按 z=0 填补，不返回 None。"""
