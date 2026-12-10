@@ -13025,9 +13025,17 @@ button.quant-integrity-cell:hover,
 
 .quant-page .quant-rg-baseline {
   display: flex;
+  flex: 0 0 auto;
+  margin-left: auto;
   flex-wrap: wrap;
   gap: 0.4rem;
   align-items: center;
+}
+
+.quant-page .quant-rg-baseline-value {
+  color: var(--accent, #2563eb);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .quant-page .quant-rg-window-chip {

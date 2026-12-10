@@ -762,12 +762,12 @@ export function installRollGateUi(q) {
     const nStocks = Number(base.n_stocks) || 0;
     const chips = [
       '<span class="quant-rg-window-chip">沪深300 等权基线</span>',
-      `<span class="quant-rg-window-chip">胜率 ${Number(dayPct).toFixed(1)}%${
-        nDays ? ` · ${upDays}/${nDays} 日` : ""
-      }</span>`,
-      `<span class="quant-rg-window-chip">个股上涨 ${escapeHtml(upTxt)}${
-        nStocks ? ` · ${hits}/${nStocks}` : ""
-      }</span>`,
+      `<span class="quant-rg-window-chip">胜率 <span class="quant-rg-baseline-value">${Number(
+        dayPct
+      ).toFixed(1)}%</span>${nDays ? ` · ${upDays}/${nDays} 日` : ""}</span>`,
+      `<span class="quant-rg-window-chip">个股上涨 <span class="quant-rg-baseline-value">${escapeHtml(
+        upTxt
+      )}</span>${nStocks ? ` · ${hits}/${nStocks}` : ""}</span>`,
     ];
     baselineEl.hidden = false;
     baselineEl.innerHTML = chips.join("");
