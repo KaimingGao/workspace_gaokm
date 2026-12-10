@@ -20,6 +20,7 @@ export function installRollGateUi(q) {
   const btn = document.getElementById("quant-rg-run");
   const progressEl = document.getElementById("quant-rg-progress");
   const windowEl = document.getElementById("quant-rg-window");
+  const baselineEl = document.getElementById("quant-rg-baseline");
   const armsBadgeEl = document.getElementById("quant-rg-arms-badge");
   const foldChart = document.getElementById("quant-rg-fold-chart");
   const foldBlock = foldChart && foldChart.closest(".quant-rg-fold-block");
@@ -740,6 +741,40 @@ export function installRollGateUi(q) {
       .join("");
   }
 
+  /** 沪深300 全池等权 open→open 基线：胜率 + 个股上涨比例（Holdout 参考）。 */
+  function paintBaseline(doc) {
+    if (!baselineEl) return;
+    const base = doc && doc.summary ? doc.summary.baseline : null;
+    const dayPct = base && base.up_day_pct;
+    if (dayPct == null || !Number.isFinite(Number(dayPct))) {
+      baselineEl.hidden = true;
+      baselineEl.innerHTML = "";
+      return;
+    }
+    const upDays = Number(base.up_days) || 0;
+    const nDays = Number(base.n_days) || 0;
+    const upPct = base.up_stock_pct;
+    const upTxt =
+      upPct == null || !Number.isFinite(Number(upPct))
+        ? "—"
+        : `${Number(upPct).toFixed(1)}%`;
+    const hits = Number(base.up_stocks) || 0;
+    const nStocks = Number(base.n_stocks) || 0;
+    const chips = [
+      '<span class="quant-rg-window-chip">沪深300 等权基线</span>',
+      `<span class="quant-rg-window-chip">胜率 ${Number(dayPct).toFixed(1)}%${
+        nDays ? ` · ${upDays}/${nDays} 日` : ""
+      }</span>`,
+      `<span class="quant-rg-window-chip">个股上涨 ${escapeHtml(upTxt)}${
+        nStocks ? ` · ${hits}/${nStocks}` : ""
+      }</span>`,
+    ];
+    baselineEl.hidden = false;
+    baselineEl.innerHTML = chips.join("");
+    baselineEl.title =
+      "全池等权 open→open：胜率 = 等权组合上涨的交易日占比（对标有仓胜率）；个股上涨 = 正收益股票日 / 全部股票日（对标按笔命中率）";
+  }
+
   function paintKpis(doc) {
     const sum = doc && doc.summary ? doc.summary : null;
     for (const head of KPI_HEADS) {
@@ -767,6 +802,7 @@ export function installRollGateUi(q) {
       );
     }
     paintWindow(doc);
+    paintBaseline(doc);
     paintArmsBadge(doc);
   }
 

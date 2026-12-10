@@ -13023,6 +13023,13 @@ button.quant-integrity-cell:hover,
   align-items: center;
 }
 
+.quant-page .quant-rg-baseline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
 .quant-page .quant-rg-window-chip {
   font-size: var(--sys-fs-micro);
   font-variant-numeric: tabular-nums;

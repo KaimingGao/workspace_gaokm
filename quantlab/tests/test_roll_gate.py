@@ -247,6 +247,57 @@ class TestRollGateHardening(unittest.TestCase):
             self.assertEqual(prepare.call_args.kwargs["params"]["arms"], arms)
             self.assertIsNot(prepare.call_args.kwargs["params"]["arms"], arms)
 
+    def test_baseline_stats_compounds_and_counts_up_stocks(self):
+        from core.research.roll_gate import _baseline_from_day, _baseline_stats
+
+        day = {"ys": [1.0, -0.5, 0.0, float("nan"), float("inf")]}
+        self.assertEqual(
+            _baseline_from_day(day),
+            {"ew": (1.0 - 0.5 + 0.0) / 3, "up": 1, "n": 3},
+        )
+        self.assertIsNone(_baseline_from_day({"ys": []}))
+        out = _baseline_stats(
+            [
+                {"ew": 1.0, "up": 7, "n": 10},
+                {"ew": -0.5, "up": 4, "n": 10},
+            ]
+        )
+        # 胜率 = 等权组合上涨的交易日占比；上涨比例 = 正收益股票日占比
+        self.assertEqual(out["n_days"], 2)
+        self.assertEqual(out["up_days"], 1)
+        self.assertEqual(out["up_day_pct"], 50.0)
+        self.assertEqual(out["up_stocks"], 11)
+        self.assertEqual(out["n_stocks"], 20)
+        self.assertEqual(out["up_stock_pct"], 55.0)
+        self.assertEqual(
+            _baseline_stats([]),
+            {
+                "n_days": 0,
+                "up_days": 0,
+                "up_day_pct": None,
+                "up_stocks": 0,
+                "n_stocks": 0,
+                "up_stock_pct": None,
+            },
+        )
+
+    def test_sum_baseline_adds_up_days_and_stocks(self):
+        from core.research.roll_gate import _sum_baseline
+
+        out = _sum_baseline(
+            [
+                {"baseline": {"n_days": 2, "up_days": 1, "up_stocks": 3, "n_stocks": 10}},
+                {"fold": 2},  # 失败折无 baseline，跳过
+                {"baseline": {"n_days": 2, "up_days": 2, "up_stocks": 4, "n_stocks": 10}},
+            ]
+        )
+        self.assertEqual(out["n_days"], 4)
+        self.assertEqual(out["up_days"], 3)
+        self.assertEqual(out["up_day_pct"], 75.0)
+        self.assertEqual(out["up_stocks"], 7)
+        self.assertEqual(out["n_stocks"], 20)
+        self.assertEqual(out["up_stock_pct"], 35.0)
+
     def test_arm_stats_skips_nonfinite_labels(self):
         from core.research.roll_gate import _arm_stats
 
@@ -454,6 +505,15 @@ class TestRollGateHardening(unittest.TestCase):
         for head in ("oo", "tc", "oo_rank", "tc_rank"):
             self.assertIn(head, out["folds"][0])
             self.assertIn(head, out["summary"])
+        # 沪深300 全池等权 open→open 基线随折落盘并汇总
+        baseline = out["folds"][0]["baseline"]
+        self.assertEqual(baseline["n_days"], 1)
+        self.assertEqual(baseline["up_days"], 1)
+        self.assertEqual(baseline["up_day_pct"], 100.0)
+        self.assertEqual(baseline["up_stock_pct"], 100.0)
+        self.assertEqual(baseline["n_stocks"], len(codes))
+        self.assertIn("baseline", out["summary"])
+        self.assertEqual(out["summary"]["baseline"]["n_stocks"], len(codes))
 
     def test_head_top_n_hardcoded(self):
         from core.research.roll_gate import (

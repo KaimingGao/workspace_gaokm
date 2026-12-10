@@ -992,6 +992,79 @@ def _arm_stats(day_rows: Sequence[dict]) -> Dict[str, Any]:
     }
 
 
+def _baseline_from_day(day: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """单日全池等权 open→open 收益与上涨股票数；无有效标签返回 ``None``。"""
+    ew_sum = 0.0
+    up = n = 0
+    for v in day.get("ys") or []:
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if fv != fv or abs(fv) == float("inf"):
+            continue
+        ew_sum += fv
+        n += 1
+        if fv > 1e-12:
+            up += 1
+    if not n:
+        return None
+    return {"ew": ew_sum / n, "up": up, "n": n}
+
+
+def _baseline_stats(day_rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """沪深300 全池等权 open→open 基线（Holdout 参考）。
+
+    日行 ``{ew: 全池当日等权收益(%), up: 正收益股票数, n: 有效股票数}``；
+    胜率 = 等权组合上涨的交易日占比（对标策略有仓胜率）；
+    上涨比例 = 正收益股票日 / 全部股票日（对标策略按笔命中率）。
+    """
+    up_days = up = n = n_days = 0
+    for row in day_rows:
+        try:
+            ew = float(row.get("ew"))
+            n_d = int(row.get("n") or 0)
+            up_d = int(row.get("up") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ew != ew or abs(ew) == float("inf") or n_d <= 0:
+            continue
+        if ew > 1e-12:
+            up_days += 1
+        up += up_d
+        n += n_d
+        n_days += 1
+    return {
+        "n_days": n_days,
+        "up_days": up_days,
+        "up_day_pct": round(100.0 * up_days / n_days, 2) if n_days else None,
+        "up_stocks": up,
+        "n_stocks": n,
+        "up_stock_pct": round(100.0 * up / n, 2) if n else None,
+    }
+
+
+def _sum_baseline(folds: Sequence[dict]) -> Dict[str, Any]:
+    """跨折汇总基线：上涨交易日与上涨股票日直接相加。"""
+    up_days = up = n = n_days = 0
+    for fold in folds:
+        base = fold.get("baseline") if isinstance(fold.get("baseline"), dict) else {}
+        if not int(base.get("n_days") or 0):
+            continue
+        up_days += int(base.get("up_days") or 0)
+        up += int(base.get("up_stocks") or 0)
+        n += int(base.get("n_stocks") or 0)
+        n_days += int(base.get("n_days") or 0)
+    return {
+        "n_days": n_days,
+        "up_days": up_days,
+        "up_day_pct": round(100.0 * up_days / n_days, 2) if n_days else None,
+        "up_stocks": up,
+        "n_stocks": n,
+        "up_stock_pct": round(100.0 * up / n, 2) if n else None,
+    }
+
+
 def _sum_arm(folds: Sequence[dict], key: str) -> Dict[str, Any]:
     hits = n = empty = total_days = 0
     pick_hits = pick_n = 0
@@ -1314,10 +1387,14 @@ def _run_roll_gate(
         oo_rank_day_rows: List[dict] = []
         tc_day_rows: List[dict] = []
         tc_rank_day_rows: List[dict] = []
+        baseline_days: List[dict] = []
         for date in seg:
             od = oo_by.get(date)
             td = tc_fold_by.get(date)
             base = {"date": date, "fold": fi + 1}
+            bl = _baseline_from_day(od) if od is not None else None
+            if bl:
+                baseline_days.append(bl)
             if od is None:
                 oo_day_rows.append({**base, "empty": True, "reason": "no_day"})
                 oo_rank_day_rows.append({**base, "empty": True, "reason": "no_day"})
@@ -1381,6 +1458,7 @@ def _run_roll_gate(
             "tc": _arm_stats(tc_day_rows),
             "oo_rank": _arm_stats(oo_rank_day_rows),
             "tc_rank": _arm_stats(tc_rank_day_rows),
+            "baseline": _baseline_stats(baseline_days),
         }
         fold_rows.append(fold_pack)
         partial: Dict[str, Any] = {
@@ -1400,6 +1478,7 @@ def _run_roll_gate(
                 "tc": _sum_arm(fold_rows, "tc"),
                 "oo_rank": _sum_arm(fold_rows, "oo_rank"),
                 "tc_rank": _sum_arm(fold_rows, "tc_rank"),
+                "baseline": _sum_baseline(fold_rows),
             },
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -1433,6 +1512,7 @@ def _run_roll_gate(
                 "tc": _sum_arm(fold_rows, "tc"),
                 "oo_rank": _sum_arm(fold_rows, "oo_rank"),
                 "tc_rank": _sum_arm(fold_rows, "tc_rank"),
+                "baseline": _sum_baseline(fold_rows),
             },
         }
         if run_id:
@@ -1450,6 +1530,7 @@ def _run_roll_gate(
         "tc": _sum_arm(fold_rows, "tc"),
         "oo_rank": _sum_arm(fold_rows, "oo_rank"),
         "tc_rank": _sum_arm(fold_rows, "tc_rank"),
+        "baseline": _sum_baseline(fold_rows),
     }
     doc: Dict[str, Any] = {
         "success": True,
