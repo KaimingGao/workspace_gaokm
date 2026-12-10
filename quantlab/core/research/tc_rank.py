@@ -27,7 +27,7 @@ SCHEMA = "tc_rank_v1"
 TASK = "tc_rank"
 DEFAULT_MIN_NAMES = 8
 DEFAULT_TOPK_TRACK = 10
-DEFAULT_NDCG_K = 10
+DEFAULT_NDCG_K = 30
 DEFAULT_HOLDOUT_TRADING_DAYS_TC_RANK = 20
 
 _MODEL_BASENAME = "tc_rank_model.json"
@@ -500,6 +500,7 @@ def fit_tc_rank_report(
         "note": (
             "ŷ_τc_rank=LambdaMART；只训 Holdout 前一套；"
             "前缀与 ŷ_τc 同组（默认 09:30）；"
+            "theme 仅特征列、不打样本权；"
             "启用研究→研究槽；启用执行=研究槽晋级；"
             "OOS 主看 Gate lift；IC / ICIR 仅对照；"
             "不进 y_oo_fuse；进合成 rank_score（买序/阈值）"
@@ -529,8 +530,10 @@ def persist_tc_rank_model(
         select_fit_return_model,
         stamp_live_suite_doc,
     )
+    from core.research.horizon_lgb import MIN_USABLE_LGB_TREES
     from core.research.oo_rank_lambdarank import (
         _backend_pack_from_report,
+        _oo_rank_model_collapsed,
         _oo_rank_model_valid,
         _oo_rank_use_booster,
         _scrub_rank_label_meta,
@@ -563,6 +566,14 @@ def persist_tc_rank_model(
             model = select_fit_return_model(view)
             if not isinstance(model, dict) or not _oo_rank_use_booster(model):
                 return {"success": False, "error": "全样本报告缺少可用 LambdaMART 包"}
+            if _oo_rank_model_collapsed(model):
+                return {
+                    "success": False,
+                    "error": (
+                        f"best_iteration_collapsed（best_iter < {MIN_USABLE_LGB_TREES}）；"
+                        "请重训后再启用"
+                    ),
+                }
             model = _scrub_rank_label_meta(dict(model))
             model["model_role"] = MODEL_ROLE_LIVE
             model["backend"] = backend
@@ -634,6 +645,19 @@ def persist_tc_rank_model(
             return out_fs
         if err:
             return err
+        research_rm = (
+            research_doc.get("return_model")
+            if isinstance(research_doc.get("return_model"), dict)
+            else None
+        )
+        if _oo_rank_model_collapsed(research_rm):
+            return {
+                "success": False,
+                "error": (
+                    f"研究槽 best_iteration_collapsed（best_iter < {MIN_USABLE_LGB_TREES}）；"
+                    "请重训并重新启用研究后再晋级"
+                ),
+            }
         doc = stamp_live_suite_doc(
             research_doc, note=note or "tc_rank research → live promote"
         )
@@ -688,6 +712,14 @@ def persist_tc_rank_model(
             "error": (
                 "lambdarank pack missing（请先拟合再启用；"
                 "旧 Ridge 草稿不可晋级为 LambdaMART）"
+            ),
+        }
+    if _oo_rank_model_collapsed(model):
+        return {
+            "success": False,
+            "error": (
+                f"best_iteration_collapsed（best_iter < {MIN_USABLE_LGB_TREES}）；"
+                "请重训后再启用"
             ),
         }
     if not _oo_rank_model_valid(model):

@@ -208,7 +208,9 @@ HeadSpec：回归锁 `mse`，排序锁 `lambdarank`（`task_type=rank`；训练�
 
 排序头序列因子列裁 ±`LAMBDARANK_Z_CLIP`（与 Arm·L 同裁剪边界）。Holdout / val 卡片打 NDCG@30（`ndcg_k=30`）。选权看 val NDCG@30：回撤小于 0.01 留较新一轮，差过 0.01 才计入 patience。
 
-Arm·L 排序树：截断 30、100 棵上限、`max_depth=4`、`num_leaves=16`、`subsample=0.75`、`colsample=0.8`、L2=5；`bagging_freq=1` 让 subsample 生效；训练窗内按 NDCG@30 早停。
+Arm·L 排序树：截断 30、300 棵上限、`max_depth=5`、`num_leaves=31`、`lr=0.02`、`subsample=0.75`、`colsample=0.8`、L2=2；`bagging_freq=1` 让 subsample 生效；窗内 NDCG@30 早停（patience=100，**valid 等权**），物理截断到最佳树数。`best_iter < 8` 标 `best_iteration_collapsed`（仍评估）。τc **回归**按票主题×1.5；τc_rank **只用** `z_τc_theme_day` 特征、不打样本权。
+
+Arm·L 回归树（`RETURN_LGB`）：与排序对齐 trees 上限 300 / depth5 / leaves31 / `bagging_freq=1` / 早停 patience=100；仍保留更强正则 L1=20、L2=50、`subsample=0.85`（回归要压连续值，不跟排序 L2=2）。
 
 排序（及回归融合）损失只在训练日反传。每个 epoch 在 val 上打主指标用于选权（回归 MSE、排序 NDCG@30），Holdout 另打一套截面指标只记日志。训练结束后用 **best** 权重再打一次 Holdout。
 
@@ -257,8 +259,8 @@ Holdout 始终写 `hard_gate_vs_arm_L.T`；L 或 T 失败也写 `pass=false` + r
 
 须同时满足：
 
-1. 序列档是 full：`seq_feat_set=seq_full`。旧草稿没有这一项时，仍看 `full_aoo` / `full_atc`
-2. `eval_shared`（共享键 + 两侧 OOS + 同 `eval_start`）
+1. 因子宽：Arm·T / LT 写了 `seq_feat_set` 时须 `seq_full`；旧草稿没有这一项时看 `full_aoo` / `full_atc`。Arm·L / Arm·R 不训序列，忽略残留 `seq_feat_set`，只看 `full_aoo` / `full_atc`（L harden 会丢掉 `seq_*`）
+2. `eval_shared`（共享键 + 两侧 OOS + 同 `eval_start`；单臂 L/R 有 OOS 即算共享）
 
 采样率已下线，训练固定全样本，不再作为对照条件。
 
@@ -370,6 +372,15 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 | 2026-11-19 | 本页离线回测下线，同臂与跨厂都在 `/yhat-bt` |
 | 2026-11-19 | 工厂排序头 truncation 改为 30；Arm·L 树改为 120 棵、深度 5、叶子 32、subsample 0.85、colsample 0.9、L2=1。Holdout 改打 NDCG@30 |
 | 2026-12-09 | Arm·L 排序回到鲁棒默认（100 棵上限、depth4、leaves16、L2=5、subsample0.75）；`fit_lambdarank` 开 `bagging_freq` 与窗内 NDCG 早停 |
+| 2026-12-10 | Arm·L 排序终态：trees 上限 300、depth5/leaves31、L2=2、bagging_freq=1、NDCG 早停 patience=100；拟合日志打印 trees_cap / best_iter / bagging / early_stop |
+| 2026-12-10 | Arm·L 回归对齐排序骨架：`RETURN_LGB` trees=300、bagging_freq=1、早停 patience=100；L1/L2 仍 20/50 |
+| 2026-12-10 | Arm·L 排序 NDCG@10 / 长 val / 全窗重训实验导致 best_iteration 过小与历史回测退化，已回退为 NDCG@30、20 日 val、最佳树数截断；树参数与 truncation=30 不变 |
+| 2026-12-10 | Arm·L 审计扫尾：L/R parity 忽略残留 `seq_core`；`best_iteration_collapsed`；日志打印实 threads；排序 `lr` 0.05→0.02 |
+| 2026-12-10 | theme 按票权重下沉 `tau_theme`（仅 τc **回归** / roll_gate LGB）；修路过「日 max」整日抬权；OOS `DEFAULT_NDCG_K`/API/UI=30 |
+| 2026-12-10 | τc_rank **不**打 theme 样本权（特征保留）；早停 valid 等权。对照：theme 抬权≈32 → 去权≈84；同参 oo_rank≈197 |
+| 2026-12-10 | 扫尾：删 rank 侧 `stamp_theme`/`theme_scope` 死字段；审计 canvas 收口；changelog 与终态对齐 |
+| 2026-12-10 | P1：回归 stump 读顶层 `best_iteration`；LGB/排序打 `best_iteration_collapsed`；collapsed 拒晋级；回归早停 valid 等权；LambdaMART `None` patience=100 |
+| 2026-12-10 | 排序验证试过 trees 120 / 关 bagging / 关早停，已改回 300 + bagging + NDCG 早停；扫尾去掉验证文案残留 |
 | 2026-11-20 | 训练 batch 上限改为 1024。页面、`harden_fit_params` 和训练入口同一边界 |
 | 2026-11-20 | 四头因子明确读日线物化：oo 222、开盘 τc 218；不读分钟 322 列 |
 | 2026-11-20 | 排序头去掉日 z 保值。损失只留日内减均值后的 LambdaRank，不再写 `rank_value_weight` |

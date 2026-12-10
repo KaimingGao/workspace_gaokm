@@ -113,8 +113,8 @@ def fit_tc_lgb_matrix(
         stamp_cross_section_zscore,
     )
     from core.research.horizon_lgb import (
-        DEFAULT_EARLY_STOPPING_ROUNDS,
         HORIZON_LGB,
+        RETURN_EARLY_STOPPING_ROUNDS,
         RETURN_LGB,
         _fit_lightgbm,
         _gain_from_booster,
@@ -239,23 +239,37 @@ def fit_tc_lgb_matrix(
         hyper.update({k: v for k, v in extra_params.items() if k in hyper or k in (
             "min_data_in_leaf", "max_depth", "num_leaves", "lambda_l1", "lambda_l2",
             "learning_rate", "subsample", "colsample_bytree", "n_estimators",
+            "bagging_freq", "early_stopping_rounds",
         )})
     stamp_cross_section_zscore(hyper)
     y_all = np.asarray(y_c, dtype=np.float64)
     x_fit, y_fit, w_fit = x_z, y_all, w
     fit_kwargs: Dict[str, Any] = {}
     n_trees = int(hyper["n_estimators"])
+    try:
+        es_rounds = int(hyper.get("early_stopping_rounds", RETURN_EARLY_STOPPING_ROUNDS))
+    except (TypeError, ValueError):
+        es_rounds = int(RETURN_EARLY_STOPPING_ROUNDS)
+    try:
+        bag_freq = int(hyper.get("bagging_freq", 0) or 0)
+    except (TypeError, ValueError):
+        bag_freq = 0
     if valid_mask is not None:
         tr = ~valid_mask
         x_fit = np.ascontiguousarray(x_z[tr])
         y_fit = y_all[tr]
         w_fit = w[tr]
+        # 早停看部署口径：valid 等权；theme 样本权只留在 train。
+        n_va = int(np.count_nonzero(valid_mask))
         fit_kwargs = {
             "valid_x": np.ascontiguousarray(x_z[valid_mask]),
             "valid_y": y_all[valid_mask],
-            "valid_w": w[valid_mask],
-            "early_stopping_rounds": int(DEFAULT_EARLY_STOPPING_ROUNDS),
+            "valid_w": np.ones(n_va, dtype=np.float64),
+            "early_stopping_rounds": int(es_rounds),
         }
+        if isinstance(valid_meta, dict):
+            valid_meta = dict(valid_meta)
+            valid_meta["eval_weights"] = "uniform"
         if not explicit_min_data:
             hyper["min_data_in_leaf"] = clamp_min_data_in_leaf(
                 hyper["min_data_in_leaf"], int(x_fit.shape[0])
@@ -284,6 +298,7 @@ def fit_tc_lgb_matrix(
         lambda_l1=float(hyper["lambda_l1"]),
         lambda_l2=float(hyper["lambda_l2"]),
         min_data_in_leaf=int(hyper["min_data_in_leaf"]),
+        bagging_freq=int(bag_freq) if bag_freq > 0 else None,
         callbacks=callbacks,
         release_hold=hold,
         **fit_kwargs,
@@ -318,8 +333,20 @@ def fit_tc_lgb_matrix(
     blob["y_cross_section_zscore"] = bool(y_zscore_applied)
     blob["label_winsor_q"] = float(DEFAULT_LABEL_WINSOR_Q)
     blob["early_stopping"] = bool(valid_mask is not None)
+    blob["early_stopping_rounds"] = int(es_rounds) if valid_mask is not None else 0
+    blob["bagging_freq"] = (
+        int(bag_freq) if bag_freq > 0 and float(hyper.get("subsample") or 1.0) < 1.0 else 0
+    )
+    from core.research.horizon_lgb import lgb_best_iteration_collapsed
+
+    collapsed = bool(lgb_best_iteration_collapsed(best_iter))
     blob["best_iteration"] = int(best_iter)
     blob["trees_used"] = int(trees_used)
+    blob["best_iteration_collapsed"] = collapsed
+    if isinstance(hyper, dict):
+        hyper = dict(hyper)
+        hyper["best_iteration"] = int(best_iter)
+        blob["hyperparams"] = hyper
     blob["internal_valid"] = dict(valid_meta)
     if fitted_as_of:
         blob["fitted_as_of"] = str(fitted_as_of)
@@ -334,8 +361,11 @@ def fit_tc_lgb_matrix(
         "y_cross_section_zscore": bool(y_zscore_applied),
         "label_winsor_q": float(DEFAULT_LABEL_WINSOR_Q),
         "early_stopping": bool(valid_mask is not None),
+        "early_stopping_rounds": int(es_rounds) if valid_mask is not None else 0,
+        "bagging_freq": blob["bagging_freq"],
         "best_iteration": int(best_iter),
         "trees_used": int(trees_used),
+        "best_iteration_collapsed": collapsed,
         "internal_valid": dict(valid_meta),
     }
     return blob, report

@@ -37,14 +37,21 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 # 排序 Arm·L：树超参走 fit_lambdarank 库默认（含 bagging_freq / 窗内 NDCG 早停）。
+from core.research.horizon_lgb import DEFAULT_EARLY_STOPPING_ROUNDS
 from core.research.oo_rank_lambdarank import (
+    LAMBDARANK_BAGGING_FREQ,
     LAMBDARANK_COLSAMPLE,
+    LAMBDARANK_EARLY_STOPPING_ROUNDS,
     LAMBDARANK_L2,
+    LAMBDARANK_LEARNING_RATE,
     LAMBDARANK_MAX_DEPTH,
     LAMBDARANK_N_ESTIMATORS,
     LAMBDARANK_NUM_LEAVES,
     LAMBDARANK_SUBSAMPLE,
     LAMBDARANK_TRUNCATION_LEVEL,
+)
+from core.research.tau_theme import (
+    theme_row_weights_from_matrix as _theme_weights_from_panel,
 )
 
 
@@ -260,29 +267,6 @@ def _arml_boost_log_cb(period: int = 25):
     return _cb
 
 
-def _theme_weights_from_panel(X: np.ndarray, names: Sequence[str]) -> Optional[np.ndarray]:
-    """主题日权重与枢纽同口径（开盘可知，boost 1.5）。
-
-    读 ``collect_tau_compact`` 写入的 ``z_τc_theme_day``。没有这一列，或列上没有主题日，则等权。
-    """
-    arr = np.asarray(X)
-    name_list = [str(n) for n in names]
-    index = {n: i for i, n in enumerate(name_list)}
-    col_j = index.get("z_τc_theme_day")
-    if (
-        col_j is None
-        or arr.ndim != 2
-        or int(arr.shape[0]) == 0
-        or int(arr.shape[1]) != len(name_list)
-    ):
-        return None
-    col = np.asarray(arr[:, col_j], dtype=np.float64)
-    theme = np.isfinite(col) & (np.rint(col) == 1.0)
-    if not bool(theme.any()):
-        return None
-    return np.where(theme, 1.5, 1.0).astype(np.float64, copy=False)
-
-
 def _tc_hub_columns(
     X: np.ndarray,
     names: Sequence[str],
@@ -449,18 +433,24 @@ def _run_arm_l_regression(
         train_idx, max_tr=max_tr, n_features=int(X.shape[1])
     )
     te = [int(i) for i in test_idx]
-    from core.research.horizon_lgb import HORIZON_LGB
+    from core.research.horizon_lgb import RETURN_EARLY_STOPPING_ROUNDS, RETURN_LGB
 
-    rounds = int(HORIZON_LGB["n_estimators"])
+    rounds = int(RETURN_LGB["n_estimators"])
+    bag_freq = int(RETURN_LGB.get("bagging_freq") or 0)
     step_cb = [_arml_boost_log_cb(period=max(10, rounds // 10))]
     print(
         f"  ArmL live-fit start head={hid} n_train={len(tr)} n_test={len(te)} "
-        f"F={int(X.shape[1])} rounds={rounds} label=cross_section_z rss={_rss_mb()}",
+        f"F={int(X.shape[1])} trees_cap={rounds} "
+        f"depth={RETURN_LGB['max_depth']} leaves={RETURN_LGB['num_leaves']} "
+        f"l2={RETURN_LGB['lambda_l2']} l1={RETURN_LGB['lambda_l1']} "
+        f"subsample={RETURN_LGB['subsample']} bagging_freq={bag_freq} "
+        f"early_stop_patience={RETURN_EARLY_STOPPING_ROUNDS} "
+        f"label=cross_section_z rss={_rss_mb()}",
         flush=True,
     )
     theme_boost = None
     try:
-        if hid in ("tc", "tc_rank"):
+        if hid == "tc":
             from core.research.horizon_l1 import release_allocator_cache
             from core.research.tc_lgb import fit_tc_lgb_matrix, predict_tc_lgb_matrix
 
@@ -556,9 +546,22 @@ def _run_arm_l_regression(
             "elapsed_sec": round(time.time() - t0, 2),
             "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
         }
+    collapsed = bool(
+        (blob or {}).get("best_iteration_collapsed")
+        or (report or {}).get("best_iteration_collapsed")
+    )
+    if collapsed:
+        print(
+            f"  ArmL warn head={hid} best_iter="
+            f"{(blob or {}).get('best_iteration') or (report or {}).get('best_iteration')} "
+            "collapsed (< MIN_USABLE_LGB_TREES)；Holdout 仍评估，晋级前须重审",
+            flush=True,
+        )
     n_train = int((report or {}).get("sample_count") or blob.get("sample_count") or len(tr))
     print(
         f"  ArmL live-fit done n_train_fit={n_train} "
+        f"best_iter={(blob or {}).get('best_iteration')} "
+        f"collapsed={1 if collapsed else 0} "
         f"{time.time() - t0:.1f}s rss={_rss_mb()}",
         flush=True,
     )
@@ -631,6 +634,9 @@ def _run_arm_l_regression(
             "note": "live fit_*_lgb_matrix + L2 cube CS-z + label CS-z",
             "max_train_cap": int(max_tr),
             "theme_boost": theme_boost,
+            "best_iteration": (blob or {}).get("best_iteration"),
+            "trees_used": (blob or {}).get("trees_used"),
+            "best_iteration_collapsed": bool(collapsed),
             "live_aligned": True,
             "full_sample": not bool(te),
         }
@@ -723,7 +729,9 @@ def _run_arm_l_rank(
 ) -> Dict[str, Any]:
     """排序 Arm·L（LambdaMART）：日包 ``fit_lambdarank``（库鲁棒默认）。
 
-    不在此覆盖树超参。threads=1，至少 5 个交易日，特征走截面立方 z。
+    不在此覆盖树超参。线程数走 ``lambdarank_num_threads()``；至少 5 个交易日，
+    特征走截面立方 z。τc_rank 保留 ``z_τc_theme_day`` 特征，不打样本权
+    （抬权会把窗内 NDCG 早停压到几十棵；回归头仍按票 ×1.5）。
 
     ŷ_τc_rank 的截面列已在 ``collect_tau_compact`` 里。这里只按枢纽列过滤
     （丢掉分钟列和别名，留下有限 raw_atc）。不把 booster 写入研究枢纽槽。
@@ -734,6 +742,7 @@ def _run_arm_l_rank(
     from core.research.oo_rank_lambdarank import (
         _predict_oo_rank_matrix,
         fit_lambdarank,
+        lambdarank_num_threads,
     )
 
     hid = str(head_id or "oo_rank").strip() or "oo_rank"
@@ -757,6 +766,7 @@ def _run_arm_l_rank(
             _blank_fac_matrix(fac)
         del wide
         gc.collect()
+    n_threads = int(lambdarank_num_threads())
     print(
         f"  ArmL rank day-pack start head={hid} N={int(np.asarray(X).shape[0])} "
         f"F={len(names)} rss={_rss_mb()}",
@@ -771,11 +781,17 @@ def _run_arm_l_rank(
         )
     print(
         f"  ArmL fit start head={hid} objective=lambdarank "
-        f"truncation={LAMBDARANK_TRUNCATION_LEVEL} trees={LAMBDARANK_N_ESTIMATORS} "
+        f"truncation={LAMBDARANK_TRUNCATION_LEVEL} "
+        f"trees_cap={LAMBDARANK_N_ESTIMATORS} "
         f"depth={LAMBDARANK_MAX_DEPTH} leaves={LAMBDARANK_NUM_LEAVES} "
+        f"lr={LAMBDARANK_LEARNING_RATE:g} l2={LAMBDARANK_L2:g} "
         f"subsample={LAMBDARANK_SUBSAMPLE} colsample={LAMBDARANK_COLSAMPLE} "
-        f"l2={LAMBDARANK_L2:g} "
-        f"groups={len(days_tr)} F={len(names)} threads=1 rss={_rss_mb()}",
+        f"bagging_freq={LAMBDARANK_BAGGING_FREQ} "
+        f"ndcg_early_stop="
+        f"{1 if (LAMBDARANK_EARLY_STOPPING_ROUNDS is None or int(LAMBDARANK_EARLY_STOPPING_ROUNDS) > 0) else 0} "
+        f"patience="
+        f"{(DEFAULT_EARLY_STOPPING_ROUNDS if LAMBDARANK_EARLY_STOPPING_ROUNDS is None else int(LAMBDARANK_EARLY_STOPPING_ROUNDS))} "
+        f"groups={len(days_tr)} F={len(names)} threads={n_threads} rss={_rss_mb()}",
         flush=True,
     )
     try:
@@ -816,11 +832,23 @@ def _run_arm_l_rank(
             "note": "live fit_lambdarank day-pack",
         }
     iv = fit.get("internal_valid") if isinstance(fit.get("internal_valid"), dict) else {}
+    collapsed = bool(fit.get("best_iteration_collapsed"))
+    if collapsed:
+        print(
+            f"  ArmL warn head={hid} best_iter={fit.get('best_iteration')} "
+            "collapsed (< MIN_USABLE_LGB_TREES)；Holdout 仍评估，晋级前须重审",
+            flush=True,
+        )
     print(
-        f"  ArmL early_stop={1 if fit.get('early_stopping') else 0} "
+        f"  ArmL fit done head={hid} "
+        f"trees_cap={LAMBDARANK_N_ESTIMATORS} "
+        f"depth={LAMBDARANK_MAX_DEPTH} leaves={LAMBDARANK_NUM_LEAVES} "
+        f"l2={fit.get('l2', LAMBDARANK_L2)} "
+        f"bagging_freq={fit.get('bagging_freq', LAMBDARANK_BAGGING_FREQ)} "
+        f"ndcg30_early_stop={1 if fit.get('early_stopping') else 0} "
         f"best_iter={fit.get('best_iteration')} "
-        f"trees={fit.get('trees_used')} "
-        f"bagging_freq={fit.get('bagging_freq')} "
+        f"trees_used={fit.get('trees_used')} "
+        f"collapsed={1 if collapsed else 0} "
         f"n_groups_train={fit.get('n_groups_train', fit.get('n_groups'))} "
         f"val_days={iv.get('n_valid_days')} "
         f"train_days={iv.get('n_train_days')} "
@@ -893,28 +921,35 @@ def _run_arm_l_rank(
             "elapsed_sec": round(time.time() - t0, 2),
             "rss_mb": _rss_mb(),
             "note": (
-                "live fit_lambdarank day-pack · num_threads=1 · cube CS-z "
+                f"live fit_lambdarank day-pack · num_threads={n_threads} · cube CS-z "
                 f"truncation={LAMBDARANK_TRUNCATION_LEVEL} "
-                f"trees={LAMBDARANK_N_ESTIMATORS} "
+                f"trees_cap={LAMBDARANK_N_ESTIMATORS} "
                 f"depth={LAMBDARANK_MAX_DEPTH} "
                 f"leaves={LAMBDARANK_NUM_LEAVES} "
+                f"lr={LAMBDARANK_LEARNING_RATE:g} "
                 f"subsample={LAMBDARANK_SUBSAMPLE} "
                 f"colsample={LAMBDARANK_COLSAMPLE} "
                 f"l2={LAMBDARANK_L2:g} "
-                f"early_stop={bool(fit.get('early_stopping'))} "
+                f"bagging_freq={fit.get('bagging_freq', LAMBDARANK_BAGGING_FREQ)} "
+                f"ndcg30_early_stop={bool(fit.get('early_stopping'))} "
                 f"best_iter={fit.get('best_iteration')} "
+                f"trees_used={fit.get('trees_used')} "
+                f"collapsed={bool(collapsed)} "
                 f"(head={hid})"
             ),
             "lambdarank_truncation_level": int(LAMBDARANK_TRUNCATION_LEVEL),
             "n_estimators": int(LAMBDARANK_N_ESTIMATORS),
             "max_depth": int(LAMBDARANK_MAX_DEPTH),
             "num_leaves": int(LAMBDARANK_NUM_LEAVES),
+            "learning_rate": float(LAMBDARANK_LEARNING_RATE),
             "subsample": float(LAMBDARANK_SUBSAMPLE),
             "colsample_bytree": float(LAMBDARANK_COLSAMPLE),
             "l2": float(LAMBDARANK_L2),
             "early_stopping": bool(fit.get("early_stopping")),
             "best_iteration": fit.get("best_iteration"),
             "trees_used": fit.get("trees_used"),
+            "best_iteration_collapsed": bool(collapsed),
+            "num_threads": int(n_threads),
             "bagging_freq": fit.get("bagging_freq"),
             "max_train_cap": int(max_tr),
             "live_aligned": True,

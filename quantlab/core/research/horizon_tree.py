@@ -250,10 +250,18 @@ def _cached_booster(kind: str, blob: Dict[str, Any], loader) -> Any:
 
 
 def tree_return_model_collapsed(model_doc: Optional[Dict[str, Any]]) -> bool:
-    """best_iteration 过小（stump）时 ŷ 是训练集均值，不能当收益预测。"""
+    """best_iteration 过小（stump）时 ŷ 是训练集均值，不能当收益预测。
+
+    优先读顶层 ``best_iteration`` / ``best_iteration_collapsed``（``tc_lgb`` /
+    ``oo_lgb`` 落盘口径）；旧包才回退 ``hyperparams.best_iteration``。
+    """
     from core.research.horizon_lgb import lgb_best_iteration_collapsed
 
     rm = _return_model_doc(model_doc)
+    if bool(rm.get("best_iteration_collapsed")):
+        return True
+    if lgb_best_iteration_collapsed(rm.get("best_iteration")):
+        return True
     hp = rm.get("hyperparams") if isinstance(rm.get("hyperparams"), dict) else {}
     return lgb_best_iteration_collapsed(hp.get("best_iteration"))
 

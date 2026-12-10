@@ -42,8 +42,10 @@ HORIZON_LGB = {
 }
 # 回归头（ŷ_oo / ŷ_τc）专用：低学习率 + 强正则 + 早停决定树数。
 # 与 Horizon 概率头解耦，避免把 τ30…90 的既有口径一起改掉。
+# 树骨架与排序对齐：trees 上限 300 / depth5 / leaves31；bagging 让 subsample 生效；
+# 早停 patience=100。L1/L2 仍明显强于排序（回归要压连续值幅度）。
 RETURN_LGB = {
-    "n_estimators": 1000,
+    "n_estimators": 300,
     "max_depth": 5,
     "num_leaves": 31,
     "learning_rate": 0.05,
@@ -52,8 +54,12 @@ RETURN_LGB = {
     "lambda_l1": 20.0,
     "lambda_l2": 50.0,
     "min_data_in_leaf": 50,
+    "bagging_freq": 1,
+    "early_stopping_rounds": 100,
 }
 DEFAULT_EARLY_STOPPING_ROUNDS = 50
+# 回归头早停 patience（与 RETURN_LGB 同步；Horizon 概率头仍用上面的 50）
+RETURN_EARLY_STOPPING_ROUNDS = int(RETURN_LGB["early_stopping_rounds"])
 
 
 def clamp_min_data_in_leaf(value: int, n_rows: int) -> int:
@@ -518,6 +524,7 @@ def _fit_lightgbm(
     valid_y: Optional[np.ndarray] = None,
     valid_w: Optional[np.ndarray] = None,
     early_stopping_rounds: Optional[int] = None,
+    bagging_freq: Optional[int] = None,
 ) -> Tuple[Any, np.ndarray]:
     import gc
 
@@ -552,13 +559,14 @@ def _fit_lightgbm(
         gc.collect()
     leaves = int(HORIZON_LGB["num_leaves"] if num_leaves is None else num_leaves)
     threads = resolve_lgb_num_threads(num_threads)
+    sub_f = min(1.0, max(0.4, float(subsample)))
     params: Dict[str, Any] = {
         "objective": obj,
         "metric": ["binary_logloss" if is_binary else "l2"],
         "max_depth": max(1, int(max_depth)),
         "num_leaves": max(2, leaves),
         "learning_rate": float(learning_rate),
-        "subsample": min(1.0, max(0.4, float(subsample))),
+        "subsample": sub_f,
         "colsample_bytree": min(
             1.0,
             max(
@@ -590,6 +598,14 @@ def _fit_lightgbm(
         "num_threads": threads,
         **lgb_reproducible_train_params(42),
     }
+    # subsample 只有 bagging_freq>0 才生效（与排序 LambdaMART 同口径）
+    if bagging_freq is not None:
+        try:
+            bag_f = max(0, int(bagging_freq))
+        except (TypeError, ValueError):
+            bag_f = 0
+        if sub_f < 1.0 and bag_f > 0:
+            params["bagging_freq"] = int(bag_f)
     train_kw: Dict[str, Any] = {}
     cbs = list(callbacks or [])
     if valid_set is not None:

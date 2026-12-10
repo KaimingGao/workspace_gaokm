@@ -213,5 +213,66 @@ class TestOoLgbCsZInfer(unittest.TestCase):
         self.assertEqual(out, [None, None])
 
 
+class TestReturnLgbAlignRankSkeleton(unittest.TestCase):
+    def test_return_lgb_skeleton_aligned(self):
+        from core.research.horizon_lgb import (
+            RETURN_EARLY_STOPPING_ROUNDS,
+            RETURN_LGB,
+        )
+
+        self.assertEqual(int(RETURN_LGB["n_estimators"]), 300)
+        self.assertEqual(int(RETURN_LGB["max_depth"]), 5)
+        self.assertEqual(int(RETURN_LGB["num_leaves"]), 31)
+        self.assertEqual(int(RETURN_LGB["bagging_freq"]), 1)
+        self.assertEqual(int(RETURN_EARLY_STOPPING_ROUNDS), 100)
+        self.assertEqual(int(RETURN_LGB["early_stopping_rounds"]), 100)
+        # 回归仍明显强于排序 L2
+        self.assertGreaterEqual(float(RETURN_LGB["lambda_l2"]), 20.0)
+        self.assertGreaterEqual(float(RETURN_LGB["lambda_l1"]), 10.0)
+
+    def test_fit_lightgbm_enables_bagging_freq(self):
+        try:
+            import lightgbm as lgb
+        except ImportError:
+            self.skipTest("lightgbm not installed")
+
+        from unittest import mock
+
+        import numpy as np
+
+        from core.research.horizon_lgb import _fit_lightgbm
+
+        rng = np.random.default_rng(1)
+        x = rng.normal(size=(48, 3))
+        y = 0.2 * x[:, 0] - 0.1 * x[:, 1]
+        w = np.ones(48)
+        captured: dict = {}
+
+        real_train = lgb.train
+
+        def _capture_train(*, params, train_set, num_boost_round, **kw):
+            captured["params"] = dict(params)
+            return real_train(
+                params=params,
+                train_set=train_set,
+                num_boost_round=num_boost_round,
+                **kw,
+            )
+
+        with mock.patch("lightgbm.train", side_effect=_capture_train):
+            _fit_lightgbm(
+                x,
+                y,
+                w,
+                n_estimators=6,
+                max_depth=2,
+                learning_rate=0.2,
+                subsample=0.85,
+                bagging_freq=1,
+            )
+        self.assertEqual(captured["params"].get("bagging_freq"), 1)
+        self.assertLess(float(captured["params"].get("subsample")), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

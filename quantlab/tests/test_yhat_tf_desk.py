@@ -299,6 +299,8 @@ class TestYhatTfHardenParams(unittest.TestCase):
             self.assertNotIn("feature_set", oo_l)
             self.assertNotIn("patience", oo_l)
             self.assertNotIn("val_frac", oo_l)
+            self.assertNotIn("seq_feat_set", oo_l)
+            self.assertNotIn("seq_len", oo_l)
             self.assertTrue(oo_l["full_aoo"])
             self.assertEqual(oo_l["factor_pack"], "aoo_full")
             self.assertEqual(default_fit_params("tc")["lookback"], 120)
@@ -590,6 +592,44 @@ class TestYhatTfHardenParams(unittest.TestCase):
         ok_atc, drift_atc = _protocol_matches({"full_atc": "core"}, {"full_atc": False})
         self.assertTrue(ok_atc)
         self.assertEqual(drift_atc, [])
+
+    def test_arm_l_parity_ignores_leftover_seq_core(self):
+        """因子厂草稿残留 seq_core 不得把正式对照打成 informal。"""
+        from core.research.yhat_tf_desk import (
+            compute_parity,
+            factory_scope,
+            harden_fit_params,
+        )
+
+        polluted = {
+            "arms": "L",
+            "full_aoo": True,
+            "seq_feat_set": "seq_core",
+            "t_sample_pct": 100,
+        }
+        with factory_scope("L"):
+            parity = compute_parity("oo", polluted, eval_shared=True)
+            hard, _ = harden_fit_params("oo", dict(polluted, lookback=600))
+        self.assertTrue(parity["factor_width_match"])
+        self.assertTrue(parity["formal"])
+        self.assertNotIn("seq_feat_set", hard)
+        self.assertNotIn("seq_len", hard)
+        # 缺 arms 但厂=L：同样按因子全量档
+        with factory_scope("L"):
+            bare_l = compute_parity(
+                "tc_rank",
+                {"full_atc": True, "seq_feat_set": "seq_core"},
+                eval_shared=True,
+            )
+        self.assertTrue(bare_l["formal"])
+        # Arm·T 仍看序列档
+        t_core = compute_parity(
+            "oo",
+            {"arms": "T", "seq_feat_set": "seq_core", "t_sample_pct": 100},
+            eval_shared=True,
+        )
+        self.assertFalse(t_core["factor_width_match"])
+        self.assertFalse(t_core["formal"])
 
     def test_coerce_persists_stray_tau_end_on_oo(self):
         from core.research.yhat_tf_desk import _coerce_slot_params, _normalize_fit_params

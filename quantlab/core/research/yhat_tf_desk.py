@@ -565,11 +565,20 @@ def compute_parity(
 
     写了 ``seq_feat_set`` 时看序列档是不是 full。旧草稿没有这一项时，
     仍看 ``full_aoo`` / ``full_atc``。
+
+    Arm·L / Arm·R 不训序列塔：即便草稿残留 ``seq_feat_set``，也按因子全量档
+    （``full_aoo`` / ``full_atc``）判宽，避免 ``seq_core`` 把正式对照打成 informal。
     """
     hid = str(head or "").strip().lower()
     p = params if isinstance(params, dict) else {}
+    arms_raw = str(p.get("arms") or "").strip().upper().replace(" ", "")
+    arm_set = {a for a in arms_raw.split(",") if a}
+    # arms=L/R，或当前厂就是因子厂（旧草稿可能缺 arms 但仍带 seq_core）
+    factor_only = (bool(arm_set) and arm_set <= {"L", "R"}) or (
+        normalize_factory() in ("L", "R")
+    )
     feat = str(p.get("seq_feat_set") or "").strip()
-    if feat:
+    if feat and not factor_only:
         from core.research.yhat_transformer.seq_dataset import resolve_seq_feat_set
 
         factor_width_match = resolve_seq_feat_set(feat) == "seq_full"
@@ -839,6 +848,9 @@ def default_fit_params(head: str) -> Dict[str, Any]:
             base.pop("recency_half_life", None)
             # Arm·T 选权键不进因子厂协议。
             base.pop("patience", None)
+            # 不训序列：丢掉序列档，避免 ingest 把 seq_core 判成非正式对照。
+            base.pop("seq_feat_set", None)
+            base.pop("seq_len", None)
         if spec.id == "oo":
             base["lookback"] = 600
         elif spec.id == "tc":
@@ -1118,7 +1130,12 @@ def harden_fit_params(head: str, params: Dict[str, Any]) -> tuple[Dict[str, Any]
     out["pool_n"] = int(out["pool_n"])
     out["watching_limit"] = int(out["pool_n"])
     # 因子厂不训序列塔。默认里带上的 Transformer 字段不要写进 job，避免页上看成 Arm·T。
-    if normalize_factory() == "R":
+    fac_now = normalize_factory()
+    if fac_now == "L":
+        # L 仍保留 d_model 等填空值（旧协议对照）；只丢掉会污染 parity 的序列档。
+        for key in ("seq_feat_set", "seq_len"):
+            out.pop(key, None)
+    elif fac_now == "R":
         for key in (
             "d_model",
             "nlayers",

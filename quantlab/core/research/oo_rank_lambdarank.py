@@ -2,7 +2,7 @@
 
 训练：LambdaMART（LightGBM ``objective=lambdarank``）；标签为日截面收益稠密名次 ``0..n-1``（高收益 = 高 label）。
 鲁棒默认：``lambdarank_truncation_level`` 盯前 30、截面 z 裁 ±``LAMBDARANK_Z_CLIP``、
-更高 ``min_child`` / L2、略浅树；``bagging_freq`` 让 subsample 生效；窗内 NDCG 早停。
+更高 ``min_child``、L2=2；容量上限 depth5 / leaves31 / 300 棵；``bagging_freq`` 让 subsample 生效；窗内 NDCG 早停（patience=100）。
 推理：相对分 → 当日截面 1..n 名次（1=最高）。
 启用研究/执行：落盘 LambdaMART（``backend=auto`` / ``lambdarank`` 同义；``ridge`` 拒）。
 回测 / live 只消费已启用模型，无 backend 开关。
@@ -40,7 +40,7 @@ SCHEMA = "oo_rank_v1"
 TASK = "oo_rank"
 DEFAULT_MIN_NAMES = 8
 DEFAULT_TOPK_TRACK = 10
-DEFAULT_NDCG_K = 10
+DEFAULT_NDCG_K = 30
 # 名次闸看当天整数名次（默认 <6 / 强档 <12），不看相对分。
 DEFAULT_GATE_N = 10
 DEFAULT_GATE_STRONG_N = 100
@@ -65,17 +65,19 @@ def lambdarank_num_threads() -> int:
 LAMBDARANK_TRUNCATION_LEVEL = 30
 # 截面 z 软裁剪：少切 GAP / 波动极端叶子；旧包无 z_clip 字段则推理不裁
 LAMBDARANK_Z_CLIP = 3.0
-# 比 Ridge 更钝的树：叶子更大、L2 更强、略浅
-LAMBDARANK_N_ESTIMATORS = 100
-LAMBDARANK_MAX_DEPTH = 4
-LAMBDARANK_NUM_LEAVES = 16
-LAMBDARANK_LEARNING_RATE = 0.05
+# 容量上限 depth5/leaves31/300 棵；L2=2 + bagging + NDCG 早停控过拟合
+LAMBDARANK_N_ESTIMATORS = 300
+LAMBDARANK_MAX_DEPTH = 5
+LAMBDARANK_NUM_LEAVES = 31
+LAMBDARANK_LEARNING_RATE = 0.02
 LAMBDARANK_SUBSAMPLE = 0.75
 LAMBDARANK_COLSAMPLE = 0.8
 LAMBDARANK_MIN_CHILD_SAMPLES = 50
-LAMBDARANK_L2 = 5.0
+LAMBDARANK_L2 = 2.0
 # LightGBM 必须 bagging_freq>0 才吃 subsample / bagging_fraction
 LAMBDARANK_BAGGING_FREQ = 1
+# 0=关早停；>0=窗内 NDCG patience；None=跟本常量（不落到回归库 50）
+LAMBDARANK_EARLY_STOPPING_ROUNDS = 100
 
 _MODEL_BASENAME = "oo_rank_model.json"
 _LAST_REPORT_BASENAME = "oo_rank_last_report.json"
@@ -349,6 +351,16 @@ def persist_oo_rank_model(
             model = select_fit_return_model(view)
             if not isinstance(model, dict) or not _oo_rank_use_booster(model):
                 return {"success": False, "error": "全样本报告缺少可用 LambdaMART 包"}
+            if _oo_rank_model_collapsed(model):
+                from core.research.horizon_lgb import MIN_USABLE_LGB_TREES
+
+                return {
+                    "success": False,
+                    "error": (
+                        f"best_iteration_collapsed（best_iter < {MIN_USABLE_LGB_TREES}）；"
+                        "请重训后再启用"
+                    ),
+                }
             model = _scrub_rank_label_meta(dict(model))
             model["model_role"] = MODEL_ROLE_LIVE
             model["backend"] = backend
@@ -420,6 +432,21 @@ def persist_oo_rank_model(
             return out_fs
         if err:
             return err
+        research_rm = (
+            research_doc.get("return_model")
+            if isinstance(research_doc.get("return_model"), dict)
+            else None
+        )
+        if _oo_rank_model_collapsed(research_rm):
+            from core.research.horizon_lgb import MIN_USABLE_LGB_TREES
+
+            return {
+                "success": False,
+                "error": (
+                    f"研究槽 best_iteration_collapsed（best_iter < {MIN_USABLE_LGB_TREES}）；"
+                    "请重训并重新启用研究后再晋级"
+                ),
+            }
         doc = stamp_live_suite_doc(
             research_doc, note=note or "oo_rank research → live promote"
         )
@@ -471,6 +498,16 @@ def persist_oo_rank_model(
             "error": (
                 "lambdarank pack missing（请先拟合再启用；"
                 "旧 Ridge 草稿不可晋级为 LambdaMART）"
+            ),
+        }
+    if _oo_rank_model_collapsed(model):
+        from core.research.horizon_lgb import MIN_USABLE_LGB_TREES
+
+        return {
+            "success": False,
+            "error": (
+                f"best_iteration_collapsed（best_iter < {MIN_USABLE_LGB_TREES}）；"
+                "请重训后再启用"
             ),
         }
     if not _oo_rank_model_valid(model):
@@ -1121,7 +1158,7 @@ def fit_lambdarank(
     sample_weights: Optional[Sequence[float]] = None,
     strict_l2: bool = False,
     bagging_freq: int = LAMBDARANK_BAGGING_FREQ,
-    early_stopping_rounds: Optional[int] = None,
+    early_stopping_rounds: Optional[int] = LAMBDARANK_EARLY_STOPPING_ROUNDS,
     embargo_days: int = 1,
 ) -> Dict[str, Any]:
     """LightGBM LambdaMART：按日截面 group，优化 NDCG。
@@ -1133,9 +1170,11 @@ def fit_lambdarank(
     标签为稠密升序名次 ``0..n-1``；头部聚焦靠 ``truncation_level``。
     剩下不足 4 行，或标签只剩一种，跳过该日。NaN 不编成最高名次。
 
-    鲁棒默认：``truncation_level`` 盯前段配对、``z_clip`` 裁极端截面 z、更大叶子 / 更强 L2；
-    ``bagging_freq>0`` 才让 ``subsample`` 生效。训练日够时在窗内再切时间序 val，
-    按 NDCG@truncation 早停（``early_stopping_rounds=0`` 关闭；``None`` 自动）。
+    鲁棒默认：``truncation_level`` 盯前段配对、``z_clip`` 裁极端截面 z、L2 + bagging；
+    容量上限 depth5 / leaves31 / 300 棵；``bagging_freq>0`` 才让 ``subsample`` 生效。
+    默认开窗内 NDCG@30 早停（``LAMBDARANK_EARLY_STOPPING_ROUNDS=100``）；
+    ``0`` 关闭（跑满 trees）；``None`` 跟库常量（不落到回归库 50）。
+    ``bagging_freq>0`` 才吃 subsample。
 
     输出与推理共用：
     - ``coefficients``：feature importance (gain)，仅诊断
@@ -1156,7 +1195,7 @@ def fit_lambdarank(
     )
     from core.research.holdout import split_internal_validation
     from core.research.horizon_lgb import (
-        DEFAULT_EARLY_STOPPING_ROUNDS,
+        lgb_best_iteration_collapsed,
         lgb_reproducible_train_params,
     )
 
@@ -1189,6 +1228,25 @@ def fit_lambdarank(
     n_rank_rows_dropped = 0
     _day_w_iter = iter(sample_weights) if sample_weights is not None else None
     for day in days:
+        # 与输入 days 对齐：跳过的日子也消费标量权重，避免后续日错位。
+        if _day_w_iter is not None:
+            try:
+                _dw_raw = next(_day_w_iter)
+            except StopIteration:
+                _dw_raw = 1.0
+            try:
+                _dw = float(_dw_raw)
+            except (TypeError, ValueError):
+                _dw = 1.0
+            if not np.isfinite(_dw) or _dw <= 0:
+                _dw = 1.0
+        else:
+            try:
+                _dw = float(day.get("w_day")) if day.get("w_day") is not None else 1.0
+            except (TypeError, ValueError, AttributeError):
+                _dw = 1.0
+            if not np.isfinite(_dw) or _dw <= 0:
+                _dw = 1.0
         ys = label_floats(day.get("ys"))
         Z = _z_day_cross_section(
             day, names, clock=_day_pack_clock(day), dtype=np.float32
@@ -1199,26 +1257,51 @@ def fit_lambdarank(
         if Z is None or int(Z.shape[0]) != len(ys):
             continue
         n_full = len(ys)
+        # 可选日包按票权重 ``w_rows``；缺省用标量日权。排序 Arm·L 默认不抬权。
+        w_raw = day.get("w_rows") if isinstance(day, dict) else None
+        if w_raw is not None:
+            w_arr = np.asarray(w_raw, dtype=np.float64).reshape(-1)
+            if int(w_arr.shape[0]) != n_full:
+                w_arr = np.full(n_full, float(_dw), dtype=np.float64)
+        else:
+            w_arr = np.full(n_full, float(_dw), dtype=np.float64)
         keep = _keep_idx_for_codes(day, n_full, allow)
         if keep is not None:
             n_rank_rows_dropped += n_full - len(keep)
         ys, Z = _take_rows(ys, Z, keep)
+        if keep is not None:
+            w_arr = (
+                w_arr[np.asarray(keep, dtype=np.int64)]
+                if keep
+                else w_arr[:0]
+            )
+        ys_before = list(ys)
+        w_before = np.asarray(w_arr, dtype=np.float64)
         ys, Z, n_drop = _slice_finite_label_rows(ys, Z)
         n_rank_rows_dropped += int(n_drop)
+        if int(n_drop) > 0 and int(w_before.shape[0]) == len(ys_before):
+            finite_keep = [
+                i
+                for i, y in enumerate(ys_before)
+                if (as_float(y) is not None and math.isfinite(float(as_float(y))))
+            ]
+            w_arr = (
+                w_before[np.asarray(finite_keep, dtype=np.int64)]
+                if finite_keep
+                else w_before[:0]
+            )
+        else:
+            w_arr = w_before
         if len(ys) < 4:
             continue
         labels = _rank_labels(ys)
         if len(set(labels)) < 2:
             continue  # 单 group 全同 label 学不出排序
-        if _day_w_iter is not None:
-            try:
-                _dw = next(_day_w_iter)
-            except StopIteration:
-                _dw = 1.0
-            _dw = 1.0 if not np.isfinite(float(_dw)) or float(_dw) <= 0 else float(_dw)
-            w_day = np.full(len(ys), _dw, dtype=np.float64)
-        else:
-            w_day = np.ones(len(ys), dtype=np.float64)
+        if int(w_arr.shape[0]) != len(ys):
+            w_arr = np.ones(len(ys), dtype=np.float64)
+        w_day = np.where(np.isfinite(w_arr) & (w_arr > 0), w_arr, 1.0).astype(
+            np.float64, copy=False
+        )
         packs.append(
             {
                 "date": str(day.get("date") or "")[:10],
@@ -1237,19 +1320,33 @@ def fit_lambdarank(
             "n_rank_rows_dropped": n_rank_rows_dropped,
         }
 
-    # 早停：None=自动；0=关；>0=patience。窗内时间序 val，不碰 Holdout。
+    # 早停：0=关；>0=patience；None=跟 LAMBDARANK_EARLY_STOPPING_ROUNDS（勿把 0 写成 or 100）。
+    # 窗内时间序 val，不碰 Holdout。
     valid_meta: Dict[str, Any] = {"enabled": False}
     try:
         es_req = early_stopping_rounds
         if es_req is None:
-            es_rounds = int(DEFAULT_EARLY_STOPPING_ROUNDS)
-            want_es = True
+            raw_es = LAMBDARANK_EARLY_STOPPING_ROUNDS
+            if raw_es is None:
+                es_rounds = 100
+                want_es = True
+            else:
+                es_rounds = int(raw_es)
+                want_es = es_rounds > 0
         else:
             es_rounds = int(es_req)
             want_es = es_rounds > 0
     except (TypeError, ValueError):
-        es_rounds = int(DEFAULT_EARLY_STOPPING_ROUNDS)
-        want_es = True
+        raw_es = LAMBDARANK_EARLY_STOPPING_ROUNDS
+        if raw_es is None:
+            es_rounds = 100
+            want_es = True
+        else:
+            try:
+                es_rounds = int(raw_es)
+            except (TypeError, ValueError):
+                es_rounds = 100
+            want_es = es_rounds > 0
     packs_tr = packs
     packs_va: List[Dict[str, Any]] = []
     if want_es and es_rounds > 0:
@@ -1320,6 +1417,8 @@ def fit_lambdarank(
         train_kw: Dict[str, Any] = {}
         if use_es:
             Xv, yv, gv, wv = _stack_lambdarank_packs(packs_va)
+            # 早停看部署口径 NDCG：验证集等权，避免 train 样本权把 valid 曲线拧歪、过早截断。
+            wv = np.ones(int(yv.shape[0]), dtype=np.float64)
             dvalid = lgb.Dataset(
                 Xv, label=yv, group=gv, weight=wv, reference=dtrain
             )
@@ -1329,6 +1428,8 @@ def fit_lambdarank(
             train_kw["callbacks"] = [
                 lgb.early_stopping(int(es_rounds), verbose=False)
             ]
+            valid_meta = dict(valid_meta)
+            valid_meta["eval_weights"] = "uniform"
         booster = lgb.train(
             params,
             dtrain,
@@ -1398,6 +1499,7 @@ def fit_lambdarank(
         "backend": "lambdarank",
         "booster_b64": booster_b64,
         "l2": lam,
+        "learning_rate": float(learning_rate),
         "sample_count": int(y.shape[0]),
         "n_groups": int(n_groups),
         "n_groups_train": int(len(packs_tr)),
@@ -1411,6 +1513,9 @@ def fit_lambdarank(
         "early_stopping": bool(use_es),
         "best_iteration": int(best_iter),
         "trees_used": int(trees_used),
+        "best_iteration_collapsed": bool(
+            lgb_best_iteration_collapsed(best_iter)
+        ),
         "internal_valid": dict(valid_meta),
     }
     stamp_cross_section_zscore(out)
@@ -1514,8 +1619,21 @@ def _oo_rank_use_ridge(model: Dict[str, Any]) -> bool:
     return target == "oo_rank" or mode == "oo_rank"
 
 
+def _oo_rank_model_collapsed(model: Any) -> bool:
+    """best_iter 过小（stump）不可晋级 / 不可当排序分。"""
+    if not isinstance(model, dict):
+        return False
+    if bool(model.get("best_iteration_collapsed")):
+        return True
+    from core.research.horizon_lgb import lgb_best_iteration_collapsed
+
+    return bool(lgb_best_iteration_collapsed(model.get("best_iteration")))
+
+
 def _oo_rank_model_valid(model: Any) -> bool:
     if not isinstance(model, dict):
+        return False
+    if _oo_rank_model_collapsed(model):
         return False
     if _oo_rank_use_booster(model):
         return True
@@ -2802,6 +2920,7 @@ __all__ = [
     "LAMBDARANK_Z_CLIP",
     "LAMBDARANK_L2",
     "LAMBDARANK_BAGGING_FREQ",
+    "LAMBDARANK_EARLY_STOPPING_ROUNDS",
     "LAMBDARANK_MIN_CHILD_SAMPLES",
     "SCHEMA",
     "TASK",

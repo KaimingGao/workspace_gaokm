@@ -179,13 +179,13 @@ class OoRankRequest(_CrossSectionZscore):
         default=10, ge=2, le=40, description="OOS TopK 跑路对照宽度"
     )
     ndcg_k: int = Field(
-        default=10, ge=2, le=40, description="OOS NDCG@K 的 K（与训练目标对齐）"
+        default=30, ge=2, le=40, description="OOS NDCG@K 的 K（与训练 truncation/早停对齐）"
     )
     l2: float = Field(
-        default=5.0,
+        default=2.0,
         ge=0.0,
         le=100.0,
-        description="LambdaMART L2；默认 5（与 LAMBDARANK_L2 鲁棒默认一致）",
+        description="LambdaMART L2；默认 2（与 LAMBDARANK_L2 一致）",
     )
     backend: str = Field(
         default="auto",

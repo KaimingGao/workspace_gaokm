@@ -1081,7 +1081,14 @@ class TestArmLLiveAligned(unittest.TestCase):
         )
         with mock.patch(
             "core.research.oo_rank_lambdarank.fit_lambdarank",
-            return_value={"success": True, "n_groups": 1, "sample_count": 8},
+            return_value={
+                "success": True,
+                "n_groups": 1,
+                "sample_count": 8,
+                "best_iteration": 12,
+                "trees_used": 12,
+                "best_iteration_collapsed": False,
+            },
         ) as fit_m, mock.patch(
             "core.research.oo_rank_lambdarank._predict_oo_rank_matrix",
             return_value=[0.1] * 8,
@@ -1095,13 +1102,26 @@ class TestArmLLiveAligned(unittest.TestCase):
             )
         self.assertTrue(out.get("success"))
         self.assertIn("fit_lambdarank", str(out.get("note") or ""))
+        from core.research.oo_rank_lambdarank import lambdarank_num_threads
+
+        self.assertIn(
+            f"num_threads={int(lambdarank_num_threads())}",
+            str(out.get("note") or ""),
+        )
+        self.assertEqual(out.get("num_threads"), int(lambdarank_num_threads()))
+        from core.research.oo_rank_lambdarank import LAMBDARANK_LEARNING_RATE
+
+        self.assertEqual(out.get("learning_rate"), float(LAMBDARANK_LEARNING_RATE))
+        self.assertIn(f"lr={float(LAMBDARANK_LEARNING_RATE):g}", str(out.get("note") or ""))
         self.assertEqual(out.get("n_groups"), 1)
+        self.assertIsNone(out.get("theme_boost"))
         fit_m.assert_called_once()
         days = fit_m.call_args.args[0]
         self.assertEqual(len(days), 1)
         self.assertEqual(days[0].get("clock"), "open")
         kw = fit_m.call_args.kwargs
         self.assertEqual(kw.get("feature_names"), ["a", "b", "c"])
+        self.assertIsNone(kw.get("sample_weights"))
         # 工厂不再覆盖树超参，走 fit_lambdarank 库默认
         for key in (
             "n_estimators",
@@ -1115,6 +1135,72 @@ class TestArmLLiveAligned(unittest.TestCase):
             self.assertNotIn(key, kw)
         self.assertEqual(kw.get("embargo_days"), 1)
         self.assertTrue(kw.get("strict_l2"))
+
+    def test_tc_rank_keeps_theme_feature_without_sample_weights(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from core.signal.factors.z_tc import Z_TC_MINUTE_KEYS
+        from scripts.run_yhat_transformer_holdout import _run_arm_l
+
+        minute = Z_TC_MINUTE_KEYS[0]
+        n = 16
+        names = [
+            "z_τc_gap_pct",
+            minute,
+            "raw_atc_x",
+            "z_τc_theme_day",
+            "z_τc_sector_gap_breadth",
+            "z_τc_gap_vs_sector",
+        ]
+        x = np.ones((n, len(names)), dtype=np.float64)
+        x[:, 0] = 0.1
+        x[:8, 0] = 3.0
+        x[:, 2] = 0.2
+        x[:, 3] = 0.0
+        x[:3, 3] = 1.0
+        dates = ["2024-01-02"] * 8 + ["2024-01-03"] * 8
+        fac = SimpleNamespace(
+            X=x,
+            y=np.linspace(-1, 1, n),
+            dates=dates,
+            codes=[f"{i % 8:06d}" for i in range(n)],
+            feature_names=names,
+            n=n,
+        )
+        with mock.patch(
+            "core.research.oo_rank_lambdarank.fit_lambdarank",
+            return_value={
+                "success": True,
+                "n_groups": 1,
+                "sample_count": 8,
+                "best_iteration": 5,
+                "trees_used": 5,
+                "best_iteration_collapsed": True,
+            },
+        ) as fit_m, mock.patch(
+            "core.research.oo_rank_lambdarank._predict_oo_rank_matrix",
+            return_value=[0.1] * 8,
+        ):
+            out = _run_arm_l(
+                fac,
+                list(range(8)),
+                list(range(8, 16)),
+                head_id="tc_rank",
+                rank=True,
+            )
+        self.assertTrue(out.get("success"))
+        self.assertNotIn("theme_boost", out)
+        self.assertTrue(out.get("best_iteration_collapsed"))
+        self.assertIn("collapsed=True", str(out.get("note") or ""))
+        self.assertNotIn("theme_scope", str(out.get("note") or ""))
+        kw = fit_m.call_args.kwargs
+        self.assertIsNone(kw.get("sample_weights"))
+        days = fit_m.call_args.args[0]
+        self.assertEqual(len(days), 1)
+        self.assertNotIn("w_rows", days[0])
+        self.assertNotIn(minute, kw.get("feature_names") or [])
+        self.assertIn("z_τc_theme_day", kw.get("feature_names") or [])
 
     def test_arml_step_callback_prints(self):
         import io

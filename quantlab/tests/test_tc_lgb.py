@@ -120,6 +120,87 @@ class TestTcLgbFitWeights(unittest.TestCase):
         self.assertEqual(int(w.shape[0]), int(keep.sum()))
         self.assertTrue(np.allclose(w, 2.0), w)
         self.assertTrue(captured.get("inplace"))
+        self.assertIn("best_iteration_collapsed", blob)
+        self.assertIn("best_iteration_collapsed", rep)
+
+    def test_early_stop_valid_weights_are_uniform(self):
+        """theme 样本权只进 train；早停 valid 等权。"""
+        from core.research.tc_lgb import fit_tc_lgb_matrix
+
+        n = 220
+        x = np.random.randn(n, 2).astype(np.float64)
+        y = np.random.randn(n).astype(np.float64)
+        names = ["f0", "f1"]
+        dates = [f"2024-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}" for i in range(n)]
+        weights = np.where(np.arange(n) < 20, 1.5, 1.0).astype(np.float64)
+        captured = {}
+
+        def _fake_fit(x_z, y_z, w, **kwargs):
+            captured["train_w"] = np.asarray(w, dtype=np.float64).copy()
+            captured["valid_w"] = kwargs.get("valid_w")
+            class _B:
+                _ql_best_iteration = 12
+
+                def num_trees(self):
+                    return 12
+
+                def save_model(self, path):
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write("tree\n")
+
+                def feature_importance(self, importance_type="gain"):
+                    return np.ones(x_z.shape[1], dtype=np.float64)
+
+            return _B(), np.ones(x_z.shape[1], dtype=np.float64)
+
+        with mock.patch(
+            "core.research.materialize.cube_z.align_fit_rows_to_l2",
+            side_effect=lambda x_c, y_c, dates_c, clock="open", x_dtype=None: (
+                np.asarray(x_c),
+                np.asarray(y_c),
+                list(dates_c),
+                np.ones(len(dates_c), dtype=bool),
+            ),
+        ), mock.patch(
+            "core.research.materialize.cube_z.cs_z_matrix_prefer_cube",
+            side_effect=lambda x_c, active, dates_c, clock="open", **_kw: np.asarray(
+                x_c, dtype=np.float64
+            ),
+        ), mock.patch(
+            "core.research.horizon_lgb._fit_lightgbm",
+            side_effect=_fake_fit,
+        ), mock.patch(
+            "core.research.horizon_lgb._gain_from_booster",
+            return_value=np.ones(2, dtype=np.float64),
+        ), mock.patch(
+            "core.research.holdout.split_internal_validation",
+            return_value=(
+                [True] * 200 + [False] * 20,
+                [False] * 200 + [True] * 20,
+                {
+                    "enabled": True,
+                    "n_train_days": 200,
+                    "n_valid_days": 20,
+                },
+            ),
+        ):
+            blob, rep = fit_tc_lgb_matrix(
+                x,
+                y,
+                names,
+                row_dates=dates,
+                sample_weights=weights,
+                cross_section_zscore=True,
+                cross_section_zscore_y=True,
+                min_samples=4,
+            )
+        self.assertTrue(rep.get("success"), rep)
+        self.assertIsNotNone(captured.get("valid_w"))
+        vw = np.asarray(captured["valid_w"], dtype=np.float64)
+        self.assertTrue(np.allclose(vw, 1.0), vw)
+        self.assertTrue(np.any(np.asarray(captured["train_w"]) > 1.0))
+        self.assertEqual((blob.get("internal_valid") or {}).get("eval_weights"), "uniform")
+        self.assertFalse(blob.get("best_iteration_collapsed"))
 
 
 class TestTcLgbPredictSoftMiss(unittest.TestCase):

@@ -112,13 +112,39 @@ class TestHorizonTree(unittest.TestCase):
 
         self.assertTrue(lgb_best_iteration_collapsed(1))
         self.assertFalse(lgb_best_iteration_collapsed(40))
-        rm = {
+        # 现网落盘：顶层 best_iteration（tc_lgb / oo_lgb）
+        rm_top = {
+            "feature_names": ["a"],
+            "backend": "lightgbm",
+            "best_iteration": 1,
+        }
+        self.assertTrue(tree_return_model_collapsed({"return_model": rm_top}))
+        self.assertIsNone(predict_tree_return({"a": 1.0}, rm_top))
+        # 旧包：hyperparams.best_iteration
+        rm_hp = {
             "feature_names": ["a"],
             "backend": "lightgbm",
             "hyperparams": {"best_iteration": 1},
         }
-        self.assertTrue(tree_return_model_collapsed({"return_model": rm}))
-        self.assertIsNone(predict_tree_return({"a": 1.0}, rm))
+        self.assertTrue(tree_return_model_collapsed({"return_model": rm_hp}))
+        self.assertTrue(
+            tree_return_model_collapsed(
+                {
+                    "feature_names": ["a"],
+                    "best_iteration_collapsed": True,
+                    "best_iteration": 40,
+                }
+            )
+        )
+        self.assertFalse(
+            tree_return_model_collapsed(
+                {
+                    "feature_names": ["a"],
+                    "best_iteration": 40,
+                    "backend": "lightgbm",
+                }
+            )
+        )
 
     def test_resolve_tree_engine_accepts_pack_backend_tree(self):
         from core.research.horizon_tree import resolve_tree_engine

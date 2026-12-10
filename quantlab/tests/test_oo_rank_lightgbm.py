@@ -99,12 +99,31 @@ class TestOoRankLightgbmLambda(unittest.TestCase):
         active = fit.get("active_features") or []
         self.assertIn("mom3", active)
 
-    def test_fit_enables_bagging_and_early_stop(self):
-        from core.research.oo_rank_lambdarank import fit_lambdarank
+    def test_defaults_trees300_bagging_and_early_stop(self):
+        from core.research.oo_rank_lambdarank import (
+            LAMBDARANK_BAGGING_FREQ,
+            LAMBDARANK_EARLY_STOPPING_ROUNDS,
+            LAMBDARANK_N_ESTIMATORS,
+        )
 
-        # ≥15 日才够 split_internal_validation 切出 val
+        self.assertEqual(LAMBDARANK_N_ESTIMATORS, 300)
+        self.assertEqual(LAMBDARANK_BAGGING_FREQ, 1)
+        self.assertGreater(LAMBDARANK_EARLY_STOPPING_ROUNDS, 0)
+
+    def test_fit_enables_bagging_and_early_stop(self):
+        import lightgbm as lgb
+
+        from core.research.oo_rank_lambdarank import (
+            LAMBDARANK_EARLY_STOPPING_ROUNDS,
+            fit_lambdarank,
+        )
+
+        # 验证 bagging + NDCG@30 早停；不得触发全窗二次重训
+        self.assertGreater(LAMBDARANK_EARLY_STOPPING_ROUNDS, 0)
         days = _synth_days(40, 16, seed=9)
-        with _patch_rank_l2_as_batch():
+        with _patch_rank_l2_as_batch(), patch(
+            "lightgbm.train", wraps=lgb.train
+        ) as train_mock:
             fit = fit_lambdarank(
                 days,
                 n_estimators=80,
@@ -113,12 +132,58 @@ class TestOoRankLightgbmLambda(unittest.TestCase):
                 subsample=0.75,
                 min_child_samples=2,
                 bagging_freq=1,
+                early_stopping_rounds=50,
             )
         self.assertTrue(fit.get("success"), fit.get("error"))
         self.assertEqual(fit.get("bagging_freq"), 1)
         self.assertTrue(fit.get("early_stopping"), fit.get("internal_valid"))
         self.assertGreaterEqual(int(fit.get("best_iteration") or 0), 1)
         self.assertLessEqual(int(fit.get("trees_used") or 0), 80)
+        self.assertEqual(fit.get("trees_used"), fit.get("best_iteration"))
+        self.assertIn("best_iteration_collapsed", fit)
+        self.assertEqual(
+            fit.get("best_iteration_collapsed"),
+            int(fit.get("best_iteration") or 0) < 8,
+        )
+        valid_meta = fit.get("internal_valid") or {}
+        self.assertLessEqual(valid_meta.get("n_valid_days"), 20)
+        self.assertEqual(fit.get("n_groups_train"), valid_meta.get("n_train_days"))
+        self.assertEqual(fit.get("sample_count"), valid_meta.get("n_train_days") * 16)
+        self.assertNotIn("full_window_refit", fit)
+
+        train_mock.assert_called_once()
+        params = train_mock.call_args.args[0]
+        self.assertEqual(params.get("eval_at"), [30])
+        self.assertEqual(params.get("lambdarank_truncation_level"), 30)
+        self.assertIn("valid_sets", train_mock.call_args.kwargs)
+
+    def test_collapsed_model_is_invalid_for_promote(self):
+        from core.research.oo_rank_lambdarank import (
+            _oo_rank_model_collapsed,
+            _oo_rank_model_valid,
+        )
+
+        ok = {
+            "booster_b64": "x",
+            "solver": "lambdarank",
+            "best_iteration": 40,
+            "best_iteration_collapsed": False,
+        }
+        bad = {
+            "booster_b64": "x",
+            "solver": "lambdarank",
+            "best_iteration": 3,
+            "best_iteration_collapsed": True,
+        }
+        self.assertFalse(_oo_rank_model_collapsed(ok))
+        self.assertTrue(_oo_rank_model_valid(ok))
+        self.assertTrue(_oo_rank_model_collapsed(bad))
+        self.assertFalse(_oo_rank_model_valid(bad))
+        self.assertTrue(
+            _oo_rank_model_collapsed(
+                {"booster_b64": "x", "solver": "lambdarank", "best_iteration": 2}
+            )
+        )
 
     def test_fit_refuses_all_nan_theme_column(self):
         from core.research.oo_rank_lambdarank import fit_lambdarank

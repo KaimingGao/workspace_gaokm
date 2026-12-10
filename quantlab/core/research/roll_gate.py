@@ -593,22 +593,10 @@ def _select_train_dates(full_train_dates: Set[str], slice_start_off: int, slice_
 
 
 def _theme_day_weights(x: np.ndarray, names: Sequence[str]) -> Optional[np.ndarray]:
-    """ŷ_τc Ridge 的主题日权重。没有 ``z_τc_theme_day`` 列则等权。"""
-    arr = np.asarray(x)
-    index = {str(n): i for i, n in enumerate(names)}
-    col_j = index.get("z_τc_theme_day")
-    if (
-        col_j is None
-        or arr.ndim != 2
-        or int(arr.shape[0]) == 0
-        or int(arr.shape[1]) != len(index)
-    ):
-        return None
-    col = np.asarray(arr[:, col_j], dtype=np.float64)
-    theme = np.isfinite(col) & (np.rint(col) == 1.0)
-    if not bool(theme.any()):
-        return None
-    return np.where(theme, 1.5, 1.0).astype(np.float64, copy=False)
+    """ŷ_τc 回归头按票主题权重（与枢纽 / 工厂同口径）。"""
+    from core.research.tau_theme import theme_row_weights_from_matrix
+
+    return theme_row_weights_from_matrix(x, names)
 
 
 def _fit_tc_lgb(
@@ -626,6 +614,7 @@ def _fit_tc_lgb(
     x, y, names, dates = _stack_days(use)
     if x.shape[0] < 80 or not names:
         return None
+    theme_w = _theme_day_weights(x, names)
     model, report = fit_tc_lgb_matrix(
         x,
         y,
@@ -636,6 +625,9 @@ def _fit_tc_lgb(
         cross_section_zscore=True,
         cross_section_zscore_y=True,
         clock="open",
+        sample_weights=(
+            None if theme_w is None else [float(v) for v in theme_w.tolist()]
+        ),
         extra_params=ROLL_GATE_LGB_EXTRA,
     )
     if model is None or not (isinstance(report, dict) and report.get("success")):
@@ -802,7 +794,9 @@ def _fit_rank_model(
     backend = _rank_backend(arm)
     if backend == "lambdarank":
         fit = _fit_rank_lambda(
-            days, train_dates, embargo_days=max(0, int(embargo_days))
+            days,
+            train_dates,
+            embargo_days=max(0, int(embargo_days)),
         )
         return ("lambdarank", fit) if fit is not None else ("", None)
     if backend != "ridge":

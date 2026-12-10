@@ -445,7 +445,7 @@ class TestRankLabels(unittest.TestCase):
         self.assertEqual(LAMBDARANK_TRUNCATION_LEVEL, 30)
         self.assertEqual(LAMBDARANK_Z_CLIP, 3.0)
         self.assertGreaterEqual(LAMBDARANK_MIN_CHILD_SAMPLES, 40)
-        self.assertGreaterEqual(LAMBDARANK_L2, 3.0)
+        self.assertEqual(LAMBDARANK_L2, 2.0)
         z = np.asarray([[10.0, -8.0], [1.0, 0.0]], dtype=np.float64)
         clipped = _apply_z_clip(z, 3.0)
         self.assertTrue(np.allclose(clipped, [[3.0, -3.0], [1.0, 0.0]]))
