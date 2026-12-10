@@ -494,7 +494,7 @@ score_stock(code) 续——
 | 训练宇宙 | 截面 z 与损失 / Holdout **均整观察池**。落盘 `train_universe=pool`（`zscore_universe` 恒 `pool`）。拟合 `watching_limit` 默认满池（`MODEL_FIT_MAX_SIZE`；UI 走 `readWatchingLimit()`） |
 | 训练窗 | 允许 **100～1060** 交易日；默认 **700** |
 | Holdout | 卡头 **1～60** 交易日，默认 **20**；拟合按该值切分 |
-| 训练 | `POST /api/quant/oo-rank` 拟合写 last report（单头 LambdaMART）；标签为日截面 **稠密名次** ``0..n-1``；鲁棒默认：truncation=30、截面 z 裁 ±3、min_leaf=50、num_leaves=31、depth=5、trees 上限 300、lr=0.02、L2=2、subsample=0.75+`bagging_freq=1`、窗内 NDCG@30 早停 patience=100（valid 等权），物理截断到最佳树数（API/UI/工厂同默认）；`best_iter < 8` 标 collapsed 并拒晋级；人审「启用研究 / 启用执行」写入槽（须有 booster；旧 Ridge 顶层戳若同窗已有 LambdaMART 包，重新启用即可改写，不重训；无包则拒晋级），不重训 |
+| 训练 | `POST /api/quant/oo-rank` 拟合写 last report（单头 LambdaMART）；标签为日截面 **稠密名次** ``0..n-1``；**验证默认**：truncation=30、截面 z 裁 ±3、min_leaf=50、num_leaves=31、depth=5、**trees=120**、lr=0.02、L2=2、**关 bagging**、**关早停**（跑满 trees；API/UI/工厂同默认）；`best_iter < 8` 标 collapsed 并拒晋级；人审「启用研究 / 启用执行」写入槽（须有 booster；旧 Ridge 顶层戳若同窗已有 LambdaMART 包，重新启用即可改写，不重训；无包则拒晋级），不重训 |
 | 回测 / live | 加载已启用模型（无 backend 开关），打相对分再编名次写入 `y_oo_rank`；成交明细 **oo_rank** 列。过门槛后买序按 `oo_rank_score`。两条排序头后端不同时，live、历史回测和回测中心都先把两路相对分换成当日分位再加权，计划后明细仍写原始分。`oo_rank_max` 开则入场另须 `max(oo_rank, τc_rank) ≤ N`（不是 y_oo / y_τc）；强档优先验 fuse+`oo_rank_strong_max`，不过退入场。排序头截面 z **只吃全池 L2**（不进批现算；缺 Cube 跳过写分）。名次写全池。旧落盘 `train_universe` / `zscore_universe=tier_a` 只审计，新戳强制 `pool` |
 | OOS | **Gate lift / Gate y%**（主；研究用 `rank < N`，默认 10/100，不是调仓名次 10/6）/ **NDCG@K** / TopK；**IC** / **ICIR** / **Rank IC** 仅对照 |
 

@@ -65,8 +65,8 @@ def lambdarank_num_threads() -> int:
 LAMBDARANK_TRUNCATION_LEVEL = 30
 # 截面 z 软裁剪：少切 GAP / 波动极端叶子；旧包无 z_clip 字段则推理不裁
 LAMBDARANK_Z_CLIP = 3.0
-# 容量上限 depth5/leaves31/300 棵；L2=2 + bagging + NDCG 早停控过拟合
-LAMBDARANK_N_ESTIMATORS = 300
+# 验证配置：trees=120；关 bagging；关早停（跑满 trees）。depth5/leaves31/L2=2 不变。
+LAMBDARANK_N_ESTIMATORS = 120
 LAMBDARANK_MAX_DEPTH = 5
 LAMBDARANK_NUM_LEAVES = 31
 LAMBDARANK_LEARNING_RATE = 0.02
@@ -74,10 +74,10 @@ LAMBDARANK_SUBSAMPLE = 0.75
 LAMBDARANK_COLSAMPLE = 0.8
 LAMBDARANK_MIN_CHILD_SAMPLES = 50
 LAMBDARANK_L2 = 2.0
-# LightGBM 必须 bagging_freq>0 才吃 subsample / bagging_fraction
-LAMBDARANK_BAGGING_FREQ = 1
-# 0=关早停；>0=窗内 NDCG patience；None=跟本常量（不落到回归库 50）
-LAMBDARANK_EARLY_STOPPING_ROUNDS = 100
+# LightGBM 必须 bagging_freq>0 才吃 subsample；0=关 bagging
+LAMBDARANK_BAGGING_FREQ = 0
+# 0=关早停（跑满 trees）；>0=窗内 NDCG patience；None=跟本常量（0 亦关）
+LAMBDARANK_EARLY_STOPPING_ROUNDS = 0
 
 _MODEL_BASENAME = "oo_rank_model.json"
 _LAST_REPORT_BASENAME = "oo_rank_last_report.json"
@@ -1172,9 +1172,9 @@ def fit_lambdarank(
 
     鲁棒默认：``truncation_level`` 盯前段配对、``z_clip`` 裁极端截面 z、L2 + bagging；
     容量上限 depth5 / leaves31 / 300 棵；``bagging_freq>0`` 才让 ``subsample`` 生效。
-    默认开窗内 NDCG@30 早停（``LAMBDARANK_EARLY_STOPPING_ROUNDS=100``）；
-    ``0`` 关闭（跑满 trees）；``None`` 跟库常量（不落到回归库 50）。
-    ``bagging_freq>0`` 才吃 subsample。
+    当前验证默认：**关早停**（跑满 ``n_estimators``）、**关 bagging**、trees=120。
+    ``early_stopping_rounds>0`` 可重开窗内 NDCG 早停；``bagging_freq>0`` 才吃 subsample。
+    ``None`` 跟库常量（常量 0=关，不落到回归库 50）。
 
     输出与推理共用：
     - ``coefficients``：feature importance (gain)，仅诊断

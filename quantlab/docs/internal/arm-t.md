@@ -208,7 +208,7 @@ HeadSpec：回归锁 `mse`，排序锁 `lambdarank`（`task_type=rank`；训练�
 
 排序头序列因子列裁 ±`LAMBDARANK_Z_CLIP`（与 Arm·L 同裁剪边界）。Holdout / val 卡片打 NDCG@30（`ndcg_k=30`）。选权看 val NDCG@30：回撤小于 0.01 留较新一轮，差过 0.01 才计入 patience。
 
-Arm·L 排序树：截断 30、300 棵上限、`max_depth=5`、`num_leaves=31`、`lr=0.02`、`subsample=0.75`、`colsample=0.8`、L2=2；`bagging_freq=1` 让 subsample 生效；窗内 NDCG@30 早停（patience=100，**valid 等权**），物理截断到最佳树数。`best_iter < 8` 标 `best_iteration_collapsed`（仍评估）。τc **回归**按票主题×1.5；τc_rank **只用** `z_τc_theme_day` 特征、不打样本权。
+Arm·L 排序树（**验证中**）：截断 30、**trees=120**、`max_depth=5`、`num_leaves=31`、`lr=0.02`、`colsample=0.8`、L2=2；**关 bagging**（`bagging_freq=0`）、**关早停**（跑满 120）。`best_iter < 8` 仍标 collapsed（关早停时通常=120）。τc **回归**按票主题×1.5；τc_rank **只用** `z_τc_theme_day` 特征、不打样本权。
 
 Arm·L 回归树（`RETURN_LGB`）：与排序对齐 trees 上限 300 / depth5 / leaves31 / `bagging_freq=1` / 早停 patience=100；仍保留更强正则 L1=20、L2=50、`subsample=0.85`（回归要压连续值，不跟排序 L2=2）。
 
@@ -380,7 +380,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 | 2026-12-10 | τc_rank **不**打 theme 样本权（特征保留）；早停 valid 等权。对照：theme 抬权≈32 → 去权≈84；同参 oo_rank≈197 |
 | 2026-12-10 | 扫尾：删 rank 侧 `stamp_theme`/`theme_scope` 死字段；审计 canvas 收口；changelog 与终态对齐 |
 | 2026-12-10 | P1：回归 stump 读顶层 `best_iteration`；LGB/排序打 `best_iteration_collapsed`；collapsed 拒晋级；回归早停 valid 等权；LambdaMART `None` patience=100 |
-| 2026-12-10 | 排序验证试过 trees 120 / 关 bagging / 关早停，已改回 300 + bagging + NDCG 早停；扫尾去掉验证文案残留 |
+| 2026-12-10 | 排序再次验证：trees 120、关 bagging、关早停（对照 300+bagging+NDCG 早停） |
 | 2026-11-20 | 训练 batch 上限改为 1024。页面、`harden_fit_params` 和训练入口同一边界 |
 | 2026-11-20 | 四头因子明确读日线物化：oo 222、开盘 τc 218；不读分钟 322 列 |
 | 2026-11-20 | 排序头去掉日 z 保值。损失只留日内减均值后的 LambdaRank，不再写 `rank_value_weight` |

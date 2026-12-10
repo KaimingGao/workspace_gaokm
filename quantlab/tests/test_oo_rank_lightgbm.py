@@ -99,27 +99,23 @@ class TestOoRankLightgbmLambda(unittest.TestCase):
         active = fit.get("active_features") or []
         self.assertIn("mom3", active)
 
-    def test_defaults_trees300_bagging_and_early_stop(self):
+    def test_defaults_trees120_no_bagging_no_early_stop(self):
         from core.research.oo_rank_lambdarank import (
             LAMBDARANK_BAGGING_FREQ,
             LAMBDARANK_EARLY_STOPPING_ROUNDS,
             LAMBDARANK_N_ESTIMATORS,
         )
 
-        self.assertEqual(LAMBDARANK_N_ESTIMATORS, 300)
-        self.assertEqual(LAMBDARANK_BAGGING_FREQ, 1)
-        self.assertGreater(LAMBDARANK_EARLY_STOPPING_ROUNDS, 0)
+        self.assertEqual(LAMBDARANK_N_ESTIMATORS, 120)
+        self.assertEqual(LAMBDARANK_BAGGING_FREQ, 0)
+        self.assertEqual(LAMBDARANK_EARLY_STOPPING_ROUNDS, 0)
 
     def test_fit_enables_bagging_and_early_stop(self):
         import lightgbm as lgb
 
-        from core.research.oo_rank_lambdarank import (
-            LAMBDARANK_EARLY_STOPPING_ROUNDS,
-            fit_lambdarank,
-        )
+        from core.research.oo_rank_lambdarank import fit_lambdarank
 
-        # 验证 bagging + NDCG@30 早停；不得触发全窗二次重训
-        self.assertGreater(LAMBDARANK_EARLY_STOPPING_ROUNDS, 0)
+        # 显式打开 bagging + NDCG@30 早停仍可用；不得触发全窗二次重训
         days = _synth_days(40, 16, seed=9)
         with _patch_rank_l2_as_batch(), patch(
             "lightgbm.train", wraps=lgb.train
