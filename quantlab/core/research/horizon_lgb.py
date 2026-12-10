@@ -40,25 +40,25 @@ HORIZON_LGB = {
     "lambda_l2": 20.0,
     "min_data_in_leaf": 20,
 }
-# 回归头（ŷ_oo / ŷ_τc）专用：低学习率 + 强正则 + 早停决定树数。
+# 回归头（ŷ_oo / ŷ_τc）专用：与排序验证档对齐 trees/lr/bagging/早停；
 # 与 Horizon 概率头解耦，避免把 τ30…90 的既有口径一起改掉。
-# 树骨架与排序对齐：trees 上限 300 / depth5 / leaves31；bagging 让 subsample 生效；
-# 早停 patience=100。L1/L2 仍明显强于排序（回归要压连续值幅度）。
+# depth5 / leaves31 同排序；trees=120、lr=0.02、关 bagging、关早停（跑满 trees）。
+# L1/L2 仍明显强于排序（回归要压连续值幅度）；theme×1.5 仍仅 τc。
 RETURN_LGB = {
-    "n_estimators": 300,
+    "n_estimators": 120,
     "max_depth": 5,
     "num_leaves": 31,
-    "learning_rate": 0.05,
+    "learning_rate": 0.02,
     "subsample": 0.85,
     "colsample_bytree": 0.8,
     "lambda_l1": 20.0,
     "lambda_l2": 50.0,
     "min_data_in_leaf": 50,
-    "bagging_freq": 1,
-    "early_stopping_rounds": 100,
+    "bagging_freq": 0,
+    "early_stopping_rounds": 0,
 }
 DEFAULT_EARLY_STOPPING_ROUNDS = 50
-# 回归头早停 patience（与 RETURN_LGB 同步；Horizon 概率头仍用上面的 50）
+# 回归头早停 patience（与 RETURN_LGB 同步；0=关；Horizon 概率头仍用上面的 50）
 RETURN_EARLY_STOPPING_ROUNDS = int(RETURN_LGB["early_stopping_rounds"])
 
 
@@ -610,7 +610,14 @@ def _fit_lightgbm(
     cbs = list(callbacks or [])
     if valid_set is not None:
         train_kw["valid_sets"] = [valid_set]
-        rounds = int(early_stopping_rounds or DEFAULT_EARLY_STOPPING_ROUNDS)
+        # 勿用 ``or``：early_stopping_rounds=0 表示关早停，不能回退到默认 50。
+        if early_stopping_rounds is None:
+            rounds = int(DEFAULT_EARLY_STOPPING_ROUNDS)
+        else:
+            try:
+                rounds = int(early_stopping_rounds)
+            except (TypeError, ValueError):
+                rounds = int(DEFAULT_EARLY_STOPPING_ROUNDS)
         if rounds > 0:
             cbs.append(lgb.early_stopping(rounds, verbose=False))
     if cbs:

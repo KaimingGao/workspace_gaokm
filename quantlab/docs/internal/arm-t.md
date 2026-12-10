@@ -210,7 +210,7 @@ HeadSpec：回归锁 `mse`，排序锁 `lambdarank`（`task_type=rank`；训练�
 
 Arm·L 排序树（**验证中**）：截断 30、**trees=120**、`max_depth=5`、`num_leaves=31`、`lr=0.02`、`colsample=0.8`、L2=2；**关 bagging**（`bagging_freq=0`）、**关早停**（跑满 120）。`best_iter < 8` 仍标 collapsed（关早停时通常=120）。τc **回归**按票主题×1.5；τc_rank **只用** `z_τc_theme_day` 特征、不打样本权。
 
-Arm·L 回归树（`RETURN_LGB`）：与排序对齐 trees 上限 300 / depth5 / leaves31 / `bagging_freq=1` / 早停 patience=100；仍保留更强正则 L1=20、L2=50、`subsample=0.85`（回归要压连续值，不跟排序 L2=2）。
+Arm·L 回归树（`RETURN_LGB`）：trees/lr/bagging/早停对齐排序验证档（**trees=120** / `lr=0.02` / **关 bagging** / **关早停**）；depth5 / leaves31 不变；仍保留更强正则 L1=20、L2=50、`subsample=0.85`（回归要压连续值，不跟排序 L2=2）。
 
 排序（及回归融合）损失只在训练日反传。每个 epoch 在 val 上打主指标用于选权（回归 MSE、排序 NDCG@30），Holdout 另打一套截面指标只记日志。训练结束后用 **best** 权重再打一次 Holdout。
 
@@ -374,6 +374,7 @@ PYTHONUNBUFFERED=1 .venv/bin/python scripts/run_yhat_transformer_holdout.py --he
 | 2026-12-09 | Arm·L 排序回到鲁棒默认（100 棵上限、depth4、leaves16、L2=5、subsample0.75）；`fit_lambdarank` 开 `bagging_freq` 与窗内 NDCG 早停 |
 | 2026-12-10 | Arm·L 排序终态：trees 上限 300、depth5/leaves31、L2=2、bagging_freq=1、NDCG 早停 patience=100；拟合日志打印 trees_cap / best_iter / bagging / early_stop |
 | 2026-12-10 | Arm·L 回归对齐排序骨架：`RETURN_LGB` trees=300、bagging_freq=1、早停 patience=100；L1/L2 仍 20/50 |
+| 2026-12-10 | Arm·L 回归跟齐排序验证档：`RETURN_LGB` trees=120 / lr=0.02 / 关 bagging / 关早停；关早停时不切窗内 valid；`early_stopping_rounds=0` 不再被 `_fit_lightgbm` 误回退 |
 | 2026-12-10 | Arm·L 排序 NDCG@10 / 长 val / 全窗重训实验导致 best_iteration 过小与历史回测退化，已回退为 NDCG@30、20 日 val、最佳树数截断；树参数与 truncation=30 不变 |
 | 2026-12-10 | Arm·L 审计扫尾：L/R parity 忽略残留 `seq_core`；`best_iteration_collapsed`；日志打印实 threads；排序 `lr` 0.05→0.02 |
 | 2026-12-10 | theme 按票权重下沉 `tau_theme`（仅 τc **回归** / roll_gate LGB）；修路过「日 max」整日抬权；OOS `DEFAULT_NDCG_K`/API/UI=30 |

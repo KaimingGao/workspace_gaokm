@@ -219,13 +219,24 @@ class TestReturnLgbAlignRankSkeleton(unittest.TestCase):
             RETURN_EARLY_STOPPING_ROUNDS,
             RETURN_LGB,
         )
+        from core.research.oo_rank_lambdarank import (
+            LAMBDARANK_BAGGING_FREQ,
+            LAMBDARANK_EARLY_STOPPING_ROUNDS,
+            LAMBDARANK_LEARNING_RATE,
+            LAMBDARANK_N_ESTIMATORS,
+        )
 
-        self.assertEqual(int(RETURN_LGB["n_estimators"]), 300)
+        # trees / lr / bagging / 早停 对齐当前排序验证档
+        self.assertEqual(int(RETURN_LGB["n_estimators"]), int(LAMBDARANK_N_ESTIMATORS))
+        self.assertEqual(float(RETURN_LGB["learning_rate"]), float(LAMBDARANK_LEARNING_RATE))
+        self.assertEqual(int(RETURN_LGB["bagging_freq"]), int(LAMBDARANK_BAGGING_FREQ))
+        self.assertEqual(
+            int(RETURN_LGB["early_stopping_rounds"]),
+            int(LAMBDARANK_EARLY_STOPPING_ROUNDS),
+        )
+        self.assertEqual(int(RETURN_EARLY_STOPPING_ROUNDS), 0)
         self.assertEqual(int(RETURN_LGB["max_depth"]), 5)
         self.assertEqual(int(RETURN_LGB["num_leaves"]), 31)
-        self.assertEqual(int(RETURN_LGB["bagging_freq"]), 1)
-        self.assertEqual(int(RETURN_EARLY_STOPPING_ROUNDS), 100)
-        self.assertEqual(int(RETURN_LGB["early_stopping_rounds"]), 100)
         # 回归仍明显强于排序 L2
         self.assertGreaterEqual(float(RETURN_LGB["lambda_l2"]), 20.0)
         self.assertGreaterEqual(float(RETURN_LGB["lambda_l1"]), 10.0)
@@ -272,6 +283,54 @@ class TestReturnLgbAlignRankSkeleton(unittest.TestCase):
             )
         self.assertEqual(captured["params"].get("bagging_freq"), 1)
         self.assertLess(float(captured["params"].get("subsample")), 1.0)
+
+    def test_early_stopping_zero_does_not_fallback(self):
+        try:
+            import lightgbm as lgb
+        except ImportError:
+            self.skipTest("lightgbm not installed")
+
+        from unittest import mock
+
+        import numpy as np
+
+        from core.research.horizon_lgb import _fit_lightgbm
+
+        rng = np.random.default_rng(2)
+        x = rng.normal(size=(40, 2))
+        y = x[:, 0]
+        w = np.ones(40)
+        captured: dict = {}
+
+        real_train = lgb.train
+
+        def _capture_train(*, params, train_set, num_boost_round, **kw):
+            captured["callbacks"] = list(kw.get("callbacks") or [])
+            return real_train(
+                params=params,
+                train_set=train_set,
+                num_boost_round=num_boost_round,
+                **kw,
+            )
+
+        with mock.patch("lightgbm.train", side_effect=_capture_train):
+            _fit_lightgbm(
+                x,
+                y,
+                w,
+                n_estimators=4,
+                max_depth=2,
+                learning_rate=0.2,
+                subsample=1.0,
+                valid_x=x[:8],
+                valid_y=y[:8],
+                valid_w=np.ones(8),
+                early_stopping_rounds=0,
+            )
+        # 0 必须关早停，不能因 falsy 回退到默认 50
+        self.assertFalse(
+            any("early_stopping" in type(c).__name__.lower() for c in captured.get("callbacks", []))
+        )
 
 
 if __name__ == "__main__":

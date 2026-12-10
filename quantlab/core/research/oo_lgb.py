@@ -270,19 +270,6 @@ def fit_oo_lgb_matrix(
     else:
         w = np.ones(n_fit, dtype=np.float64)
 
-    # 训练窗内部再切一段时间序验证集，用于早停；不碰最终 Holdout。
-    from core.research.holdout import split_internal_validation
-
-    valid_mask = None
-    valid_meta: Dict[str, Any] = {"enabled": False}
-    if dates_c is not None and len(dates_c) == n_fit and n_fit >= 200:
-        _, va_mask, valid_meta = split_internal_validation(
-            list(dates_c),
-            embargo_days=max(1, int(horizon_days or 1)),
-        )
-        if valid_meta.get("enabled"):
-            valid_mask = np.asarray(va_mask, dtype=bool)
-
     hyper = dict(RETURN_LGB)
     explicit_min_data = bool(extra_params and "min_data_in_leaf" in extra_params)
     if extra_params:
@@ -304,6 +291,25 @@ def fit_oo_lgb_matrix(
         bag_freq = int(hyper.get("bagging_freq", 0) or 0)
     except (TypeError, ValueError):
         bag_freq = 0
+
+    # 仅 early_stopping_rounds>0 才切窗内 valid（与 LambdaMART 同）；关早停则跑满全窗。
+    from core.research.holdout import split_internal_validation
+
+    valid_mask = None
+    valid_meta: Dict[str, Any] = {"enabled": False}
+    if (
+        es_rounds > 0
+        and dates_c is not None
+        and len(dates_c) == n_fit
+        and n_fit >= 200
+    ):
+        _, va_mask, valid_meta = split_internal_validation(
+            list(dates_c),
+            embargo_days=max(1, int(horizon_days or 1)),
+        )
+        if valid_meta.get("enabled"):
+            valid_mask = np.asarray(va_mask, dtype=bool)
+
     if valid_mask is not None:
         tr = ~valid_mask
         x_fit = np.ascontiguousarray(x_z[tr])
@@ -379,8 +385,9 @@ def fit_oo_lgb_matrix(
     blob["solver"] = "lightgbm"
     blob["y_cross_section_zscore"] = bool(y_zscore_applied)
     blob["label_winsor_q"] = float(DEFAULT_LABEL_WINSOR_Q)
-    blob["early_stopping"] = bool(valid_mask is not None)
-    blob["early_stopping_rounds"] = int(es_rounds) if valid_mask is not None else 0
+    used_es = bool(valid_mask is not None and es_rounds > 0)
+    blob["early_stopping"] = used_es
+    blob["early_stopping_rounds"] = int(es_rounds) if used_es else 0
     blob["bagging_freq"] = (
         int(bag_freq) if bag_freq > 0 and float(hyper.get("subsample") or 1.0) < 1.0 else 0
     )
@@ -408,8 +415,8 @@ def fit_oo_lgb_matrix(
         "horizon_days": int(horizon_days or 1),
         "y_cross_section_zscore": bool(y_zscore_applied),
         "label_winsor_q": float(DEFAULT_LABEL_WINSOR_Q),
-        "early_stopping": bool(valid_mask is not None),
-        "early_stopping_rounds": int(es_rounds) if valid_mask is not None else 0,
+        "early_stopping": used_es,
+        "early_stopping_rounds": int(es_rounds) if used_es else 0,
         "bagging_freq": blob["bagging_freq"],
         "best_iteration": int(best_iter),
         "trees_used": int(trees_used),
