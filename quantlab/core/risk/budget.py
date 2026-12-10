@@ -89,32 +89,6 @@ def clip_buy_to_risk_budget(
     return out
 
 
-def build_running_exposure_mv(
-    holdings: List[dict],
-    *,
-    sector_map: Optional[Dict[str, str]] = None,
-) -> Tuple[Dict[str, float], Dict[str, float]]:
-    """从持仓构建 code→市值、行业→市值（缺 market_value 时用 cost×shares）。"""
-    from core.portfolio_optimize import _sector_for, load_sector_map
-
-    smap = sector_map if sector_map is not None else load_sector_map()
-    name_mv: Dict[str, float] = {}
-    sector_mv: Dict[str, float] = {}
-    for h in holdings or []:
-        code = str(h.get("stock_code") or "")
-        if not code:
-            continue
-        mv = float(h.get("market_value") or 0)
-        if mv <= 0:
-            mv = float(h.get("cost") or 0) * float(h.get("shares") or 0)
-        if mv <= 0:
-            continue
-        sector = str(h.get("sector") or _sector_for(code, smap))
-        name_mv[code] = float(name_mv.get(code) or 0.0) + mv
-        sector_mv[sector] = float(sector_mv.get(sector) or 0.0) + mv
-    return name_mv, sector_mv
-
-
 def _realized_vol(closes: List[float]) -> Optional[float]:
     if len(closes) < 5:
         return None

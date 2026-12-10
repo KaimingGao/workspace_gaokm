@@ -20,7 +20,7 @@ import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Dict, List
 
 import numpy as np
 
@@ -170,7 +170,7 @@ def main():
     report_dir.mkdir(parents=True, exist_ok=True)
 
     print("=" * 76)
-    print(f"大盘闸门验证 v2（product paper_replay + L2 立方 z-score）")
+    print("大盘闸门验证 v2（product paper_replay + L2 立方 z-score）")
     print(f"  pool≤{args.max_names}  holdout={args.holdout_days}d  lookback={lookback}d")
     print(f"  crash={args.crash_threshold}%  weak={args.weak_threshold}%  topk={args.topk_buy}")
     print("=" * 76)
@@ -180,7 +180,7 @@ def main():
     stock_bars = _load_bars(args.max_names, lookback)
     print(f"  有效 {len(stock_bars)} 只")
 
-    print(f"\n[2/4] 全池 open gap 中位数 + 分组...")
+    print("\n[2/4] 全池 open gap 中位数 + 分组...")
     median_by_day = _median_open_gap_by_day(stock_bars)
     day_groups = _group_days(median_by_day, args.crash_threshold, args.weak_threshold)
     for k in ("bull", "weak", "crash"):
@@ -188,7 +188,7 @@ def main():
         if gs:
             print(f"  · {k}: {len(gs)}d  gap∈[{min(gs):.2f}%, {max(gs):.2f}%]  median={np.median(gs):.2f}%")
 
-    print(f"\n[3/4] product paper_replay（L2 立方 z-score，与实盘同口径）...")
+    print("\n[3/4] product paper_replay（L2 立方 z-score，与实盘同口径）...")
     from core.backtest.paper_replay import backtest_paper_replay
     res = backtest_paper_replay(
         dict(stock_bars), top_k=None, lookback=lookback,
@@ -208,7 +208,6 @@ def main():
     rebalance_days = sorted(set(str(t.get("as_of") or "")[:10]
                                  for t in sim_trades if isinstance(t, dict)))
     if rebalance_days:
-        cut = rebalance_days[-args.holdout_days - 1] if len(rebalance_days) > args.holdout_days else rebalance_days[0]
         # 只保留最后 holdout_days+1 天
         keep_days = set(rebalance_days[-(args.holdout_days + 1):])
         sim_trades = [t for t in sim_trades if str(t.get("as_of") or "")[:10] in keep_days]
@@ -216,7 +215,7 @@ def main():
 
     day_groups_h = {k: [d for d in v if d in keep_days] for k, v in day_groups.items()}
 
-    print(f"\n[4/4] 分组归因（product Ridge + L2 z-score）...")
+    print("\n[4/4] 分组归因（product Ridge + L2 z-score）...")
     analysis = _attribute(sim_trades, day_groups_h, args.topk_buy)
 
     print("\n  ┌─ 归因诊断（product 口径）──────────────────────────────────────────────────────┐")

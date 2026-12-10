@@ -805,7 +805,7 @@ def manual_sell_intents(
         else:
             sell_shares = held
 
-        from core.paper.tplus1 import TPLUS1_LOCK_REASON, clip_sell_shares
+        from core.paper.tplus1 import clip_sell_shares
 
         sell_shares, t1_meta = clip_sell_shares(h, sell_shares, as_of=as_of)
         if sell_shares <= 1e-9:

@@ -6,8 +6,6 @@ from typing import Any, Dict, List, Optional
 
 from agent.intent import (
     INTENT_BUY,
-    INTENT_POSITION,
-    INTENT_QUANT,
     INTENT_SIGNAL,
     classify_intent,
 )

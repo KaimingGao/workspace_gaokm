@@ -72,7 +72,7 @@ export function overviewRangeFact(minRaw, maxRaw) {
   return { v: "—" };
 }
 
-/** 概览「上次」：仓写入时间，缩成月-日 时:分。 */
+/** 概览「写入」：仓写入时间，缩成月-日 时:分（写入票数由调用方拼接）。 */
 export function overviewFetchedFact(raw) {
   const s = String(raw || "").trim();
   const m = s.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/);

@@ -94,6 +94,7 @@ def get_bars(
     offline_ok: bool = False,
     offline_only: bool = False,
     reject_quote_fallback: Optional[bool] = None,
+    write_cache: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """返回 dict 信封。类型化请用 ``MarketDataService.get_bars``。"""
     return get_default_service().get_bars(
@@ -107,6 +108,7 @@ def get_bars(
         offline_ok=offline_ok,
         offline_only=offline_only,
         reject_quote_fallback=reject_quote_fallback,
+        write_cache=write_cache,
     ).as_dict()
 
 

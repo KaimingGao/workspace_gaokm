@@ -10,7 +10,7 @@ import json
 import os
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.paths import PAPER_PATH
 
@@ -437,8 +437,6 @@ class AgentOpsService:
 
         health: Dict[str, Any] = {}
         try:
-            from quant.services.quant_service import QuantService
-
             # health 经 quant skill 同路径
             from quant.skill.engine import QuantEngine
 

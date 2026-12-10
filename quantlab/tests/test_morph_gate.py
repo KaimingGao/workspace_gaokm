@@ -562,7 +562,7 @@ class MorphGateUnitTests(unittest.TestCase):
         opens["000011"] = 10.0 * 0.97
         prices["000011"] = opens["000011"]
 
-        out = plan_rank_lot_day(
+        plan_rank_lot_day(
             scored=scored,
             holdings=[],
             cash=200_000.0,

@@ -4,7 +4,10 @@
 """
 
 
+import contextvars
 import os
+from contextlib import contextmanager
+from typing import Iterator
 # —— 缓存 TTL ——
 DAILY_CACHE_HOURS = 24.0
 FUNDAMENTALS_CACHE_HOURS = 24.0
@@ -170,6 +173,37 @@ def minute_warmup_stale_hours() -> float:
     except (TypeError, ValueError):
         v = float(MINUTE_WARMUP_STALE_HOURS)
     return max(1.0, min(v, 168.0))
+
+
+# —— 读路径禁写 ——
+# 产品消费上下文（``materialized_consumer``）只读 L0 仓，不允许远端补拉落盘；
+# 只有 L0 刷新任务与显式按钮可写。用 ContextVar 而非环境变量：并发回测
+# 不能把禁写打到物化 / L0 线程上。spawn 进程池不复制 contextvar，
+# initializer 里要按父进程采样再绑一次。
+_cache_write_allowed: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "quantlab_cache_write_allowed",
+    default=True,
+)
+
+
+def cache_write_allowed() -> bool:
+    """当前上下文是否允许把远端日线写进本地仓。"""
+    return bool(_cache_write_allowed.get())
+
+
+def set_cache_write_allowed(allowed: bool) -> None:
+    """进程池 initializer 用：直接覆盖，不取 token（工人线程复用会残留）。"""
+    _cache_write_allowed.set(bool(allowed))
+
+
+@contextmanager
+def cache_write_scope(allowed: bool) -> Iterator[bool]:
+    """临时切换本上下文的日线写仓许可。"""
+    token = _cache_write_allowed.set(bool(allowed))
+    try:
+        yield bool(allowed)
+    finally:
+        _cache_write_allowed.reset(token)
 
 
 def minute_isolated_timeout_sec() -> float:

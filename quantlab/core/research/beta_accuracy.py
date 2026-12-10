@@ -138,24 +138,6 @@ def fingerprint_blocker_is_group_local(msg: str, *, from_group: bool = False) ->
     return False
 
 
-def dates_span_from_panel_rows(
-    xs: Sequence[Dict[str, Any]],
-    *,
-    date_key: str = "decision_date",
-) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    dates = []
-    for row in xs or []:
-        if not isinstance(row, dict):
-            continue
-        d = str(row.get(date_key) or row.get("date") or "")[:10]
-        if len(d) >= 10 and d[4] == "-":
-            dates.append(d)
-    if not dates:
-        return None, None, None
-    dates.sort()
-    return dates[0], dates[-1], f"{dates[0]}→{dates[-1]}"
-
-
 def apply_collinearity_policy(
     xs: List[Dict[str, float]],
     active: List[str],

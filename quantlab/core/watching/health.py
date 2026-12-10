@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from core.paths import WATCHING_PATH
-from core.watching.store import read_watching, validate_watching
+from core.watching.store import read_watching
 
 
 def _parse_updated_at(raw: Optional[str]) -> Optional[datetime]:
@@ -90,8 +90,3 @@ def check_watching_health(
         "issues": issues,
         "warnings": warnings,
     }
-
-
-def validate_watching_payload(data: Any) -> Dict[str, Any]:
-    """API 保存前校验，返回 cleaned 数据或抛 ValueError。"""
-    return validate_watching(data)

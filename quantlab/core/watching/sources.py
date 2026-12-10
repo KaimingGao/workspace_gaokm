@@ -42,11 +42,6 @@ def _resolve_entry(raw: str, hint_name: str = "") -> tuple:
     return text, hint
 
 
-def _resolve_code(raw: str) -> str:
-    code, _ = _resolve_entry(raw)
-    return code
-
-
 def _pull_source(source: dict) -> Dict[str, Any]:
     """拉取一条 source → {entries, error, note}。"""
     stype = str(source.get("type") or "").lower()
@@ -89,10 +84,6 @@ def _pull_source(source: dict) -> Dict[str, Any]:
 def _entries_from_source(source: dict) -> List[tuple]:
     """从 source 取出 [(raw_or_code, hint_name), ...]。"""
     return list(_pull_source(source).get("entries") or [])
-
-
-def _codes_from_source(source: dict) -> List[str]:
-    return [raw for raw, _ in _entries_from_source(source)]
 
 
 def refresh_watchlist(

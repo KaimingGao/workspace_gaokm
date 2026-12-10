@@ -24,12 +24,10 @@ from core.t0.config import (
     t0_dir_label,
 )
 from core.t0.rules import (
-    _error_result,
     _fill_buy,
     _fill_sell,
     _finite_float,
     _lot_floor,
-    _ref_price,
     _skip_result,
     _t0_qty_lots,
 )
@@ -624,24 +622,6 @@ def tau_leg2_fill_price_ok(
             ),
         }
     return {**base, "ok": True, "skipped": True, "reason": "非正/反T，跳过出场价门禁"}
-
-
-def _leg2_tau_target_px(
-    *,
-    ref: float,
-    y_tau: Optional[float],
-    direction: str,
-    cfg: dict,
-) -> Optional[float]:
-    """第二腿目标价：仅 τ 出场 bound；闸关/缺 ŷ_τ → None（盘中不触价，等止损/追价/EOD）。"""
-    return tau_exit_bound_px(ref=ref, y_tau=y_tau, direction=direction, cfg=cfg)
-
-
-def _leg2_breakeven_target_px(*, leg1_px: float, direction: str) -> Optional[float]:
-    """缺 ŷ_τ 时第二腿回退目标：以 leg1 成交价为平盘线。"""
-    if leg1_px is None or float(leg1_px) <= 0:
-        return None
-    return float(leg1_px)
 
 
 def _stb_chase_buy_cap_px(

@@ -43,7 +43,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -848,24 +848,6 @@ def cross_section_rank_ic(
 # --------------------------------------------------------------------------- #
 # 6. 因子元信息（语法说明）
 # --------------------------------------------------------------------------- #
-DSL_FIELDS = ["$close", "$open", "$high", "$low", "$volume", "$vwap"]
-
-DSL_FUNCTIONS = [
-    ("Ref(x, n)", "n 天前的值"),
-    ("Mean(x, n) / MA(x, n)", "n 日均值"),
-    ("Std(x, n)", "n 日标准差"),
-    ("Var(x, n)", "n 日方差"),
-    ("Max(x, n) / Ts_Max(x, n)", "n 日最大值"),
-    ("Min(x, n) / Ts_Min(x, n)", "n 日最小值"),
-    ("Delta(x, n)", "x - Ref(x, n)"),
-    ("ROC(x, n)", "x / Ref(x, n) - 1"),
-    ("Ts_Rank(x, n)", "x 在最近 n 天的时序排名(0~1)"),
-    ("RSV(x, n)", "(x-Min)/(Max-Min)"),
-    ("Corr(x, y, n)", "n 日相关系数"),
-    ("Cov(x, y, n)", "n 日协方差"),
-    ("CS_Rank(x)", "横截面排名(0~1)，需多票"),
-    ("CS_ZScore(x)", "横截面 z-score，需多票"),
-]
 
 DSL_EXAMPLES = [
     ("ROC($close, 5)", "5 日收益率"),
@@ -876,20 +858,3 @@ DSL_EXAMPLES = [
     ("RSV($close, 9)", "9 日 RSV"),
     ("Delta($close, 1) / Ref($close, 1)", "单日涨跌幅"),
 ]
-
-
-def dsl_cheatsheet() -> str:
-    """返回 DSL 语法速查。"""
-    lines = ["# 因子表达式 DSL 语法", ""]
-    lines.append("字段: " + ", ".join(DSL_FIELDS))
-    lines.append("")
-    lines.append("时序函数:")
-    for sig, desc in DSL_FUNCTIONS:
-        lines.append(f"  {sig}  — {desc}")
-    lines.append("")
-    lines.append("运算符: + - * / ( )")
-    lines.append("")
-    lines.append("示例:")
-    for ex, desc in DSL_EXAMPLES:
-        lines.append(f"  {ex}  # {desc}")
-    return "\n".join(lines)

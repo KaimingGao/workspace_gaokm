@@ -100,7 +100,7 @@ def _load_items(max_names: int, lookback: int) -> List[Tuple[str, list]]:
 def _assemble_oo(items: Sequence[Tuple[str, list]]):
     from core.research.oo_model_compact import _oo_stock_job, _stack_blocks
     from core.signal.factors.alpha_oo import (
-        alpha_oo_core_raw_names, apply_aoo_core_policy, is_alpha_oo_raw_key,
+        alpha_oo_core_raw_names, apply_aoo_core_policy,
     )
     from core.signal.factors.z_oo import is_z_oo_key
 
@@ -443,7 +443,7 @@ def main() -> int:
         train_days = lookback - args.holdout_days
 
     print("=" * 76)
-    print(f"大盘闸门离线验证（内存 z-score，不碰 L2 立方）")
+    print("大盘闸门离线验证（内存 z-score，不碰 L2 立方）")
     print(f"  pool≤{args.max_names}  holdout={args.holdout_days}d  "
           f"train={train_days}d  lookback={lookback}d")
     print(f"  crash={args.crash_threshold}%  weak={args.weak_threshold}%  "
@@ -460,7 +460,7 @@ def main() -> int:
     stock_bars = _load_stock_bars_dict(items)
 
     # ── Step 2: 组装因子面板 ─────────────────────────────────────────
-    print(f"\n[2/6] 组装因子面板...")
+    print("\n[2/6] 组装因子面板...")
     print("  · OO alpha158 (内存 z-score，不碰 L2 open 立方)...")
     X_oo, y_oo, names_oo, dates_oo, codes_oo, oo_feat = _assemble_oo(items)
     print(f"    oo: X={X_oo.shape}  n_codes={len(set(codes_oo))}  feat={len(oo_feat)}")
@@ -488,7 +488,7 @@ def main() -> int:
           f"len(y)={len(y_oo)}  max_tr_o={max(tr_o) if tr_o else 'N/A'}")
 
     # ── Step 4: Ridge fit + predict ────────────────────────────────────
-    print(f"\n[4/6] Ridge fit → predict（cross_section_zscore=True 内存 z-score）...")
+    print("\n[4/6] Ridge fit → predict（cross_section_zscore=True 内存 z-score）...")
     print("  · OO head...")
     preds_oo = _ridge_fit_predict(
         X_oo, names_oo, y_oo, dates_oo, codes_oo, oo_feat,
@@ -518,7 +518,7 @@ def main() -> int:
     print(f"  · fuse({fuse_w_oo}·oo + {fuse_w_tc}·tc) → {len(fuses)} rows")
 
     # ── Step 5: 全池 open gap 中位数 + 分组 ───────────────────────────
-    print(f"\n[5/6] 全池 open gap 中位数 + 分组...")
+    print("\n[5/6] 全池 open gap 中位数 + 分组...")
     median_by_day = _median_open_gap_by_day(stock_bars)
     day_groups = _group_days(
         median_by_day,

@@ -235,7 +235,6 @@ class TestYhatTfHardenParams(unittest.TestCase):
         keep, _ = harden_fit_params("oo", {"t_sample_pct": 25})
         self.assertNotIn("t_sample_pct", keep)
         self.assertNotIn("--t-sample-frac", build_holdout_cli("oo", keep))
-        from core.research.yhat_tf_desk import without_retired_param_warnings
 
         stale = {
             "param_warnings": [

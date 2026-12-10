@@ -94,21 +94,6 @@ def _parse_max_rounds(cfg: Optional[dict], n_slots: int) -> int:
         return min(default, 16)
 
 
-def _open_leg1_cash_lock(out: dict) -> float:
-    """未平正 T 第一腿占用的现金（反 T 卖开不占买侧现金）。"""
-    direction = str(out.get("direction_used") or "")
-    bought = int(out.get("bought_qty") or 0)
-    sold_back = int(out.get("sold_back_qty") or 0)
-    if direction != "buy_then_sell" or bought <= sold_back:
-        return 0.0
-    for t in out.get("trades") or []:
-        if not isinstance(t, dict):
-            continue
-        if str(t.get("side") or "").endswith("buy"):
-            return max(0.0, -float(t0_leg_cash_delta(t)))
-    return 0.0
-
-
 def _try_apply_slot_trades(
     trades: Sequence[dict],
     *,

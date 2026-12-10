@@ -21,6 +21,7 @@ from core.data.policy import (
     FUNDAMENTALS_CACHE_HOURS,
     MINUTE_CACHE_HOURS,
     NEWS_CACHE_HOURS,
+    cache_write_allowed,
 )
 from core.store import assess_quality
 
@@ -232,9 +233,14 @@ class MarketDataService:
         offline_ok: bool = False,
         offline_only: bool = False,
         reject_quote_fallback: Optional[bool] = None,
+        write_cache: Optional[bool] = None,
     ) -> BarsResult:
         if reject_quote_fallback is None:
             reject_quote_fallback = bool(offline_ok or offline_only)
+        # 读路径禁写：消费上下文里默认不落盘（Read-only consumer）。
+        # 批量走子进程时必须在这里解析好再塞 kwargs，子进程看不到 ContextVar。
+        if write_cache is None:
+            write_cache = cache_write_allowed()
         from core.data.pit import bars_as_of
 
         policy = normalize_adjust_policy(adjust)
@@ -248,6 +254,7 @@ class MarketDataService:
             adjust=policy,
             offline_ok=offline_ok,
             offline_only=offline_only,
+            write_cache=bool(write_cache),
         )
         bars = list(bars or [])
         data_source = str(data_source or "")
@@ -365,6 +372,8 @@ class MarketDataService:
         """线程内 self.get_bars：尊重实例 ports（测试注入 / 非默认 Service）。"""
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
+        # 进程池专用参数：线程路径不做单票超时，别透给 get_bars 触发 TypeError
+        kwargs.pop("timeout", None)
         if not codes:
             return []
         if len(codes) == 1:
@@ -398,6 +407,8 @@ class MarketDataService:
     ) -> List[Dict[str, Any]]:
         """批量日线；默认 Service 走进程池 worker，其它实例走线程以保留注入 ports。"""
         kwargs.setdefault("adjust", DEFAULT_ADJUST_POLICY)
+        # 子进程不继承 ContextVar：父进程先解析写权限再传下去
+        kwargs.setdefault("write_cache", cache_write_allowed())
         watch = [str(c).strip() for c in (codes or []) if str(c).strip()]
         if not watch:
             return []
@@ -923,6 +934,7 @@ class ResearchDataService(MarketDataService):
     ) -> List[Dict[str, Any]]:
         kwargs.setdefault("reject_quote_fallback", True)
         kwargs.setdefault("adjust", DEFAULT_ADJUST_POLICY)
+        kwargs.setdefault("write_cache", cache_write_allowed())
         watch = [str(c).strip() for c in (codes or []) if str(c).strip()]
         if not watch:
             return []

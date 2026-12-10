@@ -1071,7 +1071,6 @@ def _run_roll_gate(
     persist: bool = True,
     job_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    from core.research.oo_rank_lambdarank import _predict_oo_rank_matrix
     from core.research.rank_day_panels import (
         build_rank_day_panels,
         select_tau_day_panels_for_fold,
@@ -1212,10 +1211,6 @@ def _run_roll_gate(
         )
         tc_fold_by = {str(d.get("date") or "")[:10]: d for d in tc_fold_days}
         tc_fold_names = list(tc_fold_days[0].get("names") or []) if tc_fold_days else []
-        oo_be = _return_backend(arms.get("oo") or "")
-        tc_be = _return_backend(arms.get("tc") or "")
-        oo_rk_be = _rank_backend(arms.get("oo_rank") or "")
-        tc_rk_be = _rank_backend(arms.get("tc_rank") or "")
 
         # --- ensemble cold-start: 切成 ensembles 段独立 fit ---
         ens_splits = _ensemble_splits(lb, ensembles)

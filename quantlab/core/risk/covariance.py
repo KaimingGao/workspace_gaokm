@@ -8,7 +8,7 @@
 import logging
 
 logger = logging.getLogger(__name__)
-from typing import Any, Dict, Tuple
+from typing import Any, Dict
 
 import numpy as np
 
@@ -150,79 +150,6 @@ def ewma_covariance(
     return cov
 
 
-def _project_psd(matrix: np.ndarray) -> np.ndarray:
-    """将对称矩阵投影到半正定锥：特征值负值置零后重建。"""
-    M = (matrix + matrix.T) * 0.5
-    w, V = np.linalg.eigh(M)
-    w_clip = np.maximum(w, 0.0)
-    return (V * w_clip) @ V.T
-
-
-def nearest_psd(
-    matrix: np.ndarray, *, max_iter: int = 100, tol: float = 1e-8
-) -> np.ndarray:
-    """将矩阵投影到最近的半正定矩阵（Higham 2002 交替投影法）。
-
-    用于修正数值误差或含缺失数据处理导致的非半正定协方差矩阵。
-
-    参数:
-        matrix: 待修正的方阵 (n, n)，允许非对称。
-        max_iter: 交替投影最大迭代次数。
-        tol: Frobenius 范数相对变化收敛阈值。
-
-    返回:
-        最近半正定矩阵 (n, n)（对称）。
-
-    算法原理:
-        在两个凸集间交替投影直至收敛：
-        - 对称矩阵集 S：投影为 (M + M') / 2；
-        - 半正定锥 P：对称化后做特征分解，将负特征值置零再重建。
-        两集交集中的最近点即为最近半正定矩阵。
-    """
-    A = np.asarray(matrix, dtype=float)
-    if A.ndim != 2 or A.shape[0] != A.shape[1]:
-        raise ValueError("matrix 必须为方阵")
-
-    B = A.astype(float, copy=True)
-    for _ in range(int(max_iter)):
-        B_prev = B
-        B = (B + B.T) * 0.5
-        B = _project_psd(B)
-        denom = max(1.0, float(np.linalg.norm(B_prev, ord="fro")))
-        diff = float(np.linalg.norm(B - B_prev, ord="fro")) / denom
-        if diff < tol:
-            break
-    return (B + B.T) * 0.5
-
-
-def cov_to_corr(cov: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """协方差矩阵转相关系数矩阵。
-
-    参数:
-        cov: (N, N) 协方差矩阵。
-
-    返回:
-        (corr, vol):
-            - corr: (N, N) 相关系数矩阵，对角线为 1（方差为 0 的资产对角线置 0）；
-            - vol: (N,) 波动率向量（各资产标准差）。
-
-    算法原理:
-        vol_i = sqrt(cov_ii)，corr_ij = cov_ij / (vol_i · vol_j)。
-        方差为 0 的资产对应行列置 0 以避免除零。
-    """
-    C = np.asarray(cov, dtype=float)
-    if C.ndim != 2 or C.shape[0] != C.shape[1]:
-        raise ValueError("cov 必须为方阵")
-
-    vol = np.sqrt(np.maximum(np.diag(C), 0.0))
-    denom = np.outer(vol, vol)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        corr = np.where(denom > 1e-12, C / denom, 0.0)
-    diag = np.where(vol > 1e-12, 1.0, 0.0)
-    np.fill_diagonal(corr, diag)
-    return corr, vol
-
-
 def portfolio_volatility(weights: np.ndarray, cov: np.ndarray) -> float:
     """计算组合波动率 σ_p = sqrt(w' Σ w)。
 
@@ -278,26 +205,6 @@ def component_contribution(weights: np.ndarray, cov: np.ndarray) -> np.ndarray:
     if abs(total) > 1e-300:
         return crc / total
     return np.zeros_like(crc)
-
-
-def annualize_cov(cov: np.ndarray, periods_per_year: int = 252) -> np.ndarray:
-    """年化协方差矩阵（如日频 → 年频）。
-
-    参数:
-        cov: (N, N) 低频协方差矩阵。
-        periods_per_year: 低频周期对应的年化期数（日频=252，周频=52，月频=12）。
-
-    返回:
-        (N, N) 年化协方差矩阵。
-
-    算法原理:
-        收益率方差与期数成正比，故协方差矩阵整体乘以 periods_per_year；
-        波动率随之放大 sqrt(periods_per_year) 倍，相关系数保持不变。
-    """
-    C = np.asarray(cov, dtype=float)
-    if C.ndim != 2:
-        raise ValueError("cov 必须为二维矩阵")
-    return C * float(periods_per_year)
 
 
 if __name__ == "__main__":

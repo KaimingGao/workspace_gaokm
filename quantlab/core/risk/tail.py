@@ -223,19 +223,6 @@ def conditional_var(returns: np.ndarray, alpha: float = 0.05) -> Dict[str, Any]:
     }
 
 
-def historical_cvar(returns: np.ndarray, alpha: float = 0.05) -> Dict[str, Any]:
-    """历史模拟法 CVaR（``conditional_var`` 的明确命名别名）。
-
-    参数:
-        returns: (T,) 收益率序列。
-        alpha: 显著性水平。
-
-    返回:
-        同 :func:`conditional_var`。
-    """
-    return conditional_var(returns, alpha=alpha)
-
-
 def scenario_replay(
     returns: np.ndarray,
     dates: Sequence[str],

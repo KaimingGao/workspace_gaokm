@@ -210,9 +210,6 @@ def ath_raw_key(bare: str) -> str:
     return f"{ALPHA_TH_RAW_PREFIX}{bare}"
 
 
-ALPHA_TH_PACK_NOTE = "alpha_τh=z_τh_* ∪ raw_ath_*"
-
-
 def alpha_th_report_meta(*, n_alpha_th_features: int = 0) -> Dict[str, Any]:
     """拟合/promote 报告挂的特征包字段。"""
     return {

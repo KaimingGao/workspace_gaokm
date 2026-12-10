@@ -79,7 +79,6 @@ def _decision_outcome(record: Dict[str, Any]) -> str:
     price_at = None
     if isinstance(facts, dict):
         price_at = facts.get("price") or (facts.get("quote") or {}).get("price")
-    horizon = record.get("horizon_days") or 3
     ts = record.get("ts") or 0
     age_days = (time.time() - ts) / 86400 if ts else 0
     if price_at is None or age_days < 1:

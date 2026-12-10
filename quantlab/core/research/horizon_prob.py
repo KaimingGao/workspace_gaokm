@@ -124,18 +124,6 @@ def horizon_band_agree(
     return float(pa) + 1e-12 >= float(floor)
 
 
-def is_prob_head(obj: Optional[dict]) -> bool:
-    if not isinstance(obj, dict):
-        return False
-    rm = obj.get("return_model") if isinstance(obj.get("return_model"), dict) else obj
-    if not isinstance(rm, dict):
-        return False
-    if str(rm.get("head_kind") or "") == "prob":
-        return True
-    spec = rm.get("y_spec") if isinstance(rm.get("y_spec"), dict) else {}
-    return str(spec.get("unit") or "") == "prob"
-
-
 def _model_role(doc: Optional[dict]) -> Optional[str]:
     if not isinstance(doc, dict):
         return None

@@ -19,19 +19,17 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-
 logger = logging.getLogger(__name__)
 
 from core.io_atomic import atomic_write_json
 from core.research.oos_finite import as_float, finite_pairs, finite_xy, n_label_nan
 from core.research.tau_panel import TAU_LAG_FEAT_LABELS
 from core.research.tc_model_compact import (
-    TAU_FIT_DROP_ALIASES,
+    TAU_FIT_DROP_ALIASES,  # noqa: F401 — 兼容 scripts 从本模块再导出
     TAU_Z_FEATURES,  # noqa: F401 — 兼容 tests/scripts 再导出
     _predict_rows,  # noqa: F401 — 兼容 horizon_* 等从本模块再导出
     _stack_panels,  # noqa: F401 — 兼容 tests 再导出
-    build_tau_panels_from_bars,
+    build_tau_panels_from_bars,  # noqa: F401 — 兼容 horizon_* 从本模块再导出
     fit_tau_model_matrices,
 )
 from core.signal.factors.z_tc import z_tc_feat_labels

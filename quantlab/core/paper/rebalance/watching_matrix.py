@@ -17,7 +17,6 @@ from core.paper.rebalance.rank_lots import (
     AUX_YHAT_KEYS,
     Z_RESTORE_KEYS,
     _SCORE_SOURCE_KEYS,
-    _TAU_TIP_PIN,
     _Y_HEAD_FACTOR_N,
     tip_explain_fields,
 )

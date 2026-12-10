@@ -12,17 +12,6 @@ from typing import List, Optional
 from core.numbers import calc_sma as _calc_ma
 
 
-def _calc_ema(closes: List[float], period: int) -> Optional[float]:
-    """计算指数移动均线。"""
-    if len(closes) < period:
-        return None
-    multiplier = 2 / (period + 1)
-    ema = sum(closes[:period]) / period
-    for price in closes[period:]:
-        ema = (price - ema) * multiplier + ema
-    return ema
-
-
 def _calc_adx(bars: List[dict], period: int = 14) -> Optional[float]:
     """计算ADX（平均趋向指数）。"""
     if len(bars) < period + 2:
@@ -288,7 +277,6 @@ def _calc_trend_strength(bars: List[dict]) -> tuple[str, float]:
             adx_score = 45.0  # 震荡
 
     # 均线斜率
-    ma5_slope = _calc_ma_slope(closes, 5, 5)
     ma20_slope = _calc_ma_slope(closes, 20, 5)
 
     slope_score = 50.0

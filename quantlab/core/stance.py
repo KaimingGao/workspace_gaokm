@@ -45,7 +45,6 @@ def compute_buy_stance(
 
     # 主分须为 ŷ；无 predicted_score 则信息不足（不回退启发式 score）
     score = _f(signal_item.get("predicted_score"))
-    score_kind = "predicted"
     hard_reject = bool(signal_item.get("hard_reject"))
     reject_reason = signal_item.get("reject_reason") or ""
     data_source = signal_item.get("data_source") or kline.get("data_source") or ""

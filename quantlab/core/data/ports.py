@@ -25,6 +25,7 @@ class BarsPort(Protocol):
         adjust: str = "qfq",
         offline_ok: bool = False,
         offline_only: bool = False,
+        write_cache: Optional[bool] = None,
     ) -> Tuple[List[dict], str]: ...
 
 

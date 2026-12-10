@@ -6,12 +6,12 @@ import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.intraday.clocks import (
-    LIVE_FILL_CLOCK,
-    LIVE_FILL_CLOCKS,
+    LIVE_FILL_CLOCK,  # noqa: F401 — paper_replay / auto_worker 从本模块再导出
+    LIVE_FILL_CLOCKS,  # noqa: F401 — paper_replay 从本模块再导出
     REPLAY_FILL_CLOCK,
     REPLAY_FILL_CLOCKS,
-    clamp_fill_clock as _clamp_fill_clock,
-    clamp_live_fill_clock,
+    clamp_fill_clock as _clamp_fill_clock,  # noqa: F401 — paper_replay 从本模块再导出
+    clamp_live_fill_clock,  # noqa: F401 — paper_replay / auto_worker 从本模块再导出
     clamp_replay_fill_clock,
 )
 from core.intraday.price_space import DEFAULT_PRICE_SPACE_MAX_DEV_PCT
@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 
 REPLAY_AMOUNT_BASE = 50_000.0
 REPLAY_AMOUNT_STRONG = 60_000.0
-REPLAY_AMOUNT_HIGH = 100_000.0
 REPLAY_AMOUNT_MIN = 1_000.0
 REPLAY_AMOUNT_MAX = 1_000_000.0
 REPLAY_INITIAL_CASH = 200_000.0
@@ -30,7 +29,6 @@ REPLAY_INITIAL_CASH_MAX = 1.0e8
 # 历史回测 / 日报 / live rank_lots 缺省：入场/强档 fuse 均为 0.1%。
 REPLAY_FUSE_ENTER = 0.001
 REPLAY_FUSE_STRONG = 0.001
-REPLAY_FUSE_HIGH = 0.01  # UI / 产品默认 1%；显式 ≤0=关
 REPLAY_FUSION_W_TRADE = 0.6
 REPLAY_FUSION_W_NOWCAST = 0.4
 

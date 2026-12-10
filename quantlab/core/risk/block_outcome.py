@@ -2,21 +2,6 @@
 
 from typing import Any, Dict, List, Optional, Sequence
 
-VALID_OUTCOMES = frozenset(
-    {
-        "true_positive",
-        "false_positive",
-        "effective",
-        "false_block",
-        "tp",
-        "fp",
-        "true",
-        "false",
-        "unknown",
-        "clear",
-    }
-)
-
 
 def _norm_outcome(raw: str) -> Optional[str]:
     s = str(raw or "").strip().lower()

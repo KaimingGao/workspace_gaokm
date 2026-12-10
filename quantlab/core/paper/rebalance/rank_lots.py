@@ -190,30 +190,6 @@ def _y_star_gt0_skip_reason(
     return None
 
 
-def _sign_gt0_skip_reason(
-    item: Optional[dict],
-    cfg: Optional[dict],
-) -> Optional[str]:
-    """y_*>0 硬闸；缺分不拦。"""
-    from core.paper.rebalance.path_matrix import scores_from_rebalance_item
-    from core.signal.yhat_windows import pick_y_oo, pick_y_τc
-
-    cfg_d = cfg if isinstance(cfg, dict) else {}
-    sc = scores_from_rebalance_item(item, cfg_d)
-    y_oo = pick_y_oo(sc) if isinstance(sc, dict) else None
-    y_τc = pick_y_τc(sc) if isinstance(sc, dict) else None
-    if y_oo is None and isinstance(item, dict):
-        y_oo = pick_y_oo(item)
-    if y_τc is None and isinstance(item, dict):
-        y_τc = pick_y_τc(item)
-    return _y_star_gt0_skip_reason(
-        item=item,
-        y_oo=y_oo,
-        y_τc=y_τc,
-        enabled=_y_star_gt0_flag(cfg_d),
-    )
-
-
 def _enter_profile_skip_reason(
     *,
     item: Optional[dict] = None,

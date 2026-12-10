@@ -13,10 +13,8 @@ import numpy as np
 
 from core.research.oo_rank_lambdarank import LAMBDARANK_TRUNCATION_LEVEL
 from core.research.yhat_transformer.fit_curve import (
-    RANK_VAL_NDCG_TIE,
     append_fit_curve,
     finite_num,
-    val_score_mark,
 )
 from core.research.yhat_transformer.heads import (
     ARM_T_BATCH,

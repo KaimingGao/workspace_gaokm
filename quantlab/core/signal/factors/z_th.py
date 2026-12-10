@@ -80,7 +80,6 @@ Z_TH_LEGACY_KEYS: Tuple[str, ...] = tuple(
         + list(_TAU_LAG_FEATURES)
     )
 )
-Z_TH_LEGACY_SET = frozenset(Z_TH_LEGACY_KEYS)
 
 Z_TH_KEPT_LEGACY: Tuple[str, ...] = _kept_legacy()
 

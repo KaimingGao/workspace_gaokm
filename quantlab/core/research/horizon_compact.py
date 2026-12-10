@@ -7,7 +7,7 @@ LightGBM 与 Horizon·T 共用一份 ``HorizonCompact``，避免重复 ``_stack_
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -179,23 +179,6 @@ def compact_rows(
     return out
 
 
-def compact_subset(
-    compact: HorizonCompact,
-    idxs: Sequence[int],
-    *,
-    names: Optional[Sequence[str]] = None,
-) -> Tuple[List[dict], List[float], List[dict], List[str]]:
-    """Holdout 子集：(xs, ys, metas, dates)。"""
-    ys = list(compact.get("ys") or [])
-    metas = list(compact.get("metas") or [])
-    dates = list(compact.get("dates") or [])
-    xs = compact_rows(compact, idxs=idxs, names=names)
-    ys_o = [ys[i] for i in idxs]
-    metas_o = [metas[i] if i < len(metas) else {} for i in idxs]
-    dates_o = [dates[i] if i < len(dates) else "" for i in idxs]
-    return xs, ys_o, metas_o, dates_o
-
-
 def cs_groups_from_dates_metas(
     dates: Sequence[str],
     metas: Sequence[dict],
@@ -261,26 +244,6 @@ def cs_pit_block_reason(
     if not bits:
         return None
     return "CS 分组为仅日期或混钟（" + "，".join(bits) + "），拒绝拟合"
-
-
-def feature_fill_rates_matrix(
-    X: np.ndarray,
-    names: Sequence[str],
-) -> Dict[str, Any]:
-    """矩阵版特征非空率（对齐 ``oo_panel.feature_fill_rates``）。"""
-    arr = np.asarray(X, dtype=np.float64)
-    n = int(arr.shape[0]) if arr.ndim == 2 else 0
-    out: Dict[str, Any] = {"n": n, "keys": {}}
-    for j, k in enumerate(names):
-        if n <= 0 or j >= int(arr.shape[1]):
-            out["keys"][str(k)] = {"filled": 0, "rate": None}
-            continue
-        filled = int(np.sum(np.isfinite(arr[:, j])))
-        out["keys"][str(k)] = {
-            "filled": filled,
-            "rate": round(filled / float(n), 4) if n else None,
-        }
-    return out
 
 
 def release_stock_bar_payloads(stock_bars: Sequence[Any]) -> None:

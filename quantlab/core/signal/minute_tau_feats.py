@@ -51,7 +51,6 @@ MINUTE_TAU_SHAPE_KEYS = (
     "pullback_x_vol",
 )
 # 旧 path_ridge 只吃 t_*_frac；新树因子不回灌已退役 ŷ_hl
-MINUTE_TAU_PATH_SHAPE_KEYS = ("t_hi_frac", "t_lo_frac")
 
 MINUTE_TAU_FEAT_LABELS = {
     "ret_open_to_tau": "开盘→τ 收益 %",
@@ -1011,31 +1010,6 @@ def _attach_ret_last_vs_sector(feats: Dict[str, Any], horizon_min: int) -> None:
     if a is None or b is None:
         return
     feats[f"{ret_key}_vs_sector"] = round(float(a) - float(b), 6)
-
-
-def attach_ret_last_30m_vs_sector(feats: Dict[str, Any]) -> None:
-    """有 ret_last_30m 与 sector_ret_last_30m 时写相对板块。"""
-    _attach_ret_last_vs_sector(feats, 30)
-
-
-def attach_ret_last_45m_vs_sector(feats: Dict[str, Any]) -> None:
-    """有 ret_last_45m 与 sector_ret_last_45m 时写相对板块。"""
-    _attach_ret_last_vs_sector(feats, 45)
-
-
-def attach_ret_last_60m_vs_sector(feats: Dict[str, Any]) -> None:
-    """有 ret_last_60m 与 sector_ret_last_60m 时写相对板块。"""
-    _attach_ret_last_vs_sector(feats, 60)
-
-
-def attach_ret_last_75m_vs_sector(feats: Dict[str, Any]) -> None:
-    """有 ret_last_75m 与 sector_ret_last_75m 时写相对板块。"""
-    _attach_ret_last_vs_sector(feats, 75)
-
-
-def attach_ret_last_90m_vs_sector(feats: Dict[str, Any]) -> None:
-    """有 ret_last_90m 与 sector_ret_last_90m 时写相对板块。"""
-    _attach_ret_last_vs_sector(feats, 90)
 
 
 def sector_ret_median(peer_rets: Sequence[Any]) -> Optional[float]:

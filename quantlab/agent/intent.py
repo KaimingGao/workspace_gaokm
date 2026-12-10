@@ -8,19 +8,11 @@ import logging
 
 logger = logging.getLogger(__name__)
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 # 意图枚举（与 prompts / routing 的 hint 类型对齐）
 INTENT_BUY = "buy"              # 能否买入 / 该不该买
-INTENT_POSITION = "position"    # 持仓 / 加减仓 / 止损
-INTENT_QUANT = "quant"          # 量化研究 / 回测 / 横截面
-INTENT_COMPARE = "compare"      # 多股对比
-INTENT_SCREEN = "screen"        # 条件选股
 INTENT_SIGNAL = "signal"        # 短线观察池 / score
-INTENT_QUOTE = "quote"          # 查价 / 行情
-INTENT_KLINE = "kline"          # K 线形态
-INTENT_FUNDAMENTALS = "fundamentals"  # 基本面
-INTENT_NEWS = "news"            # 资讯
 INTENT_GENERAL = "general"      # 其他 / 闲聊
 
 _INTENT_SYSTEM = (

@@ -177,7 +177,6 @@ Y_T90_HIT_EPS = 0.0
 DEFAULT_Y_TW_ENTER = 2.0  # 正T：ŷ_τw>=此值；反T：ŷ_τw<=−此值。0=允许 0 票
 DEFAULT_Y_TW_STRONG = 3.0  # |ŷ_τw|≥此票用强金额
 DEFAULT_Y_TW_WEAK_RATIO = 0.5  # 过入场未过强：比例仓半档
-DEFAULT_Y_TW_VOTE_MARGIN = 5.0  # |p_up−mid|≤此百分点不投票
 DEFAULT_Y_TW_MIDPOINT = 50.0  # ŷ_τ* 共用中位点（百分点）
 
 

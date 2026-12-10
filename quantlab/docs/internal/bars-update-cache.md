@@ -156,9 +156,11 @@ A 股远端只走新浪 `stock_zh_a_daily`。`qfq` 只传 `adjust=qfq`；失败�
 
 日线主键是 `(code, date, adjust_policy, market)`。写入是按日覆盖，不整段删除；这次没带到的日期留在库里，超过 1200 根再从最早的日期裁掉。
 
-回测扫盘走 `load_daily_cache_many`：一次连接、按 `(market, code)` 批量读。多线程并发打同一个 `bars.db` 会互相卡住。`load_portfolio_stock_bars` 的 docstring 仍写着「线程池扫本地缓存」，实现已经是单连接；以实现为准。
+回测扫盘走 `load_daily_cache_many`：一次连接、按 `(market, code)` 批量读。多线程并发打同一个 `bars.db` 会互相卡住，所以本地扫盘是单线程、只把缺票交给进程池补远端。
 
 `QUANTLAB_DISABLE_CACHE=1` 时 `fetch_daily_bars` 不读不写本地仓。`QUANTLAB_STORE_DIR` 改缓存根目录。
+
+读路径默认禁写：`materialized_consumer()`（拟合 / 回测 / 做 T 消费）里 `MarketDataService.get_bars` / `get_bars_batch` 会带 `write_cache=False`，缺票仍可远端补拉，但只进内存不落盘。只有 L0 刷新（`refresh_bars_only` 显式 `write_cache=True`）和数据中心按钮写仓。手动日线更新只要有远端写入（`remote_count>0`）就自动补一次 L1/L2 物化。
 
 ---
 

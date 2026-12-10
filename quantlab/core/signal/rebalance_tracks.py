@@ -130,26 +130,6 @@ def table_yhat_score_value(item: Optional[dict]) -> Optional[float]:
     return None
 
 
-def resolve_score_track(item: Optional[dict]) -> str:
-    """行上的调仓轨：显式 ``score_track`` 优先，否则按 return_model_source / score_scale。"""
-    if not isinstance(item, dict):
-        return TRACK_PREDICTED
-    tagged = str(item.get("score_track") or "").strip().lower()
-    if tagged in (TRACK_PREDICTED, TRACK_HEURISTIC):
-        return tagged
-    try:
-        from core.signal.dual_score import is_heuristic_score_scale
-
-        if is_heuristic_score_scale(item):
-            return TRACK_HEURISTIC
-    except Exception:  # noqa: BLE001 — best-effort 降级分支；不阻塞主流程
-        if str(item.get("return_model_source") or "") == "oos_failed_heuristic":
-            return TRACK_HEURISTIC
-        if str(item.get("score_scale") or "") == "heuristic_0_100":
-            return TRACK_HEURISTIC
-    return TRACK_PREDICTED
-
-
 def predicted_floors(tracks_cfg: Optional[dict] = None) -> Tuple[float, float]:
     from core.signal.score_display import resolve_buy_floor, resolve_hold_floor
 
@@ -168,21 +148,6 @@ def predicted_floors(tracks_cfg: Optional[dict] = None) -> Tuple[float, float]:
     if hold_f > buy_f:
         hold_f = buy_f
     return buy_f, hold_f
-
-
-def heuristic_floors(tracks_cfg: Optional[dict] = None) -> Tuple[float, float]:
-    cfg = tracks_cfg or get_rebalance_tracks_cfg()
-    try:
-        buy = float(cfg.get("heuristic_buy_floor", 55.0))
-    except (TypeError, ValueError):
-        buy = 55.0
-    try:
-        hold = float(cfg.get("heuristic_hold_floor", 45.0))
-    except (TypeError, ValueError):
-        hold = 45.0
-    if hold > buy:
-        hold = buy
-    return buy, hold
 
 
 def buy_gate_for_item(

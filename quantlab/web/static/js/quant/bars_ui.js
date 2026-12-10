@@ -240,6 +240,19 @@ export function installBarsUi(q) {
     }
   }
 
+  /** 「写入」口径：全池取 max 会把单票补拉显示成全池更新，附加写入票数。 */
+  function fetchedWriteFact(data) {
+    const base = overviewFetchedFact(data && data.last_fetched_at);
+    const n = Number(data && data.last_fetched_count) || 0;
+    const total = Number(data && data.universe_count) || 0;
+    if (!base.v || base.v === "—" || total <= 0) return base;
+    return {
+      v: `${n}/${total} · ${base.v}`,
+      title: base.title || "",
+      warn: n * 2 < total,
+    };
+  }
+
   /** 没有进行中的更新时，用覆盖结果把状态条留在页面上。 */
   function paintIdleCoveragePanel(data) {
     if (!progressEl || jobFailure || jobSuccess || inflight) return;
@@ -250,17 +263,18 @@ export function installBarsUi(q) {
     const missing = Number(data.missing) || 0;
     const pct = total > 0 ? Math.round((1000 * at) / total) / 10 : 0;
     const asof = overviewRangeFact(data.last_bar_min, data.last_bar_max);
-    const fetched = overviewFetchedFact(data.last_fetched_at);
+    const fetched = fetchedWriteFact(data);
     const facts = [];
     if (total > 0) facts.push(`Coverage <strong>${at}/${total}</strong>`);
     if (asof.v && asof.v !== "—") facts.push(`更新至 <strong>${esc(asof.v)}</strong>`);
-    if (fetched.v && fetched.v !== "—") facts.push(`上次 <strong>${esc(fetched.v)}</strong>`);
+    if (fetched.v && fetched.v !== "—") facts.push(`写入 <strong>${esc(fetched.v)}</strong>`);
     facts.push(`Stale <strong>${stale}</strong>`);
     facts.push(`Missing <strong>${missing}</strong>`);
     const width = Math.max(0, Math.min(100, pct));
     progressEl.hidden = false;
     progressEl.classList.add("is-active", "is-done");
     progressEl.classList.remove("is-warn");
+    if (fetched.warn) progressEl.classList.add("is-warn");
     progressEl.dataset.tone = "primary";
     progressEl.innerHTML =
       `<div class="quant-bars-progress-head">` +
@@ -736,6 +750,7 @@ export function installBarsUi(q) {
 
     const coverState = total <= 0 ? "is-empty" : data.coverage_ok ? "is-good" : "is-mid";
     setKpiCard("align", coverState);
+    const fetched = fetchedWriteFact(data);
     setDataOverviewKpi(
       "bars",
       total > 0 ? `${pct}%` : "—",
@@ -743,7 +758,11 @@ export function installBarsUi(q) {
       coverState,
       {
         asof: overviewRangeFact(data.last_bar_min, data.last_bar_max),
-        fetched: overviewFetchedFact(data.last_fetched_at),
+        fetched: {
+          v: fetched.v,
+          title: fetched.title,
+          tone: fetched.warn ? "bad" : "",
+        },
         stale: { v: String(stale), tone: stale > 0 ? "bad" : "" },
         missing: { v: String(missing), tone: missing > 0 ? "bad" : "" },
       }

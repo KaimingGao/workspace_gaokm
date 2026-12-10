@@ -193,7 +193,6 @@ class OoRankAdoptOoTests(unittest.TestCase):
         lake_bars = _bars(100)
         x = np.ones((5, 2), dtype=np.float64)
         y = np.linspace(0.1, 0.5, 5)
-        names = ["z_oo_a", "raw_aoo_b"]
         # 湖更长：短窗是真后缀时切片返回重叠决策日
         dates = [f"2024-02-{i:02d}" for i in range(1, 6)]
         lake_fp = _oo_lake_fingerprint(bars_fingerprint(lake_bars), 1)

@@ -136,10 +136,6 @@ def suite_doc_incomplete_reason(doc: Optional[Dict[str, Any]]) -> Optional[str]:
     return None
 
 
-def is_suite_doc_complete(doc: Optional[Dict[str, Any]]) -> bool:
-    return suite_doc_incomplete_reason(doc) is None
-
-
 def refuse_incomplete_suite_doc(
     doc: Optional[Dict[str, Any]],
     *,

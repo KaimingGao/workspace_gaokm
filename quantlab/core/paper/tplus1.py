@@ -155,13 +155,6 @@ def locked_shares(holding: dict, *, as_of: Optional[str] = None) -> float:
     return max(0.0, total - sellable_shares(holding, as_of=as_of))
 
 
-def is_fully_sellable(holding: dict, *, as_of: Optional[str] = None) -> bool:
-    shares = float(holding.get("shares") or 0)
-    if shares <= 1e-9:
-        return False
-    return sellable_shares(holding, as_of=as_of) + 1e-9 >= shares
-
-
 def clip_sell_shares(
     holding: dict,
     want: float,

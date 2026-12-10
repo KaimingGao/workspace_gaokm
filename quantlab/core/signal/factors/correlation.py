@@ -1,7 +1,7 @@
 """相关性风控模块：检测持仓股票之间的相关性，避免过度集中。"""
 
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 
 def calculate_correlation(returns1: List[float], returns2: List[float]) -> Optional[float]:

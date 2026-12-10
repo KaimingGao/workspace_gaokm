@@ -20,7 +20,6 @@ def evaluate_maturity_gate(
     ttm = ss.get("ttm") or {}
     snaps = ss.get("paper_snapshots") or {}
     rb = ss.get("risk_blocks") or {}
-    disc = ss.get("discipline") or {}
     items: List[Dict[str, Any]] = []
 
     def add(

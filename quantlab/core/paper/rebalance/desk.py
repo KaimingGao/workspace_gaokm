@@ -731,7 +731,7 @@ def _note_for_phase(
             else "今日已调仓（明细未写入盯盘）"
         )
     if phase == PHASE_WATCH:
-        return f"开盘窗内监视 · 现价成交一次后本表换成落账动作"
+        return "开盘窗内监视 · 现价成交一次后本表换成落账动作"
     if phase == PHASE_WAIT:
         return f"等待 {clock} 开盘窗 · 按已保存 rank_lots 规则现价成交一次"
     if phase == PHASE_MISSED:

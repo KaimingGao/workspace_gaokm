@@ -87,9 +87,6 @@ def _env_lgb_num_threads() -> Optional[int]:
 
 
 # 训树阶段面板 ProcessPool 已释放；默认吃多核，顶 8 避免占满整机
-DEFAULT_LGB_NUM_THREADS = max(
-    1, min(8, int(_env_lgb_num_threads() or (os.cpu_count() or 1)))
-)
 
 
 def resolve_lgb_num_threads(preferred: Optional[int] = None) -> int:

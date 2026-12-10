@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Tuple
 
 
 def stable_fingerprint(obj: Any) -> str:
@@ -109,25 +109,6 @@ ENGINES = {
     "backtest_signal": run_backtest_case,
     "handler": run_handler_case,
 }
-
-
-MANIFEST_REQUIRED_KEYS = (
-    "kind",
-    "cost_model",
-    "fingerprint",
-    "data_quality",
-)
-
-
-def check_manifest_contract(manifest: Dict[str, Any]) -> Dict[str, Any]:
-    """N4 repro checklist：Run Manifest 须含成本与数据质量键。"""
-    missing = [k for k in MANIFEST_REQUIRED_KEYS if k not in (manifest or {})]
-    return {
-        "ok": not missing,
-        "missing": missing,
-        "cost_model": (manifest or {}).get("cost_model"),
-        "has_data_quality": "data_quality" in (manifest or {}),
-    }
 
 
 def run_repro_case(case: dict) -> Dict[str, Any]:

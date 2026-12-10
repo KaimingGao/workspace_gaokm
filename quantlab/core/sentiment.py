@@ -450,16 +450,6 @@ def score_headlines(
     return out
 
 
-def _mark_sentiment_degraded(
-    sent: Dict[str, Any], *, reason: str
-) -> Dict[str, Any]:
-    out = _annotate_include_gate(dict(sent or {}))
-    out["degraded"] = True
-    out["prior_eligible"] = False
-    out["degrade_reason"] = str(reason or "")[:200]
-    return out
-
-
 def sentiment_as_of(
     code: str,
     as_of: str,
@@ -575,10 +565,6 @@ def warmup_sentiment_history(
         "items": scanned,
         "note": "写入 news.db；prior-only，不进 ŷ。",
     }
-
-
-def _attach_sentiment(items: List[dict], lexicon: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
-    return score_headlines(items, lexicon=lexicon)
 
 
 def fetch_stock_headlines(

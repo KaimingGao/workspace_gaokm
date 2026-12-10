@@ -656,21 +656,6 @@ def save_tree_last_report(head: str, report: Dict[str, Any]) -> None:
     atomic_write_json(path, report)
 
 
-def load_tree_last_report(head: str) -> Optional[Dict[str, Any]]:
-    path = tree_last_report_path(head)
-    try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
-    except OSError:
-        return None
-    except Exception:  # noqa: BLE001
-        logger.debug("load %s tree last_report failed", head, exc_info=True)
-        return None
-    if isinstance(doc, dict) and doc.get("success"):
-        return doc
-    return None
-
-
 def predict_tree_from_features(
     head: str,
     features: Dict[str, Optional[float]],

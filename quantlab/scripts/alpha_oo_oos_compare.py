@@ -7,7 +7,6 @@ import sys
 sys.path.insert(0, '.')
 
 import time
-import numpy as np
 
 from core.research_universe import resolve_research_codes
 from core.research.portfolio_bars import load_portfolio_stock_bars

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -70,51 +69,6 @@ def is_oo_lightgbm_scorer(model: Any) -> bool:
         except Exception:  # noqa: BLE001
             blob = None
     return is_oo_lightgbm_blob(blob)
-
-
-def predict_oo_lgb_on_cs_z(
-    model: Any,
-    Z: np.ndarray,
-    col_names: Sequence[str],
-) -> Optional[np.ndarray]:
-    """对已截面 z 的矩阵做批量推理。列名 ``col_names`` 对齐 ``Z`` 列。"""
-    from core.research.horizon_lgb import _predict_lightgbm, tree_feature_matrix
-    from core.research.horizon_tree import load_lightgbm_booster
-
-    blob = model.to_dict() if hasattr(model, "to_dict") else None
-    if not is_oo_lightgbm_blob(blob):
-        return None
-    feat_names = [str(n) for n in (blob.get("feature_names") or [])]
-    if not feat_names:
-        return None
-    name_j = {str(n): i for i, n in enumerate(col_names)}
-    cols: List[int] = []
-    for fn in feat_names:
-        j = name_j.get(fn)
-        if j is None:
-            return None
-        cols.append(int(j))
-    try:
-        base = np.asarray(Z)
-        if base.ndim != 2:
-            return None
-        x = tree_feature_matrix(base[:, cols])
-    except (IndexError, ValueError, TypeError):
-        logger.debug("oo lgb cs-z slice failed", exc_info=True)
-        return None
-    # 缺测填 0（截面均值）
-    miss = ~np.isfinite(x)
-    if miss.any():
-        x[miss] = np.float32(0)
-    try:
-        booster = load_lightgbm_booster(blob.get("booster") or {})
-    except Exception:  # noqa: BLE001
-        logger.debug("oo lgb cs-z booster load failed", exc_info=True)
-        return None
-    raw = _predict_lightgbm(booster, x)
-    out = np.asarray(raw, dtype=np.float64)
-    out = np.where(np.isfinite(out), out, np.nan)
-    return out
 
 
 def _importance_rows_oo(names: Sequence[str], gain: np.ndarray) -> List[Dict[str, Any]]:

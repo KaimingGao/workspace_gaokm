@@ -59,15 +59,6 @@ def _t0_qty_lots(
     return int(qty)
 
 
-def _ref_price(bar: dict, cost: float, rules: dict) -> float:
-    mode = str(rules.get("ref") or "cost")
-    if mode == "open":
-        return float(bar.get("open") or cost or 0)
-    if mode == "prev_close":
-        return float(bar.get("prev_close") or bar.get("open") or cost or 0)
-    return float(cost or bar.get("open") or 0)
-
-
 def atr_pct_from_bars(bars: Sequence[dict], window: int = 14) -> Optional[float]:
     """近 window 根的平均振幅占收盘价 %（简化 ATR%）。
 
@@ -147,17 +138,6 @@ def _fill_buy(optimistic_low: float, buy_level: float, mode: str) -> float:
     if mode == "mid":
         return (optimistic_low + buy_level) / 2.0
     return buy_level
-
-
-def _error_result(msg: str, shares: float) -> Dict[str, Any]:
-    return {
-        "success": False,
-        "error": msg,
-        "trades": [],
-        "pnl": 0.0,
-        "shares_end": shares,
-        "cash_delta": 0.0,
-    }
 
 
 def _skip_result(

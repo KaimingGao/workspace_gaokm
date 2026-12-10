@@ -13,7 +13,7 @@ OOS/WF/BS 默认 ``topk_oos_curve``；仅 ``full_engine=True`` 或单测调用�
 
 
 import logging
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.backtest.engine import _mock_quote_from_bars, _trade_metrics
 from core.data.pit import count_lookahead_bars

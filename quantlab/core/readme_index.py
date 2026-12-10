@@ -34,10 +34,6 @@ def docs_relative_prefix(rel_dir: str) -> str:
     return "../" * depth
 
 
-def architecture_doc_href(rel_dir: str) -> str:
-    return f"{docs_relative_prefix(rel_dir)}docs/architecture.md#{ARCHITECTURE_SECTION_ANCHOR}"
-
-
 def normalize_readme_dir(rel_dir: str) -> str:
     norm = (rel_dir or "").strip().strip("/").replace("\\", "/")
     if not norm or norm not in _README_DIR_SET:

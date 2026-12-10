@@ -6456,7 +6456,17 @@ body[data-page="quant"] .quant-recipe-console .yhat-tf-arm-log {
 }
 
 .quant-bars-strip-facts > div:last-child {
+  /* 第 4 项（Updated）独占第二行：3 列网格里只剩 1/3 宽会截断更新时间 */
+  grid-column: 1 / -1;
   border-right: none;
+}
+
+.quant-bars-strip-facts > div:last-child dd {
+  /* 更新时间必须完整可读：窄屏换行而非省略号 */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.35;
 }
 
 .quant-bars-strip-facts dt {

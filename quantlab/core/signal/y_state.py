@@ -5,7 +5,7 @@
 """
 
 import math
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 CHECK_OK = "ok"
 CHECK_CONFLICT = "conflict"
@@ -456,64 +456,3 @@ def stamp_y_state(item: Optional[dict], *, config: Optional[dict] = None) -> Opt
     if not ycfg.get("enabled", True):
         return item
     return attach_y_state_fields(item, config=config)
-
-
-def y_state_book_fields(item: Optional[dict]) -> Dict[str, Any]:
-    """供 dual_score_book_fields / insights 透传。"""
-    if not isinstance(item, dict):
-        return {}
-    if item.get("y_check") is None:
-        stamp_y_state(item)
-    return {
-        "y_mu": item.get("y_mu"),
-        "y_sigma": item.get("y_sigma"),
-        "y_disagree": item.get("y_disagree"),
-        "y_check": item.get("y_check"),
-        "y_sign_conflict": bool(item.get("y_sign_conflict")),
-        "eod_trust": item.get("eod_trust"),
-        "y_tau_to_close": item.get("y_tau_to_close"),
-        "y_tau_to_close_src": item.get("y_tau_to_close_src"),
-        "y_state": item.get("y_state"),
-    }
-
-
-def summarize_y_checks(items: Sequence[Optional[dict]]) -> Dict[str, Any]:
-    counts: Dict[str, int] = {}
-    n = 0
-    for it in items or []:
-        if not isinstance(it, dict):
-            continue
-        c = str(it.get("y_check") or "")
-        if not c:
-            # 惰性：账本旧行可能只有 eod/τ
-            try:
-                st = build_y_state(it)
-                c = str(st.get("check") or "")
-            except Exception:  # noqa: BLE001 — best-effort 降级分支；不阻塞主流程
-                c = ""
-        if not c:
-            continue
-        n += 1
-        counts[c] = counts.get(c, 0) + 1
-    by_rows = [
-        {
-            "check": ck,
-            "n": cnt,
-            "label": check_label_zh(ck),
-            "share": round(cnt / n, 4) if n else None,
-        }
-        for ck, cnt in sorted(counts.items(), key=lambda kv: -kv[1])
-    ]
-    return {"n": n, "by_check": counts, "rows": by_rows}
-
-CHECK_LABEL_ZH = {
-    CHECK_OK: "校验通过",
-    CHECK_CONFLICT: "双头分歧",
-    CHECK_LOW_CONF: "低置信",
-    CHECK_MISSING_TAU: "缺 τ",
-    CHECK_SINGLE_HEAD: "单头",
-}
-
-
-def check_label_zh(check: Optional[str]) -> str:
-    return CHECK_LABEL_ZH.get(str(check or ""), str(check or "—"))

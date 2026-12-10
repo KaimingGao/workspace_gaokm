@@ -15,7 +15,6 @@ import logging
 import os
 from typing import Any, Collection, Dict, List, Optional, Sequence
 
-import numpy as np
 
 logger = logging.getLogger(__name__)
 

@@ -4,9 +4,6 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.signal.config import load_signal_config
-from core.signal.factors.meta.registry import list_factors
-
-DEFAULT_FACTOR_NAMES = {f["name"] for f in list_factors()}
 
 
 def _ols_coefficients(ols_report: Optional[Dict[str, Any]]) -> Dict[str, float]:

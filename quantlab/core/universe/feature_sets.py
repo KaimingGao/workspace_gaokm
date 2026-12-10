@@ -21,8 +21,6 @@ logger = logging.getLogger(__name__)
 
 FEATURE_HS300 = "hs300"
 FEATURE_POOL = "pool"
-FEATURE_POOL1600 = "pool1600"
-FEATURE_SET_NAMES = (FEATURE_HS300, FEATURE_POOL)
 CSI300_INDEX = "000300"
 _FEATURE_SET: contextvars.ContextVar[str] = contextvars.ContextVar(
     "quantlab_feature_set",

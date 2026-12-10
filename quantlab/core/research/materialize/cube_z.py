@@ -196,9 +196,9 @@ def _cube_disk_span_note(clock: str, *, miss_day: str = "") -> str:
         note = f"；本地 {clock} Cube 仅有 {days[0]}→{days[-1]}（n={len(days)}）"
     md = str(miss_day or "")[:10]
     if len(md) >= 10 and md < days[0]:
-        note += f"；缺日早于立方起点，请加大日线物化 lookback（或减小 Holdout lookback）"
+        note += "；缺日早于立方起点，请加大日线物化 lookback（或减小 Holdout lookback）"
     elif len(md) >= 10 and md > days[-1]:
-        note += f"；缺日晚于立方末端，请重跑日线物化补近端"
+        note += "；缺日晚于立方末端，请重跑日线物化补近端"
     return note
 
 

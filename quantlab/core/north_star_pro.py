@@ -179,7 +179,6 @@ def quantify_fit_gap_attribution(
     mean_b = float(np.mean(br))
     std_p = float(np.std(pr, ddof=1)) if pr.size > 1 else float(np.std(pr))
     std_b = float(np.std(br, ddof=1)) if br.size > 1 else float(np.std(br))
-    cov_pb = float(np.cov(pr, br, ddof=1)[0, 1]) if pr.size > 2 else float(np.cov(pr, br)[0, 1])
 
     cost_factor = (float(cost_pct) / 100.0) ** 2
     mean_shift = (mean_p - mean_b) ** 2

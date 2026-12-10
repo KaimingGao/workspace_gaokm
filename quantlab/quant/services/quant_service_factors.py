@@ -792,7 +792,6 @@ class QuantFactorMixin:
 
         # 计算 IC：因子值 vs horizon_days 前瞻收益
         ic_vals = []
-        spearman_vals = []
         valid_count = 0
         for i in range(n - horizon_days):
             fv = series[i]
@@ -2333,7 +2332,6 @@ class QuantFactorMixin:
             load_lgb_last_report,
             load_lgb_model,
             persist_lgb_model,
-            lgb_model_path,
             save_lgb_last_report,
         )
         from core.research.materialize.consumer import (
@@ -3964,6 +3962,12 @@ class QuantFactorMixin:
                         job_id=job_id,
                     )
                     return
+                # L0 写了新日线 → 自动补物化，别让回测撞「请先日线物化」
+                auto = self._auto_materialize_after_bars_refresh(result)
+                if auto is not None:
+                    refresh = result.get("bars_refresh")
+                    if isinstance(refresh, dict):
+                        refresh["auto_materialize"] = auto
                 bars_refresh_job.finish(result=result, job_id=job_id)
             except Exception as e:
                 logger.exception("unexpected error in bars_refresh worker")
@@ -3985,6 +3989,37 @@ class QuantFactorMixin:
             "success": True,
             "background": True,
             "job": bars_refresh_job.get(),
+        }
+
+    def _auto_materialize_after_bars_refresh(
+        self, result: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """L0 实际写了远端 / 新日期后，自动补 L1+L2，避免回测被物化闸拦住。
+
+        只在有远端写入时触发（``remote_count>0``）：已齐不重跑；
+        ``tail`` 只追尾时 L1 虽保留，也需补后缀。物化失败只告警，不影响 L0 结果。
+        """
+        refresh = result.get("bars_refresh") if isinstance(result, dict) else None
+        if not isinstance(refresh, dict):
+            return None
+        if int(refresh.get("remote_count") or 0) <= 0:
+            return None
+        try:
+            out = self.start_materialize_job(
+                do_l1=True,
+                do_l2=True,
+                lookback=int(result.get("lookback") or 0) or None,
+                watching_limit=int(result.get("watching_limit") or WATCHING_MAX_SIZE),
+            )
+        except Exception:  # noqa: BLE001 — 自动补物化失败不拖垮 L0 结果
+            logger.exception("auto materialize after bars refresh failed")
+            return {"started": False, "error": "auto_materialize_failed"}
+        return {
+            "started": bool(out.get("success")),
+            "reused": bool(out.get("reused")),
+            "conflict": bool(out.get("conflict")),
+            "error": out.get("error"),
+            "job": out.get("job"),
         }
 
     def materialize_catalog(self) -> Dict[str, Any]:

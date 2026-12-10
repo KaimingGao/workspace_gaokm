@@ -53,11 +53,6 @@ class RecordAdviceBody(BaseModel):
     session_id: str = ""
     persist: bool = True
 
-
-class PrefillQuery(BaseModel):
-    limit: int = 10
-    fmt: str = "json"
-
 @router.get("/api/jobs")
 
 def list_jobs() -> Dict[str, Any]:

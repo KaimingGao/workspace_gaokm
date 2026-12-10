@@ -383,7 +383,10 @@ export function l0CoverageFacts(data, { showTarget = false } = {}) {
     if (hi && lo && lo !== hi) bits.push(`更新至 ${lo}→${hi}`);
     else if (hi) bits.push(`更新至 ${hi}`);
     const when = fmtCoverageTime(data.last_fetched_at);
-    if (when) bits.push(`上次更新 ${when}`);
+    const wroteN = Number(data.last_fetched_count) || 0;
+    const totalN = Number(data.universe_count) || 0;
+    if (when && wroteN > 0 && totalN > 0) bits.push(`写入 ${wroteN}/${totalN} · ${when}`);
+    else if (when) bits.push(`上次更新 ${when}`);
     if (showTarget) {
       const target = coverageDay(data.expected_latest_bar);
       if (target && target !== hi) bits.push(`目标 ${target}`);

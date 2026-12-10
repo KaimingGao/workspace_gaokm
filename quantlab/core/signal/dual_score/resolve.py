@@ -359,7 +359,6 @@ def compute_predicted_score_blend(
         except Exception:  # noqa: BLE001 — best-effort 降级分支；不阻塞主流程
             rem_doc = None
     from core.signal.dual_score.fusion import resolve_item_fusion_weights, stamp_item_fusion_weights
-    from core.signal.yhat_windows import tau_model_is_open_to_close
 
     # τc 模型判断：从 item 的 y_spec_tau / rem_y_spec 推断；variance 模式用加载的模型 doc
     if rem_doc is None:

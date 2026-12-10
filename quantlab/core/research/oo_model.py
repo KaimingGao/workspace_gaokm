@@ -38,16 +38,6 @@ def oo_model_path() -> str:
     return RETURN_SCORE_MODEL_ACTIVE_PATH
 
 
-def oo_model_research_path() -> str:
-    """研究套 ŷ_oo（``return_score_model_research.json``）。"""
-    return RETURN_SCORE_MODEL_RESEARCH_PATH
-
-
-def oo_model_draft_path() -> str:
-    """拟合草稿（``last_return_score_model.json``）。"""
-    return RETURN_SCORE_MODEL_DRAFT_PATH
-
-
 def _ensure_dirs() -> None:
     os.makedirs(QUANT_REPORTS_DIR, exist_ok=True)
     os.makedirs(LIVE_DIR, exist_ok=True)

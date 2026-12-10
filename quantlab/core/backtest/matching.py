@@ -11,11 +11,8 @@
 from typing import Any, Dict, List, Optional
 
 LIMIT_UP_PCT = 9.5
-LIMIT_DOWN_PCT = -9.5
 CHI_NEXT_LIMIT_UP_PCT = 19.5
-CHI_NEXT_LIMIT_DOWN_PCT = -19.5
 ST_LIMIT_UP_PCT = 4.5
-ST_LIMIT_DOWN_PCT = -4.5
 
 SLIPPAGE_TIERS: Dict[str, float] = {
     "low": 1.0,

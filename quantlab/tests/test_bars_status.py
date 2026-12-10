@@ -95,6 +95,8 @@ class TestBarsStatus(unittest.TestCase):
         self.assertEqual(st["coverage_pct"], 50.0)
         self.assertEqual(st["last_bar_max"], "2026-08-22")
         self.assertEqual(st["last_fetched_at"], "2026-08-25T16:10:00")
+        # 只有 600519 在 08-25 写过仓；缺 bar 的 000001 不计入写入票数
+        self.assertEqual(st["last_fetched_count"], 1)
 
     def test_refresh_modes_delegate(self):
         from core.data.policy import BARS_DAILY_LOOKBACK, DAILY_BARS_MAX_KEEP

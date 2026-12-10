@@ -28,7 +28,6 @@ from core.signal.factors.z_th import (
 from core.signal.minute_tau_grid import (
     DEFAULT_T0_TRAIN_TAU_GRID_5M,
     HORIZON_TAU_START_HM,
-    format_shared_tau_formula,
     is_openish_clock,
     normalize_horizon_tau_end_hm,
     sanitize_horizon_tau_grid,

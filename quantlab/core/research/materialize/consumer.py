@@ -12,6 +12,8 @@ import functools
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, Tuple
 
+from core.data.policy import cache_write_scope, set_cache_write_allowed
+
 # 请求级标记。不用进程级环境变量：并发的回测/做 T 会把只读打到物化线程上。
 # spawn 进程池不复制 contextvar，要在 initializer 再绑一次；L2 stale 用 day_cube_gc defer。
 _writer: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -69,11 +71,12 @@ def context_initargs() -> Tuple[bool, bool, bool]:
 @contextmanager
 def materialize_writer() -> Iterator[None]:
     """物化任务：本线程及它提交的线程池可以重算 L1，不受并发消费开关影响。"""
-    token = _writer.set(True)
-    try:
-        yield
-    finally:
-        _writer.reset(token)
+    with cache_write_scope(True):
+        token = _writer.set(True)
+        try:
+            yield
+        finally:
+            _writer.reset(token)
 
 
 def bind_materialize_writer(
@@ -86,10 +89,13 @@ def bind_materialize_writer(
         _writer.set(True)
         _consumer.set(False)
         _memory_rebuild.set(False)
+        set_cache_write_allowed(True)
         return
     _writer.set(False)
     _consumer.set(bool(consumer))
     _memory_rebuild.set(bool(memory_rebuild))
+    # 消费池不得把远端日线落盘；其它研究池沿用旧行为（可写）
+    set_cache_write_allowed(not consumer)
 
 
 def research_pool_init(
@@ -126,11 +132,13 @@ def research_pool_init(
 
 @contextmanager
 def materialized_consumer() -> Iterator[None]:
-    token = _consumer.set(True)
-    try:
-        yield
-    finally:
-        _consumer.reset(token)
+    """只读消费：不写 L1/L2，也不把远端日线补拉落盘（读路径禁写）。"""
+    with cache_write_scope(False):
+        token = _consumer.set(True)
+        try:
+            yield
+        finally:
+            _consumer.reset(token)
 
 
 @contextmanager

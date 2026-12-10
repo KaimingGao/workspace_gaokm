@@ -13,10 +13,6 @@ logger = logging.getLogger(__name__)
 from dataclasses import asdict, dataclass, field
 from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 
-RANK_MODES = ("predicted_score",)
-DEFAULT_RANK_MODE = "predicted_score"
-RESEARCH_OOS_RANK_MODES = ("predicted_score",)
-
 
 @dataclass
 class ReturnScoreModel:

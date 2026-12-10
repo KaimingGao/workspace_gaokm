@@ -16,7 +16,7 @@ import argparse
 import sys
 import time
 from collections import defaultdict
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -518,8 +518,8 @@ def main() -> int:
         return 1
 
     print(
-        f"\npacks: baseline=oo_prod+τc_full  "
-        f"optimal=oo_aoo_core_prod+τc_z_only"
+        "\npacks: baseline=oo_prod+τc_full  "
+        "optimal=oo_aoo_core_prod+τc_z_only"
     )
     print(f"done in {time.time() - t0:.1f}s (no persist)")
     return 0

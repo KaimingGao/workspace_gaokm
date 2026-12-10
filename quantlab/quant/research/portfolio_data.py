@@ -7,10 +7,10 @@ logger = logging.getLogger(__name__)
 from typing import Any, Dict, List, Optional
 
 from core.research.portfolio_bars import (
-    DAILY_PORTFOLIO_MAX_NAMES,
     load_portfolio_stock_bars,
     should_fetch_backtest_fundamentals,
 )
+from core.watching.policy import DAILY_PORTFOLIO_MAX_NAMES
 
 from core.backtest.paper_replay import REPLAY_FUSE_ENTER, REPLAY_FUSE_STRONG
 
@@ -136,13 +136,17 @@ def summarize_portfolio_backtest(
         fuse_enter=fuse_enter,
         fuse_strong=fuse_strong,
     )
-    stock_bars, failures, _fund = load_portfolio_stock_bars(
-        candidates,
-        lookback=replay["lookback"],
-        offline_ok=True,
-        max_names=DAILY_PORTFOLIO_MAX_NAMES,
-        fundamentals_live=False,
-    )
+    from core.data.policy import cache_write_scope
+
+    # 回测是读路径：缺票可远端补，但不得把日线写回仓（避免「上次更新」被回测改写）
+    with cache_write_scope(False):
+        stock_bars, failures, _fund = load_portfolio_stock_bars(
+            candidates,
+            lookback=replay["lookback"],
+            offline_ok=True,
+            max_names=DAILY_PORTFOLIO_MAX_NAMES,
+            fundamentals_live=False,
+        )
     if len(stock_bars) < 2:
         return {
             "success": False,

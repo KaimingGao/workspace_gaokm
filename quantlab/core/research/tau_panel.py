@@ -23,7 +23,6 @@ LABEL_LAG_WINDOW = 5
 from core.yhat.keys import TAU_LAG_FEATURES, TAU_LAG_FEAT_LABELS  # noqa: F401 — 对外 re-export
 from core.signal.minute_tau_grid import (
     DEFAULT_MINUTE_TAU_GRID,
-    HORIZON_T30_MIN,
     T30_LABEL_OFFSETS,
     T45_LABEL_OFFSETS,
     T60_LABEL_OFFSETS,
@@ -698,25 +697,6 @@ def label_lag_features(
     return out
 
 
-def yest_gap_from_hist(
-    hist_bars: Optional[Sequence[dict]],
-    asof_date: str,
-) -> Optional[float]:
-    """昨隔夜缺口 (O_{T-1}/C_{T-2}-1)×100；缺两根则空。不是当日 gap_pct。"""
-    asof = str(asof_date or "")[:10]
-    if len(asof) < 10:
-        return None
-    hist = hist_bars_pit(hist_bars, asof_date=asof)
-    if len(hist) < 2:
-        return None
-    b_yest = hist[-1]
-    b_prev = hist[-2]
-    g = _gap_pct(b_prev.get("close"), b_yest.get("open"))
-    if g is None:
-        return None
-    return round(float(g), 6)
-
-
 def realized_tau_by_date(bars: Optional[Sequence[dict]]) -> Dict[str, float]:
     """各日真实 ŷ_τc（τ=open，close/open−1）。算不出的日不进表。"""
     out: Dict[str, float] = {}
@@ -821,26 +801,6 @@ def attach_t30_lags_to_panel(panel: Dict[str, Any]) -> Dict[str, Any]:
     return _attach_horizon_lags_to_panel(panel, _HORIZON_SPECS["t30"])
 
 
-def attach_t45_lags_to_panel(panel: Dict[str, Any]) -> Dict[str, Any]:
-    """按同钟 PIT 写入 t45_lag1 / t45_ma5（只用早于该日的同钟真实 y_τ45）。"""
-    return _attach_horizon_lags_to_panel(panel, _HORIZON_SPECS["t45"])
-
-
-def attach_t60_lags_to_panel(panel: Dict[str, Any]) -> Dict[str, Any]:
-    """按同钟 PIT 写入 t60_lag1 / t60_ma5（只用早于该日的同钟真实 y_τ60）。"""
-    return _attach_horizon_lags_to_panel(panel, _HORIZON_SPECS["t60"])
-
-
-def attach_t75_lags_to_panel(panel: Dict[str, Any]) -> Dict[str, Any]:
-    """按同钟 PIT 写入 t75_lag1 / t75_ma5（只用早于该日的同钟真实 y_τ75）。"""
-    return _attach_horizon_lags_to_panel(panel, _HORIZON_SPECS["t75"])
-
-
-def attach_t90_lags_to_panel(panel: Dict[str, Any]) -> Dict[str, Any]:
-    """按同钟 PIT 写入 t90_lag1 / t90_ma5（只用早于该日的同钟真实 y_τ90）。"""
-    return _attach_horizon_lags_to_panel(panel, _HORIZON_SPECS["t90"])
-
-
 _REALIZED_BY_CODE_HM: Dict[Tuple[str, str, str], Dict[str, float]] = {}
 _MINUTE_BY_CODE: Dict[str, Dict[str, List[dict]]] = {}
 # 整段 5m 是小 dict 堆出来的。拟合按票扫时只留最近几只，其余从磁盘再读。
@@ -937,21 +897,6 @@ def realized_t30_by_date_for_clock(stock_code: str, tau_hm: str) -> Dict[str, fl
     return _realized_horizon_by_date_for_clock(stock_code, tau_hm, _HORIZON_SPECS["t30"])
 
 
-def realized_t45_by_date_for_clock(stock_code: str, tau_hm: str) -> Dict[str, float]:
-    """同票同钟历史真实 y_τ45（date → %）。缺分钟仓则空。"""
-    return _realized_horizon_by_date_for_clock(stock_code, tau_hm, _HORIZON_SPECS["t45"])
-
-
-def realized_t60_by_date_for_clock(stock_code: str, tau_hm: str) -> Dict[str, float]:
-    """同票同钟历史真实 y_τ60（date → %）。缺分钟仓则空。"""
-    return _realized_horizon_by_date_for_clock(stock_code, tau_hm, _HORIZON_SPECS["t60"])
-
-
-def realized_t75_by_date_for_clock(stock_code: str, tau_hm: str) -> Dict[str, float]:
-    """同票同钟历史真实 y_τ75（date → %）。缺分钟仓则空。"""
-    return _realized_horizon_by_date_for_clock(stock_code, tau_hm, _HORIZON_SPECS["t75"])
-
-
 def _attach_horizon_lag_features(
     feats: Optional[dict],
     *,
@@ -1022,11 +967,6 @@ def attach_t60_lag_features(
 ) -> Dict[str, Any]:
     """把 t60_lag1 / t60_ma5 写入特征行；缺同钟历史则留空，不挡打分。"""
     return _attach_horizon_lag_features(feats, spec=_HORIZON_SPECS["t60"], hist_bars=hist_bars, asof_date=asof_date, tau_hm=tau_hm, stock_code=stock_code)
-
-
-def realized_t90_by_date_for_clock(stock_code: str, tau_hm: str) -> Dict[str, float]:
-    """同票同钟历史真实 y_τ90（date → %）。缺分钟仓则空。"""
-    return _realized_horizon_by_date_for_clock(stock_code, tau_hm, _HORIZON_SPECS["t90"])
 
 
 def attach_t75_lag_features(
@@ -2576,21 +2516,6 @@ def label_price_at_tau(
     return price_at_tau_hm_exact(
         minute_bars, trade_date=trade_date, tau_hm=tau_hm
     )
-
-
-def price_at_tau_plus_session(
-    minute_bars: Sequence[dict],
-    *,
-    trade_date: str,
-    tau_hm: str,
-    add_min: int = HORIZON_T30_MIN,
-) -> Tuple[Optional[str], Optional[float]]:
-    """τ⊕N 交易分钟的时钟与该钟分钟收。不足剩余返回 (None, None)；缺根返回 (hm, None)。"""
-    target = add_session_minutes(tau_hm, add_min)
-    if not target:
-        return None, None
-    px = price_at_tau_hm_exact(minute_bars, trade_date=trade_date, tau_hm=target)
-    return target, px
 
 
 def price_at_horizon_mean_session(

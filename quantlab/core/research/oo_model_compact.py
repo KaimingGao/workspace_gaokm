@@ -20,8 +20,6 @@ logger = logging.getLogger(__name__)
 _POOL_BATCH = 24
 
 from core.research.factor_ols_fit import (
-    _qr_solve_np,
-    clamp_ridge_lambda,
     complete_panel_min_obs,
     complete_panel_min_rows,
 )

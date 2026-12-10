@@ -166,17 +166,6 @@ def universe_hash_index(
     return index
 
 
-def universe_hashes_for_codes(codes: Sequence[str]) -> Optional[Set[str]]:
-    """含任一给定票的宇宙 hash 并集；无法判定返回 ``None``。"""
-    index = universe_hash_index(codes)
-    if index is None:
-        return None
-    union: Set[str] = set()
-    for hashes in index.values():
-        union.update(hashes)
-    return union
-
-
 def _contained(root: str, path: str) -> bool:
     """``path`` 解析后必须落在 ``root`` 里面。符号链接不算在内。"""
     if os.path.islink(path):

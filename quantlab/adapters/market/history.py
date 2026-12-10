@@ -512,6 +512,7 @@ def fetch_daily_bars(
     adjust: str = "qfq",
     offline_ok: bool = False,
     offline_only: bool = False,
+    write_cache: Optional[bool] = None,
 ) -> Tuple[List[dict], str]:
     """
     按市场拉取日线（带本地缓存 data/store/daily/）。
@@ -525,6 +526,8 @@ def fetch_daily_bars(
     offline_only=True：只读缓存（含过期），不够也不打远端；批量回测先扫盘再用进程池补缺。
     cache_max_age_hours<=0：不因「条数够」短路返回；把本地当 existing，配合
     incremental 走缺口拉网（末根已到完整 as-of 则仍可 skip_remote）。用于强制刷新到最新。
+    write_cache=False：允许读仓、允许远端补拉，但**不落盘**。产品消费上下文（回测/拟合）
+    用；只有 L0 刷新与显式按钮可写仓。None 视作允许。
     """
     from core.store import (
         code_refresh_lock,
@@ -547,6 +550,8 @@ def fetch_daily_bars(
         "true",
         "yes",
     )
+    # 写仓许可：环境变量整体关闭，或调用方显式只读（消费上下文）。读仓不受影响。
+    allow_write = (not disable_cache) and (write_cache is not False)
     # <=0：强制刷新语义（不短路命中缓存）；store 侧 max_age<=0 本就忽略年龄
     force_refresh = float(cache_max_age_hours or 0) <= 0
     existing: List[dict] = []
@@ -686,7 +691,7 @@ def fetch_daily_bars(
         if market == "CN" and bars and got_policy != policy:
             from core.store import bars_backend
 
-            if use_cache and not disable_cache and bars_backend() == "sqlite":
+            if use_cache and allow_write and bars_backend() == "sqlite":
                 try:
                     merge_save_daily_cache(
                         market,
@@ -759,7 +764,7 @@ def fetch_daily_bars(
             bars = existing
             src = "cache:stale"
 
-        if bars and use_cache and not disable_cache:
+        if bars and use_cache and allow_write:
             try:
                 raw_src = src
                 if str(raw_src).startswith("cache:"):

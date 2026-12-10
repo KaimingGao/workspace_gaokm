@@ -235,41 +235,6 @@ def build_day_cube(
     )
 
 
-def build_from_matrix(
-    date: str,
-    codes: Sequence[str],
-    X: np.ndarray,
-    names: Sequence[str],
-    *,
-    clock: str = "open",
-    slim: Optional[Dict[str, Any]] = None,
-    min_names: int = 2,
-) -> Optional[DayCube]:
-    """已对齐矩阵直接建 cube。哈希用矩阵里的代码顺序。"""
-    day = str(date or "")[:10]
-    code_list = [str(c).strip() for c in codes if str(c or "").strip()]
-    x_arr = np.asarray(X, dtype=np.float64)
-    name_list = [str(n) for n in names]
-    if len(day) < 10 or not code_list or x_arr.ndim != 2:
-        return None
-    if x_arr.shape[0] != len(code_list) or x_arr.shape[1] != len(name_list):
-        return None
-    mu, sd = _compute_mu_sigma(x_arr, min_names=min_names)
-    uh_codes = _universe_code_list(code_list)
-    return DayCube(
-        date=day,
-        codes=list(code_list),
-        names=name_list,
-        X_raw=x_arr,
-        z_mean=mu,
-        z_std=sd,
-        universe_hash=universe_hash(uh_codes),
-        clock=_safe_clock(clock),
-        slim=dict(slim or {}),
-        universe_codes=uh_codes,
-    )
-
-
 def build_aligned_cube(
     date: str,
     codes: Sequence[str],

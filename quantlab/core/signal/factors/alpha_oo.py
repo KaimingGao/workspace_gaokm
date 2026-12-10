@@ -181,13 +181,6 @@ def open_aoo_z_names() -> List[str]:
     return out
 
 
-def open_aoo_full_names() -> List[str]:
-    """开盘 aoo_full：``z_oo_*`` 再接全部 ``raw_aoo_*``。"""
-    return open_aoo_z_names() + [
-        f"{ALPHA_OO_RAW_PREFIX}{k}" for k in ALPHA_OO_FIELD_NAMES
-    ]
-
-
 def is_alpha_oo_raw_key(name: str) -> bool:
     return str(name or "").startswith(ALPHA_OO_RAW_PREFIX)
 
@@ -366,19 +359,6 @@ def inject_raw_aoo(
         return out
     if extras:
         out.update(extras)
-    return out
-
-
-def keep_aoo_raw_in_row(
-    src: Optional[dict],
-    *,
-    dest: Optional[dict] = None,
-) -> dict:
-    """把 ``src`` 中的 ``raw_aoo_*`` 拷进 ``dest``。"""
-    out = dest if isinstance(dest, dict) else {}
-    for k, v in (src or {}).items():
-        if is_alpha_oo_raw_key(str(k)) and v is not None and v != "":
-            out[str(k)] = v
     return out
 
 

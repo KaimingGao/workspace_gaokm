@@ -832,31 +832,6 @@ def clear_daily(market: Optional[str], store_dir: str) -> int:
     return n
 
 
-def clear_minute(
-    market: Optional[str] = None,
-    *,
-    period: Optional[str] = None,
-    store_dir: str,
-) -> int:
-    conn = get_conn(store_dir)
-    with _write_lock:
-        clauses = []
-        args: List[Any] = []
-        if market:
-            clauses.append("market=?")
-            args.append(market.upper())
-        if period:
-            clauses.append("period=?")
-            args.append(str(period))
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        cur = conn.execute(f"SELECT COUNT(*) FROM minute_cache_meta{where}", args)
-        n = int(cur.fetchone()[0])
-        conn.execute(f"DELETE FROM minute_bars{where}", args)
-        conn.execute(f"DELETE FROM minute_cache_meta{where}", args)
-        conn.commit()
-    return n
-
-
 def _minute_meta_row(
     conn: sqlite3.Connection, mkt: str, code_s: str, per: str
 ) -> Optional[sqlite3.Row]:

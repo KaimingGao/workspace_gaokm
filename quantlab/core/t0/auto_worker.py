@@ -258,7 +258,7 @@ class T0AutoWorker:
                 self._runtime["last_error"] = None
                 skip = out.get("skip_count")
                 self._runtime["last_tick_message"] = (
-                    f"5m 盯盘 · 无新成交" + (f" · 跳过 {skip}" if skip is not None else "")
+                    "5m 盯盘 · 无新成交" + (f" · 跳过 {skip}" if skip is not None else "")
                 )
 
 

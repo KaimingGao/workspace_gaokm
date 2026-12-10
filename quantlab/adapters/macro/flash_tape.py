@@ -47,11 +47,6 @@ def _cache_put(kind: str, rows: List[Dict[str, Any]], src: str) -> None:
     _cache[kind] = (time.time(), list(rows), src)
 
 
-def clear_flash_cache() -> None:
-    """测试用。"""
-    _cache.clear()
-
-
 def _load_ak():
     from core.data.ak_lock import import_akshare
 

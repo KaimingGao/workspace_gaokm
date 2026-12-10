@@ -10,31 +10,6 @@ from core.signal.config import load_signal_config
 from core.signal.scorer import score_bars
 
 
-def rank_scored_items(
-    items: List[dict],
-    *,
-    min_score: float,
-    score_key: str = "score",
-) -> List[Tuple[str, float]]:
-    picks: List[Tuple[str, float]] = []
-    for item in items or []:
-        if not isinstance(item, dict):
-            continue
-        raw = item.get(score_key, item.get("score"))
-        try:
-            score = float(raw or 0)
-        except (TypeError, ValueError):
-            continue
-        if score != score or score in (float("inf"), float("-inf")):
-            continue
-        if score >= min_score:
-            code = str(item.get("stock_code") or "")
-            if code:
-                picks.append((code, score))
-    picks.sort(key=lambda x: (-float(x[1]), str(x[0])))
-    return picks
-
-
 def score_and_rank_watching(
     entries: List[dict],
     *,

@@ -83,7 +83,6 @@ def upsert_env_key(key: str, value: str, path: Optional[str] = None) -> Dict[str
             lines = f.read().splitlines()
     replaced = False
     kept: list[str] = []
-    prefix = f"{k}="
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("#") or "=" not in stripped:

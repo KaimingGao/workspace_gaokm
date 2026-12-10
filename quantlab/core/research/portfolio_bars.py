@@ -7,8 +7,6 @@ from typing import Dict, List, Optional, Tuple
 from core.signal.config import load_signal_config
 from core.signal.fundamentals_bridge import fetch_fundamentals_batch
 
-# 日报/轻量回测：超过此数则只读缓存、优先离线日线，并截断候选。
-from core.watching.policy import DAILY_PORTFOLIO_MAX_NAMES, WATCHING_MAX_SIZE
 _REMOTE_ITEM_TIMEOUT = 25.0
 
 logger = logging.getLogger(__name__)
@@ -250,7 +248,7 @@ def load_portfolio_stock_bars(
     大宇宙（≥40）默认 ``fundamentals_live=False``：只读本地财务快照，
     避免日报在 100 票上串行打远端挂死。
 
-    日线：线程池扫本地缓存，缺票再 ``batch_map(get_bars)`` 进程池补远端。
+    日线：单线程批量扫本地缓存，缺票再进程池补远端。
     """
     raw_list = [str(c).strip() for c in (candidates or []) if str(c).strip()]
     truncated = False

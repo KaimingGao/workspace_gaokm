@@ -169,6 +169,7 @@ def build_bars_status(*, watching_limit: int = WATCHING_MAX_SIZE) -> Dict[str, A
     last_min = ""
     last_max = ""
     last_fetched = ""
+    fetched_days: List[str] = []
 
     def _trading_lag(last: str, expect: str) -> int:
         if not last or not expect or last >= expect:
@@ -184,6 +185,8 @@ def build_bars_status(*, watching_limit: int = WATCHING_MAX_SIZE) -> Dict[str, A
         cover = _daily_cover_for_code(code)
         lb = cover.get("date_max")
         fetched = str(cover.get("fetched_at") or "")
+        if fetched:
+            fetched_days.append(fetched[:10])
         if fetched and fetched > last_fetched:
             last_fetched = fetched
         if not lb:
@@ -250,6 +253,12 @@ def build_bars_status(*, watching_limit: int = WATCHING_MAX_SIZE) -> Dict[str, A
         "last_bar_min": last_min or None,
         "last_bar_max": last_max or None,
         "last_fetched_at": last_fetched or None,
+        # 与 last_fetched_at 同一写入日的票数：避免单票补拉把「上次更新」显示成全池
+        "last_fetched_count": (
+            sum(1 for d in fetched_days if d == last_fetched[:10])
+            if last_fetched
+            else 0
+        ),
         "last_bar_span_days": span_days,
         "last_bar_aligned": bool(
             coverage_ok
@@ -482,6 +491,8 @@ def refresh_bars_only(
                     limit=fetch_limit,
                     cache_max_age_hours=0,
                     incremental=incremental,
+                    # L0 是唯一允许写仓的批量路径：显式放行，避免被消费上下文误禁
+                    write_cache=True,
                     timeout=60.0,
                 )
             except Exception:  # noqa: BLE001

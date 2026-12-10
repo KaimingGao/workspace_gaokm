@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 import hashlib
 import json
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from core.numbers import now_iso_utc
 

@@ -656,7 +656,6 @@ def _tau_stock_job(
     )
     atc = bool(include_alpha_tc)
     ath = bool(include_alpha_th)
-    minute = list(item.get("minute_bars") or []) if use_minute else None
     rank_cache = str(cache_head or "tc") == "tc_rank"
     if use_minute:
         # 与 τ 网格 / ŷ_τ* stitch 对齐：日线 bars_fp（不吃 5m）
@@ -1394,6 +1393,7 @@ def collect_tau_grid_panels(
             _fold(pack)
 
         def _serial_rest() -> None:
+            nonlocal cancelled
             for i in range(start, end):
                 if i in done_idx:
                     continue
@@ -2194,17 +2194,6 @@ def _raw_keys_with_finite(
     return out
 
 
-def raw_aoo_finite(
-    X: np.ndarray,
-    names: Sequence[str],
-    row_idx: Optional[Sequence[int]] = None,
-) -> List[str]:
-    """训练行（或全表）上至少有一个有限值的 ``raw_aoo_*``，按列序。"""
-    from core.signal.factors.alpha_oo import is_alpha_oo_raw_key
-
-    return _raw_keys_with_finite(X, names, row_idx, is_alpha_oo_raw_key)
-
-
 def raw_atc_finite(
     X: np.ndarray,
     names: Sequence[str],
@@ -2214,17 +2203,6 @@ def raw_atc_finite(
     from core.signal.factors.alpha_tc import is_alpha_tc_raw_key
 
     return _raw_keys_with_finite(X, names, row_idx, is_alpha_tc_raw_key)
-
-
-def finite_name_set(X: np.ndarray, names: Sequence[str]) -> set:
-    present = set()
-    if X.size == 0 or X.shape[0] == 0:
-        return present
-    finite = np.isfinite(X)
-    for j, name in enumerate(names):
-        if bool(finite[:, j].any()):
-            present.add(str(name))
-    return present
 
 
 def fill_rates_from_matrix(

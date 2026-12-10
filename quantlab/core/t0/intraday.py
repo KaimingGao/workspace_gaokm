@@ -1103,15 +1103,6 @@ def accept_intraday_dual_y_scores(
     return scores if isinstance(scores, dict) else None
 
 
-def _minute_at_session_close(minute_bars: List[dict]) -> bool:
-    """末根 5m 是否已进入收盘窗（≥14:55），用于真正的 eod_cover。"""
-    if not minute_bars:
-        return False
-    from core.t0.minute_path import _hm_reached
-
-    return bool(_hm_reached(_bar_ts(minute_bars[-1]), (14, 55)))
-
-
 def _roundtrip_complete(day: Optional[dict], direction: Optional[str]) -> bool:
     """往返是否完成（含 eod_cover / 敞口入账）；未完成应保持 after_leg1。"""
     if not isinstance(day, dict) or not direction:
@@ -1358,11 +1349,10 @@ def _process_holding_slots(
     tau_pool_day: Optional[dict] = None,
 ) -> Tuple[dict, List[dict], dict]:
     """多轮独立做 T 盘中增量（v6：全日收盘带宽扫描后按轮增量落账）。"""
-    from core.t0.costs import resolve_t0_cost_context, t0_leg_cash_delta
+    from core.t0.costs import resolve_t0_cost_context
     from core.t0.minute_path import _day_ohlc_from_minutes
     from core.t0.rules import _skip_result
     from core.t0.slots import (
-        _open_leg1_cash_lock,
         _slot_trade_legs,
         refresh_close_band_scan,
         simulate_t0_day_slots,
@@ -1568,12 +1558,6 @@ def _process_holding_slots(
             "range_mode": "close_band",
         }
     return st, all_applied, st.get("day_snapshot") or {}
-
-
-def _t0_qty_from_cfg(shares: float, ratio: float, lot: int, sellable: float) -> int:
-    from core.t0.rules import _t0_qty_lots
-
-    return int(_t0_qty_lots(shares, ratio, lot, sellable))
 
 
 def process_holding_intraday(

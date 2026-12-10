@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import logging
-import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -46,25 +45,6 @@ def is_tc_lightgbm_blob(blob: Any) -> bool:
     if str(blob.get("booster_b64") or "").strip():
         return True
     return False
-
-
-def tc_model_feature_names(model: Any) -> List[str]:
-    """入模列名：LightGBM 走 ``feature_names``；旧 Ridge 走 ``coefficients``。"""
-    if isinstance(model, dict):
-        names = model.get("feature_names")
-        if isinstance(names, (list, tuple)) and names:
-            return [str(k) for k in names if str(k).strip()]
-        coefs = model.get("coefficients") or {}
-        if isinstance(coefs, dict):
-            return [str(k) for k in coefs.keys() if str(k).strip()]
-        return []
-    feat_names = getattr(model, "feature_names", None)
-    if isinstance(feat_names, (list, tuple)) and feat_names:
-        return [str(k) for k in feat_names if str(k).strip()]
-    coefs = getattr(model, "coefficients", None) or {}
-    if isinstance(coefs, dict):
-        return [str(k) for k in coefs.keys() if str(k).strip()]
-    return []
 
 
 def _importance_rows_tc(names: Sequence[str], gain: np.ndarray) -> List[Dict[str, Any]]:
@@ -461,57 +441,6 @@ def predict_tc_lgb_matrix(
     return scatter_lgb_preds(raw, n, keep)
 
 
-def predict_tc_lgb_on_cs_z(
-    model_blob: Dict[str, Any],
-    Z: np.ndarray,
-    col_names: Sequence[str],
-) -> Optional[np.ndarray]:
-    """对已截面 z 的矩阵做批量推理。"""
-    from core.research.horizon_lgb import _predict_lightgbm, tree_feature_matrix
-    from core.research.horizon_tree import load_lightgbm_booster
-
-    blob = (
-        model_blob.to_dict()
-        if hasattr(model_blob, "to_dict")
-        else model_blob
-    )
-    if isinstance(blob, dict) and "return_model" in blob and not is_tc_lightgbm_blob(blob):
-        inner = blob.get("return_model")
-        if isinstance(inner, dict):
-            blob = inner
-    if not is_tc_lightgbm_blob(blob):
-        return None
-    feat_names = [str(n) for n in (blob.get("feature_names") or [])]
-    if not feat_names:
-        return None
-    name_j = {str(n): i for i, n in enumerate(col_names)}
-    cols: List[int] = []
-    for fn in feat_names:
-        j = name_j.get(fn)
-        if j is None:
-            return None
-        cols.append(int(j))
-    try:
-        base = np.asarray(Z)
-        if base.ndim != 2:
-            return None
-        x = tree_feature_matrix(base[:, cols])
-    except (IndexError, ValueError, TypeError):
-        logger.debug("tc lgb cs-z slice failed", exc_info=True)
-        return None
-    miss = ~np.isfinite(x)
-    if miss.any():
-        x[miss] = np.float32(0)
-    try:
-        booster = load_lightgbm_booster(blob.get("booster") or {})
-    except Exception:  # noqa: BLE001
-        logger.debug("tc lgb cs-z booster load failed", exc_info=True)
-        return None
-    raw = _predict_lightgbm(booster, x)
-    out = np.asarray(raw, dtype=np.float64)
-    return np.where(np.isfinite(out), out, np.nan)
-
-
 class TcLightgbmScorer:
     """把 LightGBM ŷ_τc 包适配成 tip / 立方拆解调用面（对齐 OoLightgbmScorer）。"""
 
@@ -581,26 +510,3 @@ class TcLightgbmScorer:
             return None
         role = str(data.get("model_role") or blob.get("model_role") or "")
         return cls(dict(blob), model_role=role)
-
-
-def is_tc_lightgbm_scorer(model: Any) -> bool:
-    """推理对象 / 套件 JSON / 裸包是否为 ŷ_τc LightGBM。
-
-    ``load_tau_model`` 返回外层 ``{return_model: blob}``，须解包后再认。
-    """
-    if isinstance(model, TcLightgbmScorer):
-        return True
-    if hasattr(model, "to_dict") and callable(model.to_dict):
-        try:
-            if is_tc_lightgbm_blob(model.to_dict()):
-                return True
-        except Exception:  # noqa: BLE001
-            pass
-    if is_tc_lightgbm_blob(model):
-        return True
-    if isinstance(model, dict):
-        for key in ("return_model", "model"):
-            inner = model.get(key)
-            if isinstance(inner, dict) and is_tc_lightgbm_blob(inner):
-                return True
-    return False
