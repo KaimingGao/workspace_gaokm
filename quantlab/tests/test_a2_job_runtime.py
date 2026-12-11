@@ -157,6 +157,22 @@ class TestA2JobRuntime(unittest.TestCase):
         self.assertTrue(slot.reclaim_if_stale())
         self.assertEqual(slot.get()["status"], "failed")
 
+    def test_yhat_ht_chain_zero_progress_allowed(self):
+        """Horizon·T 链式：预训练 ~13min 后进「建面板 0/N」，current 归零不得误杀。"""
+        slot = JobProgress(name="yhat-ht-t30")
+        slot.start(kind="yhat_ht", total=300, message="ŷ_τ30 建面板 0/300 · τ×6")
+        now = time.time()
+        with slot._lock:
+            slot._job["started_at"] = now - 845
+            slot._job["updated_at"] = now
+            slot._job["current"] = 0
+        self.assertFalse(slot.reclaim_if_stale())
+        self.assertEqual(slot.get()["status"], "running")
+        with slot._lock:
+            slot._job["updated_at"] = now - 7300
+        self.assertTrue(slot.reclaim_if_stale())
+        self.assertEqual(slot.get()["status"], "failed")
+
     def test_registry_reclaim_and_policies(self):
         reg = JobRegistry()
         path = os.path.join(tempfile.mkdtemp(), "job.json")
@@ -201,6 +217,9 @@ class TestA2JobRuntime(unittest.TestCase):
         self.assertTrue(mat_p.get("allow_zero_progress"))
         tau_p = next(p for p in policies if p["slot"] == "tau-lgb")
         self.assertTrue(tau_p.get("allow_zero_progress"))
+        ht_p = next(p for p in policies if p["slot"] == "yhat-ht-t30")
+        self.assertTrue(ht_p.get("allow_zero_progress"))
+        self.assertGreaterEqual(float(ht_p.get("stuck_start_sec") or 0), 5400.0)
         paper_p = next(p for p in policies if p["slot"] == "paper")
         self.assertTrue(paper_p.get("persisted"))
 

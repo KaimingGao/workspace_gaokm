@@ -421,13 +421,17 @@ def share_str(value: Any) -> str:
 
 
 def slim_price_meta(meta: Optional[dict], *, tau: str = "", code: str = "") -> Dict[str, Any]:
-    """矩阵路径的行元数据：票码 + 钟点 + 价。
+    """矩阵路径的行元数据：票码 + 钟点 + 决策日 + 价。
 
     须保留 ``stock_code``：Horizon·T 建盘中序列时按 meta 取码对齐分钟线；
     丢掉票码时每行会落到 ``__row_i``，序列长度永远不够 → ``n=0``。
+    须保留 ``date``：OOS 按日 / 日×钟截面 AUC、日频 CS-IC 都靠它分组。
     """
     src = meta if isinstance(meta, dict) else {}
     out: Dict[str, Any] = {}
+    date_s = str(src.get("date") or "")[:10]
+    if len(date_s) >= 10:
+        out["date"] = date_s
     code_s = str(
         code or src.get("stock_code") or src.get("code") or ""
     ).strip()

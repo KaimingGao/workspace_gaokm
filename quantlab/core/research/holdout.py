@@ -283,9 +283,24 @@ def split_by_holdout_days(
     hold_n = requested
     h = max(0, int(label_horizon_days or 0))
     row_days = [str(d)[:10] for d in dates]
-    uniq = sorted({d for d in row_days if d})
+    uniq_rows = sorted({d for d in row_days if d})
+    uniq = uniq_rows
     if calendar_dates is not None:
         cal = sorted({str(d)[:10] for d in calendar_dates if str(d)[:10]})
+        # 日历可能领先数据（例如池内日线没刷新到最新交易日）。若整个
+        # 评估窗都落在数据末日之后（test=0），以数据末日为锚截断日历；
+        # 只缺最后 1 天这类正常情况仍保留日历 eval_start。
+        if cal and uniq_rows and hold_n > 0:
+            data_last = uniq_rows[-1]
+            cand_eval = cal[max(0, len(cal) - max(1, hold_n))]
+            if data_last < cand_eval:
+                logger.warning(
+                    "split_by_holdout_days: 评估窗 %s 晚于数据末日 %s，按数据末日对齐",
+                    cand_eval, data_last,
+                )
+                cal = [d for d in cal if d <= data_last]
+                if cal and cal[-1] != data_last:
+                    cal = sorted(set(cal) | {data_last})
         if len(cal) >= 4:
             uniq = cal
     empty_meta = {

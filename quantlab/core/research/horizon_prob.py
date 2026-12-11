@@ -293,6 +293,69 @@ def precision_recall_at_50(
         "n_pred_up": int(n_pred_up),
     }
 
+def _prob_auc_by(
+    preds_p: Sequence[Optional[float]],
+    ys_bin: Sequence[float],
+    metas: Sequence[Any],
+    key_fn: Any,
+    *,
+    min_n: int = 20,
+) -> Dict[str, Dict[str, Any]]:
+    """按截面键（决策日 / 钟点）分桶算 AUC。
+
+    池化 AUC 会把不同日、不同钟混在一起；相对标签下更需要看分桶后的
+    「日截面 / 日×钟截面」是否真有排序能力。单桶不足 ``min_n`` 或只有
+    单一类别时跳过，不编造 0.5。
+    """
+    buckets: Dict[str, Any] = {}
+    for p, y, m in zip(preds_p, ys_bin, metas):
+        if p is None:
+            continue
+        key = key_fn(m if isinstance(m, dict) else {})
+        if not key:
+            continue
+        slot = buckets.setdefault(key, ([], []))
+        slot[0].append(p)
+        slot[1].append(y)
+    out: Dict[str, Dict[str, Any]] = {}
+    for key in sorted(buckets):
+        ps, zs = buckets[key]
+        if len(zs) < min_n:
+            continue
+        auc = roc_auc(ps, zs)
+        if auc is None:
+            continue
+        out[key] = {
+            "n": len(zs),
+            "n_pos": sum(1 for z in zs if float(z) > 0.5),
+            "auc": auc,
+        }
+    return out
+
+
+def _auc_weighted_summary(
+    rows: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """分桶 AUC → 加权均值 / 最低 / 最高；无有效桶时全 None。"""
+    vals = [
+        (float(r["auc"]), int(r.get("n") or 0))
+        for r in rows
+        if isinstance(r, dict) and r.get("auc") is not None
+    ]
+    if not vals:
+        return {"mean": None, "min": None, "max": None, "n": 0}
+    tot = sum(n for _, n in vals)
+    mean = (
+        round(sum(a * n for a, n in vals) / float(tot), 4) if tot > 0 else None
+    )
+    return {
+        "mean": mean,
+        "min": round(min(a for a, _ in vals), 4),
+        "max": round(max(a for a, _ in vals), 4),
+        "n": len(vals),
+    }
+
+
 def oos_prob_pack(
     preds_p: Sequence[Optional[float]],
     ys_pct: Sequence[float],
@@ -311,11 +374,33 @@ def oos_prob_pack(
         if y_list and meta_list and use_minute
         else {}
     )
+    # 分桶 AUC：按决策日、按钟点；by_tau 顺带补每档 AUC
+    by_day: Dict[str, Dict[str, Any]] = {}
+    by_tau_auc: Dict[str, Dict[str, Any]] = {}
+    if y_list and meta_list:
+        by_day = _prob_auc_by(
+            preds_p,
+            ys_bin,
+            meta_list,
+            lambda m: str(m.get("date") or m.get("trade_date") or "")[:10],
+        )
+        by_tau_auc = _prob_auc_by(
+            preds_p,
+            ys_bin,
+            meta_list,
+            lambda m: str(m.get("tau") or m.get("tau_hm") or "").strip()[:5],
+        )
+    for tau, row in (by_tau or {}).items():
+        hit = by_tau_auc.get(str(tau)[:5]) if isinstance(row, dict) else None
+        if hit:
+            row["auc"] = hit.get("auc")
+    day_sum = _auc_weighted_summary(list(by_day.values()))
+    tau_sum = _auc_weighted_summary(list(by_tau_auc.values()))
     auc = roc_auc(preds_p, ys_bin)
     brier = brier_score(preds_p, ys_bin)
     acc = acc_at_50(preds_p, ys_bin)
     pr50 = precision_recall_at_50(preds_p, ys_bin)
-    return {
+    out: Dict[str, Any] = {
         "n_valid": buckets.get("n_valid") if isinstance(buckets, dict) else None,
         "ic": _ic(preds_p, y_list) if y_list else None,
         "sign_hit": _sign_hit(margin, y_list) if y_list else None,
@@ -327,6 +412,16 @@ def oos_prob_pack(
         "pred_up_rate": pr50.get("pred_up_rate"),
         "n_pred_up": pr50.get("n_pred_up"),
         "auc": auc,
+        # 池化 AUC 只作总览；相对标签请看按日 / 按钟与日频截面 IC
+        "by_day": by_day,
+        "n_auc_days": day_sum["n"],
+        "auc_day_mean": day_sum["mean"],
+        "auc_day_min": day_sum["min"],
+        "auc_day_max": day_sum["max"],
+        "n_auc_taus": tau_sum["n"],
+        "auc_tau_mean": tau_sum["mean"],
+        "auc_tau_min": tau_sum["min"],
+        "auc_tau_max": tau_sum["max"],
         "brier": brier,
         "logloss": log_loss(preds_p, ys_bin),
         "residual_var": brier,
@@ -340,6 +435,14 @@ def oos_prob_pack(
         "head_kind": "prob",
         "y_up_rate": round(sum(ys_bin) / float(len(ys_bin)), 4) if ys_bin else None,
     }
+    # 日频截面 IC / Rank IC（按 date|τ 池）；metas 缺 date 时函数自行跳过
+    try:
+        from core.research.daily_cs_ic import attach_daily_cs_ic
+
+        attach_daily_cs_ic(out, preds_p, y_list, meta_list)
+    except Exception:  # noqa: BLE001
+        logger.debug("attach_daily_cs_ic(prob) failed", exc_info=True)
+    return out
 
 def _horizon_oos_side_usable(side: Any) -> bool:
     """嵌套 oos.ridge / oos.tree 是否含可用晋级指标（空 dict 不算）。"""

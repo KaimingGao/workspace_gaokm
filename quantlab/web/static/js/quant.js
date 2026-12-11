@@ -2797,11 +2797,28 @@ export function initQuant(ctx) {
     const fmtPct = (v) =>
       v == null || !Number.isFinite(Number(v)) ? "—" : `${(Number(v) * 100).toFixed(1)}%`;
     const hit = pack.acc_at_50 != null ? pack.acc_at_50 : pack.hit_rate;
+    const dayRange =
+      pack.auc_day_min != null && pack.auc_day_max != null
+        ? `（${fmtNum(pack.auc_day_min)}–${fmtNum(pack.auc_day_max)} · ${pack.n_auc_days ?? "—"}日）`
+        : "";
+    const tauRange =
+      pack.auc_tau_min != null && pack.auc_tau_max != null
+        ? `（${fmtNum(pack.auc_tau_min)}–${fmtNum(pack.auc_tau_max)} · ${pack.n_auc_taus ?? "—"}钟）`
+        : "";
     box.innerHTML =
       `<div class="quant-oos-compare" aria-label="LightGBM Holdout">` +
       `<table class="quant-weight-table quant-oos-compare-table">` +
       `<thead><tr><th>指标</th><th>LightGBM</th></tr></thead><tbody>` +
       `<tr><th scope="row">AUC</th><td class="num">${fmtNum(pack.auc)}</td></tr>` +
+      (pack.cs_rank_ic != null
+        ? `<tr><th scope="row">截面 Rank IC</th><td class="num">${fmtNum(pack.cs_rank_ic)}</td></tr>`
+        : "") +
+      (pack.auc_day_mean != null
+        ? `<tr><th scope="row">按日 AUC</th><td class="num">${fmtNum(pack.auc_day_mean)}${dayRange}</td></tr>`
+        : "") +
+      (pack.auc_tau_mean != null
+        ? `<tr><th scope="row">按钟 AUC</th><td class="num">${fmtNum(pack.auc_tau_mean)}${tauRange}</td></tr>`
+        : "") +
       `<tr><th scope="row">Brier</th><td class="num">${fmtNum(pack.brier)}</td></tr>` +
       `<tr><th scope="row">Acc@0.5</th><td class="num">${fmtPct(hit)}</td></tr>` +
       `</tbody></table></div>`;
@@ -3406,6 +3423,15 @@ export function initQuant(ctx) {
         : null,
       ...ridgeFitNBits(data),
       oos.auc != null ? `OOS AUC ${Number(oos.auc).toFixed(3)}` : null,
+      oos.cs_rank_ic != null
+        ? `截面 Rank IC ${Number(oos.cs_rank_ic).toFixed(3)}`
+        : null,
+      oos.auc_day_mean != null
+        ? `按日 AUC ${Number(oos.auc_day_mean).toFixed(3)}（${oos.n_auc_days ?? "—"}日）`
+        : null,
+      oos.auc_tau_mean != null
+        ? `按钟 AUC ${Number(oos.auc_tau_mean).toFixed(3)}（${oos.n_auc_taus ?? "—"}钟）`
+        : null,
       oos.acc_at_50 != null || oos.hit_rate != null
         ? `Acc@0.5 ${(Number(oos.acc_at_50 != null ? oos.acc_at_50 : oos.hit_rate) * 100).toFixed(1)}%（n=${oos.n_valid ?? oos.n_test ?? "—"}）`
         : oos.sign_hit != null

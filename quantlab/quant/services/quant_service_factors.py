@@ -3131,6 +3131,9 @@ class QuantFactorMixin:
             os.environ.pop(ENV_RUN_ID, None)
             return report
         if report.get("success"):
+            # 归档在 save_lgb_last_report 内完成（同一次落盘），测试打桩即不会写版本库
+            if not report.get("promote_gate"):
+                report["promote_gate"] = horizon_promote_gate(report)
             save_lgb_last_report(horizon, report)
         if persist and report.get("success"):
             saved = persist_lgb_model(
@@ -3143,14 +3146,10 @@ class QuantFactorMixin:
             from core.research.holdout import stamp_persist_outcome
 
             stamp_persist_outcome(report, saved)
-            if not report.get("promote_gate"):
-                report["promote_gate"] = horizon_promote_gate(report)
         else:
             report["persisted"] = {"success": False, "skipped": True}
             live = load_lgb_model(horizon)
             report["live_model_present"] = bool(live)
-            if report.get("success") and not report.get("promote_gate"):
-                report["promote_gate"] = horizon_promote_gate(report)
         return _horizon_disk_flags(report, horizon)
 
     def _get_horizon_lgb_model(self, horizon: str) -> Dict[str, Any]:
@@ -3184,6 +3183,8 @@ class QuantFactorMixin:
                 for k in ("tau_end_hm", "fitted_at", "y_spec", "tau_grid", "zero_prefix"):
                     if last.get(k) is not None and out.get(k) is None:
                         out[k] = last.get(k)
+                if last.get("version_id"):
+                    out["version_id"] = last["version_id"]
             return _horizon_disk_flags(out, horizon, live_present=False)
         gate_src = last if use_last else (doc if not doc.get("_shadow") else (last or doc))
         packed = {
@@ -3196,6 +3197,8 @@ class QuantFactorMixin:
             "last_report_exists": bool(last),
             "promote_gate": horizon_promote_gate(gate_src),
         }
+        if isinstance(last, dict) and last.get("version_id"):
+            packed.setdefault("version_id", last["version_id"])
         # 因子表 / 对照：落盘缺 backends 时从同窗 last_report 补
         def _merge_backend_side(be_out: Dict[str, Any], be_src: Dict[str, Any], key: str) -> None:
             if key in be_out:
@@ -3404,6 +3407,24 @@ class QuantFactorMixin:
 
         h = str(head or "").strip().lower()
         return clear_lgb_last_report(h)
+
+    def list_yhat_hl_versions(self, head: str) -> Dict[str, Any]:
+        """列出 Horizon·L 研究草稿归档（``live/yhat_hl/versions/{head}/``）。"""
+        from core.research.horizon_l_versions import list_horizon_l_versions
+
+        return list_horizon_l_versions(head)
+
+    def preview_yhat_hl_version(self, head: str, run_id: str) -> Dict[str, Any]:
+        """回看一条 Horizon·L 归档快照（指标 / 超参 / 日志）。"""
+        from core.research.horizon_l_versions import preview_horizon_l_version
+
+        return preview_horizon_l_version(head, run_id)
+
+    def delete_yhat_hl_version(self, head: str, run_id: str) -> Dict[str, Any]:
+        """删一条 Horizon·L 归档；不动 last_report 与 live 槽。"""
+        from core.research.horizon_l_versions import delete_horizon_l_version
+
+        return delete_horizon_l_version(head, run_id)
 
     def start_t30_lgb_job(self, **kwargs):
         return self._start_horizon_lgb_job("t30", **kwargs)

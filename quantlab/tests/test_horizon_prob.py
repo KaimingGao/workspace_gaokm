@@ -69,6 +69,57 @@ class HorizonProbHelpersTests(unittest.TestCase):
         self.assertAlmostEqual(float(load_t0_rules({"y_tw_vote_margin": 25})["y_tw_vote_margin"]), 20.0)
         ignored = load_t0_rules({"y_τw_vote_margin": 3.5})
         self.assertAlmostEqual(float(ignored["y_tw_vote_margin"]), 5.0)
+    def test_oos_prob_pack_by_day_and_tau_auc(self):
+        """相对标签下：池化 AUC 之外要能看到按日 / 按钟 AUC 与日频截面 IC。"""
+        from core.research.horizon_prob import oos_prob_pack
 
-if __name__ == "__main__":
-    unittest.main()
+        preds, ys, metas = [], [], []
+        for day in ("2026-12-01", "2026-12-02"):
+            for tau in ("09:35", "09:40"):
+                for i in range(40):
+                    up = i % 2 == 0
+                    ys.append(0.01 if up else -0.01)
+                    preds.append(0.8 if up else 0.2)
+                    metas.append({"date": day, "tau": tau, "stock_code": f"{i:06d}"})
+
+        out = oos_prob_pack(preds, ys, metas)
+
+        self.assertAlmostEqual(float(out["auc"]), 1.0)
+        self.assertEqual(set(out["by_day"]), {"2026-12-01", "2026-12-02"})
+        self.assertEqual(out["by_day"]["2026-12-01"]["n"], 80)
+        self.assertAlmostEqual(float(out["n_auc_days"]), 2)
+        self.assertAlmostEqual(float(out["auc_day_min"]), 1.0)
+        self.assertAlmostEqual(float(out["auc_day_max"]), 1.0)
+        self.assertAlmostEqual(float(out["auc_day_mean"]), 1.0)
+        self.assertAlmostEqual(float(out["n_auc_taus"]), 2)
+        self.assertAlmostEqual(float(out["auc_tau_min"]), 1.0)
+        self.assertAlmostEqual(float(out["by_tau"]["09:35"]["auc"]), 1.0)
+        self.assertAlmostEqual(float(out["cs_ic"]), 1.0)
+        self.assertAlmostEqual(float(out["cs_rank_ic"]), 1.0)
+
+    def test_oos_prob_pack_skips_buckets_without_date(self):
+        from core.research.horizon_prob import oos_prob_pack
+
+        preds = [0.8, 0.2, 0.7, 0.3] * 10
+        ys = [0.01, -0.01, 0.01, -0.01] * 10
+        metas = [{"tau": "09:35", "stock_code": f"{i:06d}"} for i in range(40)]
+
+        out = oos_prob_pack(preds, ys, metas)
+
+        self.assertEqual(out["by_day"], {})
+        self.assertIsNone(out["auc_day_mean"])
+        self.assertIsNone(out["cs_rank_ic"])
+        self.assertAlmostEqual(float(out["n_auc_taus"]), 1)
+        self.assertAlmostEqual(float(out["auc_tau_mean"]), 1.0)
+
+    def test_slim_price_meta_keeps_date(self):
+        from core.research.horizon_l1 import slim_price_meta
+
+        out = slim_price_meta(
+            {"date": "2026-12-01", "tau": "09:35", "price_tau": 10.0, "close": 10.1}
+        )
+        self.assertEqual(out.get("date"), "2026-12-01")
+        self.assertEqual(out.get("tau"), "09:35")
+        self.assertNotIn("date", slim_price_meta({"tau": "09:35"}))
+
+

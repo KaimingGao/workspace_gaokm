@@ -1001,7 +1001,12 @@ def fit_horizon_ht_report(
         return _with_log(blocked)
     # Holdout=0 是执行套全样本训练，test 为空是预期，不能当成切分失败
     if len(train_idx) < 20 or (hold_n > 0 and len(test_idx) < 5):
-        err = f"Holdout 切分后样本不足 train={len(train_idx)} test={len(test_idx)}"
+        data_last = max((str(d)[:10] for d in dates), default="?")
+        err = (
+            f"Holdout 切分后样本不足 train={len(train_idx)} test={len(test_idx)}"
+            f"（数据末日 {data_last} · 评估窗 {split_meta.get('eval_start')} 起"
+            f" · holdout={hold_n}；若评估窗晚于数据末日，先刷新日线/池数据）"
+        )
         _emit(err)
         return _with_log({
             "success": False,

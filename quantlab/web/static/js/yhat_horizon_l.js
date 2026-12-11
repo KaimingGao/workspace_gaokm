@@ -388,6 +388,14 @@ function wireHeadSelect() {
   });
 }
 
+/** 与后端 archive 同一套 id 规整：fitted_at 里不安全字符换成 `_`。 */
+function normVid(raw) {
+  return String(raw || "")
+    .replace(/[^0-9A-Za-z._+-]+/g, "_")
+    .replace(/^[._]+|[._]+$/g, "")
+    .slice(0, 96);
+}
+
 function versionItemFromData(data) {
   if (!data) return null;
   const fittedRaw = String(data.fitted_at || "").trim();
@@ -412,7 +420,7 @@ function versionItemFromData(data) {
     auc: tree?.auc,
     gateOk: gate.ok === true ? true : gate.ok === false ? false : null,
     arm: "L",
-    id: String(data.run_id || fittedRaw || "last").trim() || "last",
+    id: normVid(data.version_id || data.run_id || fittedRaw || "last") || "last",
     deletable,
   });
 }
@@ -428,8 +436,56 @@ function fillVersionSelect(head) {
 function setVersionFromData(head, data) {
   modelCache[head] = data && typeof data === "object" ? data : null;
   const item = versionItemFromData(data);
-  versionLists[head] = item ? [item] : [];
+  const rest = (versionLists[head] || []).filter(
+    (it) => !item || String(it.id) !== String(item.id)
+  );
+  versionLists[head] = item ? [item, ...rest] : rest;
   fillVersionSelect(head);
+}
+
+/** 拉归档列表；当前草稿默认置顶，但已删掉的归档不再回填。 */
+async function loadVersionList(head) {
+  const { ok, data } = await apiFetch(
+    `/api/quant/yhat-hl/${encodeURIComponent(head)}/versions`
+  );
+  if (!ok || !data || !Array.isArray(data.items)) return;
+  const mapped = data.items.map((row) =>
+    buildHorizonVersionItem({
+      fittedAt: row.fitted_at || "",
+      auc: row.auc,
+      gateOk: row.gate_ok === true ? true : row.gate_ok === false ? false : null,
+      arm: "L",
+      id: row.id,
+      deletable: row.deletable !== false,
+    })
+  );
+  const cached = modelCache[head];
+  const item = versionItemFromData(cached);
+  const vid = cached && cached.version_id ? String(cached.version_id) : "";
+  const archived = item && mapped.some((it) => String(it.id) === String(item.id));
+  const keepCurrent = item && (!vid || archived);
+  versionLists[head] = keepCurrent
+    ? [item, ...mapped.filter((it) => String(it.id) !== String(item.id))]
+    : mapped;
+  fillVersionSelect(head);
+}
+
+async function previewVersion(head, runId) {
+  if (!runId) return;
+  const { ok, data } = await apiFetch(
+    `/api/quant/yhat-hl/versions/preview?head=${encodeURIComponent(
+      head
+    )}&run_id=${encodeURIComponent(runId)}`
+  );
+  if (!ok || !data || data.success === false) return;
+  modelCache[head] = data;
+  renderFitConsole(head, data);
+  paintGate(head, data.promote_gate || null);
+  paintStatus(head, {
+    state: "ok",
+    chip: "回看",
+    message: `回看 ${localFitStamp(data.fitted_at)} · 不改当前草稿`,
+  });
 }
 
 function closeVersionMenus(except) {
@@ -447,17 +503,25 @@ async function onVersionDelete(head, runId) {
   const items = versionLists[head] || [];
   const it = items.find((row) => String(row.id) === runId);
   const label = String(it?.label || runId);
+  const currentItem = versionItemFromData(modelCache[head]);
+  const isCurrent = !!currentItem && String(currentItem.id) === runId;
+  const archivedCurrent = !!(modelCache[head] && modelCache[head].version_id);
   if (
     !window.confirm(
-      `删除版本「${label}」？只去掉这条研究草稿，执行槽未动。`
+      isCurrent && !archivedCurrent
+        ? `删除版本「${label}」？只清除当前研究草稿，执行槽未动。`
+        : `删除版本「${label}」？只去掉这条归档，执行槽未动。`
     )
   ) {
     return;
   }
-  const { ok, data, error } = await apiFetch(
-    `/api/quant/yhat-hl/${encodeURIComponent(head)}/versions`,
-    { method: "DELETE" }
-  );
+  const url =
+    isCurrent && !archivedCurrent
+      ? `/api/quant/yhat-hl/${encodeURIComponent(head)}/versions`
+      : `/api/quant/yhat-hl/${encodeURIComponent(head)}/versions?run_id=${encodeURIComponent(
+          runId
+        )}`;
+  const { ok, data, error } = await apiFetch(url, { method: "DELETE" });
   if (!ok) {
     paintStatus(head, {
       state: "warn",
@@ -470,9 +534,15 @@ async function onVersionDelete(head, runId) {
   paintStatus(head, {
     state: "ok",
     chip: "已删",
-    message: data?.note || "研究草稿已清除",
+    message:
+      data?.note ||
+      (isCurrent && !archivedCurrent ? "研究草稿已清除" : "归档已删除"),
   });
-  await loadHeadModel(head);
+  if (isCurrent && !archivedCurrent) {
+    await loadHeadModel(head);
+  } else {
+    await loadVersionList(head);
+  }
 }
 
 function wireVersions() {
@@ -500,7 +570,12 @@ function wireVersions() {
       versionRoot.dataset.value = picked.dataset.versionId || "";
       fillVersionSelect(head);
       const cached = modelCache[head];
-      if (cached) renderFitConsole(head, cached);
+      const cachedId = versionItemFromData(cached)?.id || "";
+      if (cached && cachedId === String(picked.dataset.versionId || "")) {
+        renderFitConsole(head, cached);
+      } else {
+        void previewVersion(head, picked.dataset.versionId || "");
+      }
       return;
     }
     if (!ev.target.closest(".yhat-tf-version-btn")) return;
@@ -601,6 +676,7 @@ async function loadHeadModel(head) {
     paintGate(head, null);
     clearFitConsole(head);
     setVersionFromData(head, null);
+    await loadVersionList(head);
     return null;
   }
   if (data.success === false && !data.oos) {
@@ -633,6 +709,7 @@ async function loadHeadModel(head) {
   }
   renderFitConsole(head, data);
   setVersionFromData(head, data);
+  await loadVersionList(head);
   return data;
 }
 
@@ -789,6 +866,7 @@ async function resumeRunningJobs() {
       paintGate(head, dataOut.promote_gate || null);
       renderFitConsole(head, dataOut);
       setVersionFromData(head, dataOut);
+      void loadVersionList(head);
     } catch (err) {
       paintFitFailure(head, err);
     } finally {

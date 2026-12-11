@@ -825,6 +825,18 @@ def save_lgb_last_report(head: str, report: Dict[str, Any]) -> None:
     from core.research.holdout import stamp_fitted_at
 
     stamp_fitted_at(report)
+    try:
+        from core.research.horizon_l_versions import archive_horizon_l_report
+
+        vid = archive_horizon_l_report(head, report)
+        if vid:
+            report["version_id"] = vid
+            persisted = dict(report.get("persisted") or {})
+            persisted["archived"] = True
+            persisted["version_id"] = vid
+            report["persisted"] = persisted
+    except Exception:  # noqa: BLE001
+        logger.exception("horizon lgb archive failed %s", head)
     path = lgb_last_report_path(head)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     atomic_write_json(path, report)

@@ -170,6 +170,16 @@ _SLOT_STALE_POLICY: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# Horizon·T：链式「预训练→微调」。预训练常 ~13min 且 current 不递增，进入
+# 微调「建面板 0/N」时 current 归零；若按 started_at 判零进展会立刻误杀。
+for _ht_head in ("t30", "t45", "t60", "t75", "t90"):
+    _SLOT_STALE_POLICY[f"yhat-ht-{_ht_head}"] = {
+        "stale_sec": 7200.0,
+        "stuck_start_sec": 7200.0,
+        "allow_zero_progress": True,
+        "label": f"ŷ_τ{_ht_head[1:]} ·T 拟合",
+    }
+
 _DEFAULT_STALE_POLICY = {
     "stale_sec": 300.0,
     "stuck_start_sec": 240.0,

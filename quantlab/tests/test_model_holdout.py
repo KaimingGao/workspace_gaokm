@@ -97,6 +97,19 @@ class TestHoldoutSplit(unittest.TestCase):
         for i in te_cal:
             self.assertGreaterEqual(panel[i], meta_cal["eval_start"])
 
+    def test_calendar_ahead_of_data_clamps_to_data_last(self):
+        """日线/池数据滞后时，日历领先数据不得把 Holdout 选到空日期（test=0）。"""
+        cal = [f"2026-01-{d:02d}" for d in range(1, 31)]
+        panel = cal[:20]  # 数据只到 01-20，日历到 01-30
+        train_idx, test_idx, meta = split_by_holdout_days(
+            panel, holdout_trading_days=5, calendar_dates=cal
+        )
+        self.assertEqual(meta["eval_start"], cal[15])
+        self.assertEqual(meta["n_test_days"], 5)
+        self.assertEqual(len(test_idx), 5)
+        self.assertEqual(len(train_idx), 15)
+        self.assertTrue(all(panel[i] <= panel[-1] for i in test_idx))
+
     def test_short_holdout_does_not_train(self):
         dates = ["2026-01-01", "2026-01-02", "2026-01-03"]
         train_idx, test_idx, meta = split_by_holdout_days(dates, holdout_trading_days=20)

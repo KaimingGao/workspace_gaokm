@@ -32,7 +32,7 @@ Horizon 工厂（/yhat-hl · /yhat-ht）     →  ŷ_τ30…90 同五窗换结�
 | **Transformer 工厂**（`/yhat-t`；旧 `/yhat-tf` 重定向） | 四头 **Arm·T** 的配方验证、Holdout OOS、按版本号提供可加载可预估的模型，供离线历史回测 | 研究套 / 执行套、例行调度、live promote、例行回测落账；**不再同页训 Arm·L** |
 | **LightGBM 工厂**（`/yhat-l`） | 四头 **Arm·L** 的配方验证、OOS、按版本号提供可加载可预估的模型，供离线历史回测 | 同上；**不再同页训 Arm·T** |
 | **Ridge 工厂**（`/yhat-r`） | 四头 **Arm·R** 的配方验证、OOS、按版本号提供可加载可预估的模型。回归头拟合收益，排序头拟合日内稠密名次 | 同上；不建序列面板 |
-| **Horizon·L**（`/yhat-hl`；旧 `/yhat-h` 重定向） | ŷ_τ30…90 基线：同窗 LightGBM（logistic），Holdout AUC | 不写 live；启用在研究枢纽套槽；不进 `/yhat-bt` |
+| **Horizon·L**（`/yhat-hl`；旧 `/yhat-h` 重定向） | ŷ_τ30…90 基线：同窗 LightGBM（logistic），Holdout AUC | 不写 live 执行槽；启用在研究枢纽套槽；研究草稿归档 `live/yhat_hl/versions/{head}/`（KEEP 20，列表/回看/单删）；不进 `/yhat-bt` |
 | **Horizon·T**（`/yhat-ht`） | ŷ_τ30…90 Transformer：盘中 α_τh 钟点近端序列 + BCE | 对齐 Arm·T：Holdout 验证 + 版本回看（`live/yhat_ht/versions/` · `.weights`）；池子双勾 = 大池预训练→沪深300微调；cosine+warmup；版本名本地墙钟；本页不铺「拟合执行」；枢纽 τ* 臂可选 L|T；不进 `/yhat-bt` |
 | **数据中心**（`/data`） | 观察池只数与重建对齐、日线/分钟/L1·L2 物化 | 配方验证、套槽、live promote |
 | **研究枢纽**（`/quant`） | 选定配方、例行把配方拟合进研究套、研究套人审晋级执行套、跨厂对照 | 拉数、物化、观察池只数（在数据中心）；在枢纽页改超参做配方搜索 |

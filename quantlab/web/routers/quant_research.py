@@ -825,14 +825,52 @@ def quant_yhat_ht_delete_version(
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.delete("/api/quant/yhat-hl/{head}/versions")
-def quant_yhat_hl_delete_version(head: str) -> Dict[str, Any]:
-    """删 Horizon·L 研究草稿（``{head}_lgb_last_report.json``）；不动 live。"""
+@router.get("/api/quant/yhat-hl/{head}/versions")
+def quant_yhat_hl_versions(head: str) -> Dict[str, Any]:
+    """列出 Horizon·L 研究草稿归档（``live/yhat_hl/versions/{head}/``）。"""
     h = str(head or "").strip().lower()
     if h not in _YHATH_HT_HEADS:
         raise HTTPException(status_code=404, detail=f"unknown head: {head}")
     try:
-        return deps.quant.delete_horizon_lgb_last(h)
+        return deps.quant.list_yhat_hl_versions(h)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.get("/api/quant/yhat-hl/versions/preview")
+def quant_yhat_hl_versions_preview(head: str, run_id: str) -> Dict[str, Any]:
+    """回看一条 Horizon·L 归档（指标 / 超参 / 日志）。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    try:
+        return deps.quant.preview_yhat_hl_version(h, run_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@router.delete("/api/quant/yhat-hl/{head}/versions")
+def quant_yhat_hl_delete_version(head: str, run_id: str = "") -> Dict[str, Any]:
+    """删一条 Horizon·L 归档；不传 ``run_id`` 时删当前研究草稿（旧语义）。"""
+    h = str(head or "").strip().lower()
+    if h not in _YHATH_HT_HEADS:
+        raise HTTPException(status_code=404, detail=f"unknown head: {head}")
+    rid = str(run_id or "").strip()
+    if not rid:
+        try:
+            return deps.quant.delete_horizon_lgb_last(h)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e)) from e
+    try:
+        return deps.quant.delete_yhat_hl_version(h, rid)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 

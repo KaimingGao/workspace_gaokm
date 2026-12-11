@@ -581,7 +581,7 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 | **结构** | 同窗 LightGBM（logistic），Holdout AUC | 盘中 α_τh 钟点近端序列 Transformer · BCE（open→τ 最近 L 步，默认 10），Holdout AUC / Brier；**cosine + warmup**（同 Arm·T；峰值 LR 见下行） |
 | **池子** | 大池 / 沪深300 单选 | 双勾选：只选沪深300 从头训；只选大池 / 链式预训练段 = **观察池全量**（对齐 Arm·T；勿用滑条≤300 的沪深300 前缀）；两套都选 = 大池预训练→沪深300 微调（峰值 LR 1e-3 / 1e-4） |
 | **API** | `/api/quant/t{N}-lgb` · Job `t{N}-lgb` | `/api/quant/yhat-ht/{head}/fit` · Job `yhat-ht-{head}`（`train_stage=chain|pretrain`） |
-| **落盘** | 套槽 `t{N}_lgb_model.json`（研究套 `t{N}_lgb_model_research.json`；人审启用在枢纽） | `live/yhat_ht/{head}/last.json` + `versions/{head}/`（Holdout 归档、`.weights`；同 Arm·T） |
+| **落盘** | 套槽 `t{N}_lgb_model.json`（研究套 `t{N}_lgb_model_research.json`；人审启用在枢纽）；成功拟合另存版本快照 `live/yhat_hl/versions/{head}/`（KEEP 20，下拉可回看/单删；空库自动把 last_report 收成首条） | `live/yhat_ht/{head}/last.json` + `versions/{head}/`（Holdout 归档、`.weights`；同 Arm·T） |
 | **启用** | 研究枢纽套槽 | 工厂 `enabled` 指针（枢纽可写）；本页不铺「拟合执行」；τ* 臂选 Horizon·T 时消费启用权重 |
 | **缺 L1/L2** | 拟合只读；`materialize_required` → console「请先物化」 | 同左（`@consume_materialized`）；训期不做 L2 截面 z（特征包内已有 `z_*` 列） |
 | **运行台** | Job `log_tail` 回放建面板 / L1 / 训练；失败也刷 console | 同左；链式时预训练收束显示「预训练完成」，微调开始后回到「拟合中」；开局日志 `sched=cosine` |
