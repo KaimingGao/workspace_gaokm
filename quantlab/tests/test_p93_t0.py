@@ -2262,6 +2262,28 @@ class TestDualYDirection(unittest.TestCase):
         self.assertIn("build_tau_pool_watching_holdings", tick)
         self.assertIn("hydrate_cs_peer_minutes", tick)
 
+    def test_t0_daily_bars_disables_cache_write(self):
+        """做 T 日线取数必须统一走禁写入口，避免 worker/预演把行情写进 L0 仓。"""
+        import inspect
+
+        from services.paper_trades import PaperTradesMixin
+
+        helper = inspect.getsource(PaperTradesMixin._load_t0_daily_bars)
+        self.assertIn("write_cache=False", helper)
+        for name in ("_simulate_t0_impl", "run_t0_intraday_tick"):
+            src = inspect.getsource(getattr(PaperTradesMixin, name))
+            self.assertIn("_load_t0_daily_bars", src)
+            self.assertNotIn("bars_and_source(code", src)
+
+        with patch(
+            "core.data.facade.bars_and_source",
+            return_value=([{"date": "2026-01-01"}], "cache"),
+        ) as m:
+            bars, src = PaperTradesMixin._load_t0_daily_bars("600000", limit=63)
+        self.assertEqual(src, "cache")
+        self.assertEqual(bars, [{"date": "2026-01-01"}])
+        m.assert_called_once_with("600000", limit=63, write_cache=False)
+
     def test_tip_fields_include_formula_terms_r(self):
         from core.t0.score_policy import tip_fields_from_item
 

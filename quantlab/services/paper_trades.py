@@ -1301,6 +1301,13 @@ def _paper_mutation_token(paper: dict) -> tuple:
 
 
 class PaperTradesMixin:
+    @staticmethod
+    def _load_t0_daily_bars(code: str, *, limit: int) -> Tuple[List[dict], str]:
+        """做 T 日线取数：允许远端补拉，但禁止把结果写进 L0 日线仓。"""
+        from core.data.facade import bars_and_source
+
+        return bars_and_source(str(code or ""), limit=int(limit or 0), write_cache=False)
+
     def rebalance(
         self,
         *,
@@ -1776,7 +1783,6 @@ class PaperTradesMixin:
         skip_open_fill_gate: bool = False,
     ) -> Dict[str, Any]:
         """simulate_t0 的加锁实现：拉行情 → 做T模拟 → 写账本。"""
-        from core.data.facade import bars_and_source
         from core.t0.rules import simulate_t0_on_holdings
         from core.t0.score_policy import T0_PAPER_DAILY_BAR_LIMIT
 
@@ -1850,7 +1856,7 @@ class PaperTradesMixin:
             code = str(h.get("stock_code") or "")
             if not code:
                 return None
-            bars, _src = bars_and_source(code, limit=T0_PAPER_DAILY_BAR_LIMIT)
+            bars, _src = self._load_t0_daily_bars(code, limit=T0_PAPER_DAILY_BAR_LIMIT)
             if not bars:
                 return None
             by_day: Dict[str, Any] = {}
@@ -2423,7 +2429,6 @@ class PaperTradesMixin:
         """5m 盯盘增量落账：用截至当前的分钟线回放，新触达腿即时写账。"""
         if not os.path.isfile(self.path):
             raise FileNotFoundError("请先初始化模拟账户")
-        from core.data.facade import bars_and_source
         from core.execution import execution_public_view, resolve_effective_execution, strip_execution_meta
         from core.paper.tplus1 import sellable_shares as t1_sellable
         from core.t0.config import T0_INTRADAY_MINUTE_CACHE_HOURS
@@ -2538,7 +2543,7 @@ class PaperTradesMixin:
                 if not code:
                     continue
                 st0 = stock_states.get(code) if isinstance(stock_states.get(code), dict) else {}
-                bars, _src = bars_and_source(code, limit=T0_PAPER_DAILY_BAR_LIMIT)
+                bars, _src = self._load_t0_daily_bars(code, limit=T0_PAPER_DAILY_BAR_LIMIT)
                 if not bars:
                     continue
                 minute_by_day: Dict[str, list] = {}
