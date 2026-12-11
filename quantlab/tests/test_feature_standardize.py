@@ -31,6 +31,38 @@ class TestLabelWinsorize(unittest.TestCase):
         np.testing.assert_allclose(z, z_raw, rtol=1e-12)
 
 
+class TestCrossSectionDemeanLabel(unittest.TestCase):
+    def test_median_demean_by_date_clock_group(self):
+        from core.research.feature_standardize import cross_section_demean_y
+
+        y = [1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 20.0]
+        groups = ["2024-01-02|09:35"] * 5 + ["2024-01-02|10:30"] * 2
+        out, stats = cross_section_demean_y(y, groups)
+        np.testing.assert_allclose(out[:5], [-2.0, -1.0, 0.0, 1.0, 2.0])
+        # 小池（< min_names）不做中心化
+        np.testing.assert_allclose(out[5:], [10.0, 20.0])
+        self.assertEqual(stats["n_groups"], 2)
+        self.assertEqual(stats["n_centered_groups"], 1)
+        self.assertEqual(stats["n_small_groups"], 1)
+
+    def test_nan_passthrough_then_sign(self):
+        from core.research.feature_standardize import cross_section_demean_y
+
+        y = [0.0, 0.0, 0.0, 0.02, 0.03, float("nan")]
+        out, _ = cross_section_demean_y(y, ["2024-01-02"] * len(y))
+        self.assertTrue(math.isnan(float(out[-1])))
+        labels = [1.0 if v > 0 else 0.0 for v in out[:-1]]
+        self.assertEqual(labels, [0.0, 0.0, 0.0, 1.0, 1.0])
+
+    def test_binary_label_demean_is_identity_after_threshold(self):
+        """0/1 标签中心化后再按 0 取符号结果不变：组内常数平移不改变阈值两侧。"""
+        from core.research.feature_standardize import cross_section_demean_y
+
+        y = [1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0]
+        out, _ = cross_section_demean_y(y, ["2024-01-02"] * len(y))
+        np.testing.assert_allclose([1.0 if v > 0 else 0.0 for v in out], y)
+
+
 class TestFeatureZscore(unittest.TestCase):
     def test_reject_global_zscore(self):
         from core.research.feature_standardize import (

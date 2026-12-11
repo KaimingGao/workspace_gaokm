@@ -312,7 +312,7 @@ class TestBarsStatus(unittest.TestCase):
         import tempfile
         import time
 
-        from core.job_progress import JobProgress
+        from core.platform.job_progress import JobProgress
         from quant.services.quant_service import QuantService
 
         watch = [f"{i:06d}" for i in range(160)]
@@ -331,7 +331,7 @@ class TestBarsStatus(unittest.TestCase):
             path = os.path.join(td, "bars_refresh.json")
             slot = JobProgress(name="bars-refresh", persist_path=path)
             svc = QuantService()
-            with patch("core.job_progress.bars_refresh_job", slot), patch(
+            with patch("core.platform.job_progress.bars_refresh_job", slot), patch(
                 "core.watching.store.read_watching",
                 return_value={"watchlist": watch},
             ), patch.object(svc, "run_bars_refresh", side_effect=_run):

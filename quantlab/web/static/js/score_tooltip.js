@@ -1688,7 +1688,7 @@ export function formatFormulaTermsSection(raw, opts = {}) {
     : key === "r"
       ? "β×z = 贡献；合计=Ridge 拟合原值（T收/τ价）。研究/执行两槽同一份 Holdout 前训模型（版本前后）；回测默认研究套，live 用执行套。"
       : isHorizonProb
-        ? "β×z = logit 贡献（与研究枢纽「logit 标准化斜率」同口径）；合计 logit 后 p_up=sigmoid(·)=P(窗收益>0)。做 T 默认执行槽；须「启用研究」再「启用执行」晋级后 live 才用新 β。缺特征按均值填（z=0）不占表。"
+        ? "β×z = logit 贡献（与研究枢纽「logit 标准化斜率」同口径）；合计 logit 后 p_up=sigmoid(·)=P(窗相对收益>0)（窗收益减同日同钟池中位）。做 T 默认执行槽；须「启用研究」再「启用执行」晋级后 live 才用新 β。缺特征按均值填（z=0）不占表。"
         : showRest
           ? "β×z = 贡献。合计为全部入模因子；表内只列贡献最大的项，其余并入「其余因子」。"
           : "β×z = 贡献";

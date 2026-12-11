@@ -302,8 +302,8 @@ def _bars_refresh_diff_snapshot() -> Optional[Dict[str, Any]]:
 
 
 def _bars_refresh_job_snapshot() -> Optional[Dict[str, Any]]:
-    from core.job_progress import bars_refresh_job
-    from core.job_progress import public_refresh_job_snapshot
+    from core.platform.job_progress import bars_refresh_job
+    from core.platform.job_progress import public_refresh_job_snapshot
 
     return public_refresh_job_snapshot(
         bars_refresh_job,

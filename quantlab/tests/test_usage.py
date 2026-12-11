@@ -66,7 +66,7 @@ class TestUsage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "memory.json")
             env_path = os.path.join(td, ".env")
-            from core.memory_store import write_memory
+            from core.platform.memory_store import write_memory
 
             with patch("core.env.default_env_path", return_value=env_path):
                 write_memory({"llm_model": "qwen-max"}, path=path)
@@ -74,7 +74,7 @@ class TestUsage(unittest.TestCase):
                 os.environ,
                 {"DASHSCOPE_MODEL": ""},
                 clear=False,
-            ), patch("core.memory_store.MEMORY_PATH", path):
+            ), patch("core.platform.memory_store.MEMORY_PATH", path):
                 model, source = resolve_llm_model()
             self.assertEqual(model, "qwen-max")
             self.assertEqual(source, "env")

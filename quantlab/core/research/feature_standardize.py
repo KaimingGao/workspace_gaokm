@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,8 @@ ROLLING_Y_STATS_WINDOW = 20
 DEFAULT_LABEL_WINSOR_Q = 0.01
 # 单日样本太少时不做 winsorize，避免小池把有效极值直接裁掉。
 LABEL_WINSOR_MIN_NAMES = 20
+# 标签截面去中心化的最小截面宽度；不足则该组不做中心化（小池中位数无意义）。
+DEFAULT_LABEL_CENTER_MIN_NAMES = 5
 
 
 def resolve_feature_zscore(
@@ -394,6 +396,74 @@ def cross_section_zscore_y(
         else:
             out[ix[finite]] = (vals - mu) / sd
             stats[key] = {"mu": mu, "sd": sd}
+    return out, stats
+
+
+def cross_section_demean_y(
+    y: Any,
+    groups: Optional[Sequence[Any]] = None,
+    *,
+    center: str = "median",
+    min_names: int = DEFAULT_LABEL_CENTER_MIN_NAMES,
+) -> Tuple[Any, Dict[str, Any]]:
+    """按组（交易日或 ``date|τ``）对连续标签去中心化：``y - median(y)``。
+
+    只平移、不缩放：二值标签先二值再中心化是恒等变换（组内常数平移不改变 0
+    阈值两侧的成员），因此本函数只用于「连续收益 → 去中心 → 取符号」的目标
+    相对化，让标签与截面 z 的特征处于同一坐标系。
+
+    组内有效样本少于 ``min_names`` 时该组原样保留（小池中位数没有意义）。
+    非有限值原样透传，交给下游按缺标签处理。返回 ``(y_rel, stats)``。
+    """
+    import numpy as np
+
+    arr = np.asarray(y, dtype=np.float64).reshape(-1)
+    n = int(arr.shape[0])
+    mode = str(center or "median").strip().lower()
+    if mode not in ("median", "mean"):
+        mode = "median"
+    stats: Dict[str, Any] = {
+        "center": mode,
+        "n": n,
+        "n_groups": 0,
+        "n_centered_groups": 0,
+        "n_small_groups": 0,
+        "min_names": max(2, int(min_names or DEFAULT_LABEL_CENTER_MIN_NAMES)),
+    }
+    if n == 0:
+        return arr, stats
+    if groups is None:
+        groups = ["_"] * n
+    if len(groups) != n:
+        logger.warning(
+            "cross_section_demean_y skipped: len(groups)=%s != n=%s",
+            len(groups),
+            n,
+        )
+        stats["skipped"] = "len(groups)!=n"
+        return np.array(arr, copy=True), stats
+
+    need = int(stats["min_names"])
+    out = np.array(arr, copy=True)
+    buckets: Dict[str, List[int]] = {}
+    for i, g in enumerate(groups):
+        buckets.setdefault(normalize_cs_group_key(g), []).append(i)
+    stats["n_groups"] = len(buckets)
+    for idxs in buckets.values():
+        ix = np.asarray(idxs, dtype=np.int64)
+        col = out[ix]
+        finite = np.isfinite(col)
+        m = int(finite.sum())
+        if m < need:
+            stats["n_small_groups"] = int(stats["n_small_groups"]) + 1
+            continue
+        vals = col[finite]
+        c = float(np.median(vals)) if mode == "median" else float(vals.mean())
+        if not math.isfinite(c):
+            stats["n_small_groups"] = int(stats["n_small_groups"]) + 1
+            continue
+        out[ix[finite]] = vals - c
+        stats["n_centered_groups"] = int(stats["n_centered_groups"]) + 1
     return out, stats
 
 

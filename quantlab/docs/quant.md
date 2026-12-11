@@ -240,7 +240,7 @@ preset（`advisor` / `quant` / `quant_paper` / `full`）、cron / launchd、报�
          τ=open 时 price(τ)=open，等于 close/open−1
          **分工**：ŷ_oo 吃 z_oo_*∪raw_aoo_*；ŷ_τc 吃 raw_atc_*（τ 锚）+ z_τc_*
 
-【层 2b · ŷ_τ*】alpha_τh := z_τh_* ∪ raw_ath_* → y_τ30…90 = P(窗收益>0)
+【层 2b · ŷ_τ*】alpha_τh := z_τh_* ∪ raw_ath_* → y_τ30…90 = I(窗收益 − 同日同钟池中位 > 0)
          → 进 ŷ_τw 投票；不进 fuse。轻量 GAP/YK + 短窗升格 + 本头 H_*
 ```
 
@@ -521,9 +521,9 @@ score_stock(code) 续——
 
 ### 4.3d ŷ_τ30…90（LightGBM / Transformer · 概率头）
 
-模型中心拆页：**Horizon·L** `/yhat-hl`（同窗 LightGBM 基线；旧 `/yhat-h`→此）· **Horizon·T** `/yhat-ht`（盘中 α_τh 钟点近端序列 Transformer · BCE；对齐 Arm·T：Holdout + 版本回看 + 大池预训练→沪深300微调，不写 live；枢纽 τ* 臂 L|T）。同五窗、同 `P(窗收益>0)`。
+模型中心拆页：**Horizon·L** `/yhat-hl`（同窗 LightGBM 基线；旧 `/yhat-h`→此）· **Horizon·T** `/yhat-ht`（盘中 α_τh 钟点近端序列 Transformer · BCE；对齐 Arm·T：Holdout + 版本回看 + 大池预训练→沪深300微调，不写 live；枢纽 τ* 臂 L|T）。同五窗、同 `P(窗相对收益>0)`。
 
-正式拟合路径 **仅 LightGBM**（`fit_horizon_lgb_report`）。标签为窗收益符号 → `P(窗收益>0)`；进 ŷ_τw 投票；不进 fuse。
+正式拟合路径 **仅 LightGBM**（`fit_horizon_lgb_report`）。标签为窗收益减同日同钟池中位后的符号 → `P(窗相对收益>0)`；进 ŷ_τw 投票；不进 fuse。
 特征包 **alpha_τh := z_τh_* ∪ raw_ath_***（`z_th.py` + `alpha_th.py`；相对 `raw_atc_*` 砍全量 ROLL/TC_LAG/完整 PREFIX；保留 GAP/YK 轻量 + 短窗动量/会话升格 + 本头 `H_LAG1`/`H_MA5`；schema `t{N}_ridge_v4`；系数键变更需重拟合）。**y_τ30…90** 五头另加同一组 45 列（`T30_EXTRA_FIT_FEATURES`：7 列 `z_τc` 路径，以及 `raw_atc` 的 5/20 日滚动和 `TC_LAG1`）。因子表在该头下一次拟合落盘后才会列出新列。
 **启用研究 / 启用执行**走套槽 `t{N}_lgb_model.json` 与 `t{N}_lgb_model_research.json`（人审晋级；不重训）。旧包可能仍带 `backend` / `backends`（ridge|tree）；新训默认 LightGBM。
 
@@ -796,7 +796,7 @@ A 改进「估得准」；B 改进「做得对」。北极星乘积两者都要�
 | 产品回测 | `core/backtest/paper_replay.py`（+ `replay_*.py` 按用例拆分） |
 | TopK（研究探针，冻结） | 默认 `topk_oos_curve`；完整引擎 `legacy/topk_backtest`（`full_engine=True`）；产品回测走 paper_replay |
 | 配置 | `data/signal_config.json` → `scoring.horizon_days` / `dual_score` |
-| 日更 | `core/schedule_jobs.py` · [quant-ops.md](quant-ops.md) |
+| 日更 | `core/platform/schedule_jobs.py` · [quant-ops.md](quant-ops.md) |
 | 测试 | `tests/test_dual_score.py` · `tests/test_tc_model_fit.py`（覆盖 `tau_*` 与 `rem_*` 别名） |
 | 产品定位 | [design-spine.md](design-spine.md) · [quant.md · 入门概念](quant.md#量化入门概念) |
 | RL 边界 | [architecture.md · RL 视角](component/rl.md#强化学习视角rl-layer) |

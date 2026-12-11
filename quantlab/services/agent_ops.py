@@ -819,7 +819,7 @@ class AgentOpsService:
                     paper_metrics[k] = ns[k]
         alerts = params.get("monitor_alerts") or ops.get("monitor_alerts") or []
 
-        from core.feedback_suggest import suggest_config_feedback
+        from core.platform.feedback_suggest import suggest_config_feedback
 
         draft = suggest_config_feedback(
             paper_metrics=paper_metrics or None,

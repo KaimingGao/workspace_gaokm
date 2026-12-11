@@ -464,8 +464,8 @@ def _safe_minute_refresh_job_snapshot() -> Optional[Dict[str, Any]]:
 
 
 def _minute_refresh_job_snapshot() -> Optional[Dict[str, Any]]:
-    from core.job_progress import minute_refresh_job
-    from core.job_progress import public_refresh_job_snapshot
+    from core.platform.job_progress import minute_refresh_job
+    from core.platform.job_progress import public_refresh_job_snapshot
 
     return public_refresh_job_snapshot(
         minute_refresh_job,

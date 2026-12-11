@@ -1,7 +1,7 @@
 """ŷ_τ30…90 Horizon·L：LightGBM 套槽、面板和打分。
 
 五头共用。``head`` 为 t30 / t45 / t60 / t75 / t90。
-盘中写 y_τ* = P(窗收益>0)，进 ŷ_τw 投票。不进 fuse。
+盘中写 y_τ* = P(窗收益−同日同钟池中位>0)，进 ŷ_τw 投票。不进 fuse。
 训练决策钟 09:35…11:00，与 ŷ_τc 的 09:30 开盘点分开。
 特征包 alpha_τh = z_τh_* ∪ raw_ath_*。五头另加 T30_EXTRA_FIT_FEATURES。
 """
@@ -1085,7 +1085,7 @@ def predict_lgb_from_features(
     *,
     model_doc: Optional[Dict[str, Any]] = None,
 ) -> Optional[float]:
-    """开盘 Z + 前缀分钟 → ŷ_τ{num} = P(窗收益>0)。
+    """开盘 Z + 前缀分钟 → ŷ_τ{num} = P(窗收益−同日同钟池中位>0)。
 
     启用包 ``backend=tree`` 时走树预测。
     """

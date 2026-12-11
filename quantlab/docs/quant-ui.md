@@ -574,7 +574,7 @@ Arm·T 实现见 **[docs/internal/arm-t.md](internal/arm-t.md)**；拆分规划�
 
 ### `/yhat-hl` · `/yhat-ht` 模型中心 · Horizon
 
-与 Arm·R/L/T **不同轴**：不是「同四头换三种结构」，而是 **同五窗换结构**（ŷ_τ30…90）。标签均为 `P(窗收益>0)`；仅 ⌘⇧K；不进侧栏；不进 `/yhat-bt`。旧 `/yhat-h` **302 → `/yhat-hl`**。
+与 Arm·R/L/T **不同轴**：不是「同四头换三种结构」，而是 **同五窗换结构**（ŷ_τ30…90）。标签均为 `P(窗相对收益>0)`（窗收益减同日同钟池中位）；仅 ⌘⇧K；不进侧栏；不进 `/yhat-bt`。旧 `/yhat-h` **302 → `/yhat-hl`**。
 
 | | Horizon·L `/yhat-hl` | Horizon·T `/yhat-ht` |
 |--|--|--|

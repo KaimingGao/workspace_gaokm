@@ -1,4 +1,4 @@
-"""τ 后窗口概率头：P(窗口收益>0 | X≤τ)。
+"""τ 后窗口概率头：P(窗口收益 − 同日同钟池中位 > 0 | X≤τ)。
 
 ŷ_τ30/45/60/75/90 只出 p_up∈(0,1)；不做幅度 Ridge。
 正T p_agree=p_up，反T p_agree=1−p_up。票 f=sign(p_up−mid)；
@@ -255,7 +255,7 @@ def acc_at_50(preds: Sequence[Optional[float]], ys_bin: Sequence[float]) -> Opti
 def precision_recall_at_50(
     preds: Sequence[Optional[float]], ys_bin: Sequence[float]
 ) -> Dict[str, Optional[float]]:
-    """阈值 0.5 的 Precision / Recall（正类=窗收益>0）。
+    """阈值 0.5 的 Precision / Recall（正类=I(窗相对收益>0)）。
 
     - Precision@0.5：报涨（p≥0.5）里真涨占比；报涨极少时为 None
     - Recall@0.5：真涨里被报涨占比；几乎从不报涨时 → 接近 0

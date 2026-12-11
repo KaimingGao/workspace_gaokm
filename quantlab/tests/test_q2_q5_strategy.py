@@ -58,7 +58,7 @@ class TestRiskGate(unittest.TestCase):
 
 class TestRunManifest(unittest.TestCase):
     def test_write_manifest(self):
-        from core.run_manifest import build_run_manifest, write_run_manifest
+        from core.platform.run_manifest import build_run_manifest, write_run_manifest
 
         with tempfile.TemporaryDirectory() as td:
             m = build_run_manifest(

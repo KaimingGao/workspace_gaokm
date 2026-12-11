@@ -136,7 +136,7 @@ def _is_transient_error(exc: BaseException) -> bool:
 
 def resolve_llm_model(model: Optional[str] = None) -> tuple[str, str]:
     """返回 (model_name, source)；source=arg|env|memory|default。"""
-    from core.memory_store import resolve_llm_model_config
+    from core.platform.memory_store import resolve_llm_model_config
 
     cfg = resolve_llm_model_config(explicit=model)
     return str(cfg["llm_model"]), str(cfg["llm_model_source"])

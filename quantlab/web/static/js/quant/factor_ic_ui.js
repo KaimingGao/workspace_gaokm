@@ -1368,7 +1368,7 @@ export function createFactorIcUi(deps) {
         ? kpi(
             "Acc@0.5",
             `${(Number(oos.acc_at_50 != null ? oos.acc_at_50 : oos.hit_rate) * 100).toFixed(1)}%`,
-            "Acc@0.5：I(p_up≥0.5) 与 I(窗收益>0) 同号；与做 T 投票中点同口径"
+            "Acc@0.5：I(p_up≥0.5) 与 I(窗相对收益>0) 同号；与做 T 投票中点同口径"
           )
         : "") +
       (useProbKpis &&
@@ -1494,7 +1494,7 @@ export function createFactorIcUi(deps) {
       ? Object.keys(byTau).filter((k) => byTau[k] && Number(byTau[k].n) > 0)
       : [];
     const byTauTip = isHorizon
-      ? "p_up>0.5 与 τ 后窗收益同号；标签不含开→τ，晚钟不会被已实现路径垫高"
+      ? "p_up>0.5 与 τ 后相对窗收益（减同日同钟池中位）同号；标签不含开→τ，晚钟不会被已实现路径垫高"
       : isPath
       ? "极值序标签下 τ 越晚特征更贴标签，命中易虚高；优先分档对照，live 仍用决策钟"
       : "τ→close 标签不含开→τ，晚钟 hit 不会被已实现路径机械垫高；人审看各档 IC，勿把 by_tau hit 曲线当越好";

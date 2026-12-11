@@ -228,7 +228,7 @@ class TestStartT0BacktestJob(unittest.TestCase):
     def test_start_job_returns_background_and_finishes(self):
         import time
 
-        from core.job_progress import t0_backtest_job
+        from core.platform.job_progress import t0_backtest_job
         from quant.services.quant_service import QuantService
 
         svc = QuantService()
@@ -257,7 +257,7 @@ class TestStartT0BacktestJob(unittest.TestCase):
     def test_second_start_reuses_slot_and_does_not_run_again(self):
         import time
 
-        from core.job_progress import t0_backtest_job
+        from core.platform.job_progress import t0_backtest_job
         from quant.services.quant_service import QuantService
 
         svc = QuantService()

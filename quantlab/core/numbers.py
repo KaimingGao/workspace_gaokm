@@ -59,7 +59,7 @@ def now_iso_local(*, timespec: str = "seconds") -> str:
 
     注意：paper.py 的账本写入使用 milliseconds 精度，需显式传 timespec。
 
-    原分散于：core/run_manifest.py · core/watching_store.py · core/strategy.py
+    原分散于：core/platform/run_manifest.py · core/watching_store.py · core/strategy.py
               core/t0/rules.py · services/eval_service.py
     """
     return datetime.now().isoformat(timespec=timespec)

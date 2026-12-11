@@ -118,7 +118,7 @@ def pack_tree_return_model(
             if is_return
             else {
                 "unit": "prob",
-                "label": "I(window_return>0)",
+                "label": str(y_label or "I(window_return>0)"),
                 "solver": eng,
             }
         ),
@@ -821,6 +821,21 @@ def fit_horizon_tree_report(
         resolve_holdout_split,
     )
 
+    # 标签相对化：同日同钟池截面去中心化（中位数）后再取符号训练。
+    # 用全面板分组，train/test 共用同一中心，与打分时同池口径一致。
+    from core.research.feature_standardize import cross_section_demean_y
+    from core.research.horizon_compact import cs_groups_from_dates_metas
+
+    ys_rel, label_center = cross_section_demean_y(
+        ys, cs_groups_from_dates_metas(dates, metas)
+    )
+    # 全部截面都太窄（未做中心化）时如实记成 raw，避免口径标签与事实不符。
+    label_mode = (
+        "relative_median"
+        if int(label_center.get("n_centered_groups") or 0) > 0
+        else "raw"
+    )
+
     try:
         hold_n = max(0, int(holdout_trading_days))
     except (TypeError, ValueError):
@@ -840,8 +855,8 @@ def fit_horizon_tree_report(
         blocked_split["task"] = f"{h}_tree"
         return blocked_split
     feat_names = [k for k in tree_z_features if k not in Z_TH_FIT_DROP_ALIASES]
-    ys_tr = [ys[i] for i in train_idx]
-    ys_te = [ys[i] for i in test_idx]
+    ys_tr = [ys_rel[i] for i in train_idx]
+    ys_te = [ys_rel[i] for i in test_idx]
     metas_tr = [metas[i] for i in train_idx]
     metas_te = [metas[i] for i in test_idx]
     dates_tr = [dates[i] for i in train_idx]
@@ -994,6 +1009,11 @@ def fit_horizon_tree_report(
         schema=schema,
         hyperparams=hyper,
         target=target,
+        y_label=(
+            "I(window_return - same_clock_pool_median > 0)"
+            if label_mode == "relative_median"
+            else "I(window_return>0)"
+        ),
     )
 
     oos_boost = _oos_pack(boost_preds, ys_te, metas_te, use_minute=True, kind="prob")
@@ -1048,6 +1068,8 @@ def fit_horizon_tree_report(
         "target": target,
         "backend": engine,
         "cs_z": cs_z_audit,
+        "label_mode": label_mode,
+        "label_center": label_center,
         **pack_meta,
         "hyperparams": hyper,
         "timing": {
@@ -1064,6 +1086,7 @@ def fit_horizon_tree_report(
         "persisted": {"success": False, "skipped": True, "reason": "fit_only"},
         "note": (
             f"ŷ_τ{num}_tree：X 为 alpha_τh；"
+            f"y 为同日同钟池去中位后的窗收益符号；"
             f"正式路径由 fit_horizon_lgb_report 调用（仅 LightGBM）。"
         ),
     }

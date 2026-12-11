@@ -307,7 +307,7 @@ def quant_roll_gate(
 @router.get("/api/quant/roll-gate/progress")
 def quant_roll_gate_progress() -> Dict[str, Any]:
     """滚动回测进度（内存快照 + Job 槽）。"""
-    from core.job_progress import roll_gate_job
+    from core.platform.job_progress import roll_gate_job
     from core.research.roll_gate import progress_snapshot
 
     try:
@@ -523,7 +523,7 @@ def quant_research_universe_rebuild_and_reconcile() -> Dict[str, Any]:
 @router.post("/api/quant/t30-lgb")
 
 def quant_t30_lgb(body: T30LgbRequest) -> Dict[str, Any]:
-    """ŷ_τ30：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
+    """ŷ_τ30：alpha_τh → P(窗相对收益>0) + 时间 OOS；可选 persist。
 
     ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t30-lgb``。
     """
@@ -561,7 +561,7 @@ def quant_t30_lgb_model() -> Dict[str, Any]:
 @router.post("/api/quant/t45-lgb")
 
 def quant_t45_lgb(body: T45LgbRequest) -> Dict[str, Any]:
-    """ŷ_τ45：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
+    """ŷ_τ45：alpha_τh → P(窗相对收益>0) + 时间 OOS；可选 persist。
 
     ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t45-lgb``。
     """
@@ -599,7 +599,7 @@ def quant_t45_lgb_model() -> Dict[str, Any]:
 @router.post("/api/quant/t60-lgb")
 
 def quant_t60_lgb(body: T60LgbRequest) -> Dict[str, Any]:
-    """ŷ_τ60：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
+    """ŷ_τ60：alpha_τh → P(窗相对收益>0) + 时间 OOS；可选 persist。
 
     ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t60-lgb``。
     """
@@ -637,7 +637,7 @@ def quant_t60_lgb_model() -> Dict[str, Any]:
 @router.post("/api/quant/t75-lgb")
 
 def quant_t75_lgb(body: T75LgbRequest) -> Dict[str, Any]:
-    """ŷ_τ75：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
+    """ŷ_τ75：alpha_τh → P(窗相对收益>0) + 时间 OOS；可选 persist。
 
     ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t75-lgb``。
     """
@@ -675,7 +675,7 @@ def quant_t75_lgb_model() -> Dict[str, Any]:
 @router.post("/api/quant/t90-lgb")
 
 def quant_t90_lgb(body: T90LgbRequest) -> Dict[str, Any]:
-    """ŷ_τ90：alpha_τh → P(窗收益>0) + 时间 OOS；可选 persist。
+    """ŷ_τ90：alpha_τh → P(窗相对收益>0) + 时间 OOS；可选 persist。
 
     ``persist=true`` / ``sync=true`` 同步；否则入队 ``GET /api/jobs/t90-lgb``。
     """

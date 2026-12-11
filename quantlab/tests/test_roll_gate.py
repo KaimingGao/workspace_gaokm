@@ -226,7 +226,7 @@ class TestRollGateHardening(unittest.TestCase):
                 return {"id": "jid99", "status": "running"}
 
         arms = {"oo": "R", "tc": "L", "oo_rank": "R", "tc_rank": "L"}
-        with mock.patch("core.job_progress.roll_gate_job", _Slot()), mock.patch.object(
+        with mock.patch("core.platform.job_progress.roll_gate_job", _Slot()), mock.patch.object(
             rg, "_set_progress"
         ) as set_prog, mock.patch(
             "core.research.fit_runner.fit_subprocess_enabled", return_value=True

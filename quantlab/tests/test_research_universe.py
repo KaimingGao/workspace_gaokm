@@ -58,7 +58,7 @@ class TestResearchUniverse(unittest.TestCase):
         self.assertLessEqual(r2["cap"], WATCHING_MAX_SIZE)
 
     def test_minute_warmup_pool_watching_skips_validation(self):
-        from core.schedule_jobs import _resolve_warmup_codes
+        from core.platform.schedule_jobs import _resolve_warmup_codes
 
         with patch(
             "core.validation_universe.resolve_validation_codes"

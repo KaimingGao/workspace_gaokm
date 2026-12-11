@@ -645,7 +645,7 @@ class QuantReplayMixin:
         """后台调仓回测；轮询 ``GET /api/jobs/portfolio-backtest``。"""
         import threading
 
-        from core.job_progress import portfolio_backtest_job
+        from core.platform.job_progress import portfolio_backtest_job
 
         lookback = int(kwargs.get("lookback") or 10)
         portfolio_backtest_job.reclaim_if_stale()
@@ -806,7 +806,7 @@ class QuantReplayMixin:
 
     def start_oo_lgb_job(self, **kwargs: Any) -> Dict[str, Any]:
         """后台 ŷ_oo 拟合；轮询 ``GET /api/jobs/oo-lgb``。"""
-        from core.job_progress import oo_lgb_job
+        from core.platform.job_progress import oo_lgb_job
         from core.watching.store import MODEL_FIT_MAX_SIZE, WATCHING_MAX_SIZE
         from quant.services.quant_service_factors import _start_ridge_fit_job
 

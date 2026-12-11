@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 
-from core.job_progress import JobProgress, JobRegistry
+from core.platform.job_progress import JobProgress, JobRegistry
 
 
 class TestA2JobRuntime(unittest.TestCase):
@@ -56,8 +56,8 @@ class TestA2JobRuntime(unittest.TestCase):
             cleared = JobProgress(name="bars-refresh", persist_path=path)
             self.assertEqual(cleared.get()["status"], "idle")
 
-    def test_shim_exports_oo_and_roll_gate_slots(self):
-        from core import job_progress as shim
+    def test_registry_exports_oo_and_roll_gate_slots(self):
+        from core.platform import job_progress
 
         for name in (
             "oo_lgb_job",
@@ -66,8 +66,8 @@ class TestA2JobRuntime(unittest.TestCase):
             "roll_gate_job",
             "bars_refresh_job",
         ):
-            self.assertTrue(hasattr(shim, name), name)
-            slot = getattr(shim, name)
+            self.assertTrue(hasattr(job_progress, name), name)
+            slot = getattr(job_progress, name)
             self.assertIsInstance(slot, JobProgress)
 
     def test_reload_persists_interrupt_and_dead_owner_reclaims(self):
@@ -449,7 +449,7 @@ class TestA2JobRuntime(unittest.TestCase):
         self.assertEqual(again.get().get("id"), tau_id)
 
     def test_materialize_progress_keeps_terminal_track(self):
-        from core.job_progress import materialize_progress_job
+        from core.platform.job_progress import materialize_progress_job
 
         viewed = materialize_progress_job(
             {
@@ -477,7 +477,7 @@ class TestA2JobRuntime(unittest.TestCase):
         self.assertTrue(running.get("result_omitted"))
 
     def test_refresh_progress_keeps_topup_summary(self):
-        from core.job_progress import refresh_progress_job
+        from core.platform.job_progress import refresh_progress_job
 
         viewed = refresh_progress_job(
             {

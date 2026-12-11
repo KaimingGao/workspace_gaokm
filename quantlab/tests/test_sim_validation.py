@@ -171,7 +171,7 @@ class TestSentimentDegradedPrior(unittest.TestCase):
 
 class TestScheduleValidationPrepare(unittest.TestCase):
     def test_resolve_warmup_prefers_universe(self):
-        from core.schedule_jobs import _resolve_warmup_codes
+        from core.platform.schedule_jobs import _resolve_warmup_codes
 
         with patch(
             "core.validation_universe.resolve_validation_codes",
@@ -181,7 +181,7 @@ class TestScheduleValidationPrepare(unittest.TestCase):
         self.assertEqual(out, ["111111", "222222"])
 
     def test_validation_prepare_kind(self):
-        from core.schedule_jobs import run_schedule
+        from core.platform.schedule_jobs import run_schedule
 
         with patch(
             "core.validation_universe.prepare_validation_universe",

@@ -13,7 +13,7 @@ from tests.job_slot_isolation import isolated_live_slot
 
 class TestOoRankJob(unittest.TestCase):
     def test_start_oo_rank_job_returns_background(self):
-        from core.job_progress import oo_rank_job
+        from core.platform.job_progress import oo_rank_job
         from quant.services.quant_service_factors import QuantFactorMixin
 
         if oo_rank_job.is_running():
@@ -50,7 +50,7 @@ class TestOoRankJob(unittest.TestCase):
     def test_commit_research_runs_inside_job(self):
         from unittest import mock
 
-        from core.job_progress import oo_rank_job
+        from core.platform.job_progress import oo_rank_job
         from quant.services.quant_service_factors import QuantFactorMixin
 
         if oo_rank_job.is_running():
@@ -123,7 +123,7 @@ class TestCommitResearchAfterFit(unittest.TestCase):
 
 class TestTcRankJob(unittest.TestCase):
     def test_start_tc_rank_job_returns_background(self):
-        from core.job_progress import tc_rank_job
+        from core.platform.job_progress import tc_rank_job
         from quant.services.quant_service_factors import QuantFactorMixin
 
         if tc_rank_job.is_running():
@@ -155,7 +155,7 @@ class TestTcRankJob(unittest.TestCase):
 
 class TestOoLgbJob(unittest.TestCase):
     def test_start_oo_lgb_job_returns_background(self):
-        from core.job_progress import oo_lgb_job
+        from core.platform.job_progress import oo_lgb_job
         from quant.services.quant_service_replay import QuantReplayMixin
 
         if oo_lgb_job.is_running():

@@ -10,7 +10,7 @@ from tests.job_slot_isolation import isolated_live_slot
 
 class TestTauLgbJob(unittest.TestCase):
     def test_start_tau_lgb_job_returns_background(self):
-        from core.job_progress import tau_lgb_job
+        from core.platform.job_progress import tau_lgb_job
         from quant.services.quant_service_factors import QuantFactorMixin
 
         # 勿 force_fail 真实运行中的拟合槽（会冲掉 UI 进度）

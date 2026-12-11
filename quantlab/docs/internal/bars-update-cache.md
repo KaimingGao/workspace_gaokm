@@ -329,7 +329,7 @@ TTL 与窗口常量在 `core/data/policy.py`，不要在调用点再写一套魔
 | 日线状态与仅刷新 | `quant/research/bars_status.py` |
 | 会话日标记 | `quant/research/bars_daily.py` |
 | 分钟状态与预热 | `quant/research/minute_status.py` |
-| 调度预热 | `core/schedule_jobs.py` · `run_bars_warmup` / `run_minute_warmup` |
+| 调度预热 | `core/platform/schedule_jobs.py` · `run_bars_warmup` / `run_minute_warmup` |
 | 研究/生产读口 | `core/data/service.py` |
 | 日线拉取、增量计划、字段归一 | `adapters/market/history.py` |
 | 分钟拉取 | `adapters/market/minute_history.py` |

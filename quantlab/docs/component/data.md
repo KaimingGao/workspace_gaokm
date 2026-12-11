@@ -105,7 +105,7 @@ flowchart LR
 | **拉取编排** | `adapters/market/minute_history.py` | 缓存 TTL · 只走新浪 5m · merge · 落盘；子进程队列只回根数 |
 | **新浪** | `_fetch_sina_minute_bars` | `getKLineData` 5 分钟 JSON；不走 akshare（那个函数会先拉前复权日线） |
 | **本地仓** | `core/store.py` · `store_bars_sqlite.py` | `load/save/merge_minute_cache`；默认 SQLite `minute_bars` |
-| **批量预热** | `core/schedule_jobs._minute_warmup_core` | 强更：Ready 跳过；与增量共用开工闸（默认 2 只在途、间隔 2s）；单票超时 kill |
+| **批量预热** | `core/platform/schedule_jobs._minute_warmup_core` | 强更：Ready 跳过；与增量共用开工闸（默认 2 只在途、间隔 2s）；单票超时 kill |
 | **Web 增量/强更** | `quant/research/minute_status.py` | `GET …/status` · `POST …/refresh`（topup/full）· Job `minute-refresh` |
 
 ### 单票拉取流程（`fetch_a_minute_bars`）
@@ -367,7 +367,7 @@ flowchart LR
 | 源一致性审计 | `core/data/consistency.py` |
 | 覆盖率 | `core/data/coverage.py` |
 | 路径 | `core/paths.py`（`STORE_DIR`） |
-| 调度预热 | `core/schedule_jobs.py`（`bars_warmup` · `minute_warmup` · `spot_refresh` · `fundamentals_warmup`） |
+| 调度预热 | `core/platform/schedule_jobs.py`（`bars_warmup` · `minute_warmup` · `spot_refresh` · `fundamentals_warmup`） |
 | 观察池分钟状态/强更 | `quant/research/minute_status.py` · `quant/services/quant_service_factors.py` |
 | 现货筛选 | `skills/screen/engine.py` |
 | 基本面 / 资讯 | `skills/fundamentals/engine.py` · `skills/news/engine.py` |

@@ -95,7 +95,7 @@ class TestP1QualityGate(unittest.TestCase):
 
     def test_manifest_has_adjust_policy(self):
         from core.data.facade import DEFAULT_ADJUST_POLICY
-        from core.run_manifest import build_run_manifest
+        from core.platform.run_manifest import build_run_manifest
 
         m = build_run_manifest(kind="test", cost_model="simple_cn")
         self.assertEqual(m["adjust_policy"], DEFAULT_ADJUST_POLICY)
@@ -173,7 +173,7 @@ class TestN1DataService(unittest.TestCase):
         self.assertEqual(len(out["bars"]), 8)
 
     def test_manifest_data_quality_key(self):
-        from core.run_manifest import build_run_manifest
+        from core.platform.run_manifest import build_run_manifest
 
         m = build_run_manifest(
             kind="test",
@@ -494,7 +494,7 @@ class TestP0OpsReportAndRiskBlock(unittest.TestCase):
             "core.strategy_monitor.assess_strategy_health",
             return_value={"ok": True, "level": "ok", "alerts": []},
         ), patch(
-            "core.run_manifest.write_run_manifest", return_value="/tmp/m.json"
+            "core.platform.run_manifest.write_run_manifest", return_value="/tmp/m.json"
         ):
             out = run_daily_cycle(paper, simulate_buy=True, strategy="short_conservative")
 
@@ -510,7 +510,7 @@ class TestP0OpsReportAndRiskBlock(unittest.TestCase):
 
 class TestP2PaperOpsLoop(unittest.TestCase):
     def test_feedback_from_monitor_alerts(self):
-        from core.feedback_suggest import suggest_config_feedback
+        from core.platform.feedback_suggest import suggest_config_feedback
 
         out = suggest_config_feedback(
             monitor_alerts=[
@@ -527,7 +527,7 @@ class TestP2PaperOpsLoop(unittest.TestCase):
         self.assertFalse(out.get("auto_apply"))
 
     def test_run_schedule_paper_daily_retired(self):
-        from core.schedule_jobs import run_schedule
+        from core.platform.schedule_jobs import run_schedule
 
         out = run_schedule("paper_daily", simulate_buy=False, strategy="short_conservative")
         self.assertFalse(out.get("ok"))

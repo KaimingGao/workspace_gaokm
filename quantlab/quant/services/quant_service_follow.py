@@ -147,7 +147,7 @@ class QuantFollowMixin:
         """后台做 T 回测；轮询 ``GET /api/jobs/t0-backtest``。"""
         import threading
 
-        from core.job_progress import t0_backtest_job
+        from core.platform.job_progress import t0_backtest_job
 
         t0_backtest_job.reclaim_if_stale()
         if from_paper or codes is not None or not str(code or "").strip():

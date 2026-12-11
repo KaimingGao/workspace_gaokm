@@ -514,7 +514,7 @@ class T30GateTests(unittest.TestCase):
     def test_start_t30_lgb_job_returns_background(self):
         import time
 
-        from core.job_progress import t30_lgb_job
+        from core.platform.job_progress import t30_lgb_job
         from quant.services.quant_service_factors import QuantFactorMixin
 
         # 勿 force_fail 真实运行中的拟合槽（会冲掉 UI 进度）

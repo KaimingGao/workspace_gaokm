@@ -1569,7 +1569,7 @@ def start_roll_gate_job(
     ensembles: int = DEFAULT_ENSEMBLES,
     arms: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
-    from core.job_progress import roll_gate_job
+    from core.platform.job_progress import roll_gate_job
 
     roll_gate_job.reclaim_if_stale()
     n_folds = max(1, min(30, int(folds if folds is not None else DEFAULT_FOLDS)))

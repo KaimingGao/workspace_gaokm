@@ -1,7 +1,7 @@
 """Platform archive: jobs, manifests, decisions, memory, feedback.
 
-Prefer ``core.platform.<module>``; root ``core.<module>`` paths remain as
-compat re-exports.
+Canonical import path is ``core.platform.<module>``; root ``core.<module>``
+shims have been removed.
 """
 
 from . import (

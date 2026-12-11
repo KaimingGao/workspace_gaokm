@@ -1,4 +1,4 @@
-"""Horizon·T：盘中 α_τh 钟点序列 Transformer + BCE → P(窗收益>0)。
+"""Horizon·T：盘中 α_τh 钟点序列 Transformer + BCE → P(窗收益−同池中位>0)。
 
 落盘 ``live/yhat_ht/``：``{head}/last.json`` 工作态 + ``versions/{head}/`` 工厂归档
 （研究/执行双套、启用指针、``.weights``）。标签与特征包同 Horizon·L：
@@ -916,6 +916,35 @@ def fit_horizon_ht_report(
     compact = prepared["compact"]
     live_hm = str(prepared["live_hm"])
     grid = list(prepared["tau_grid"] or [])
+    # 标签相对化：同日同钟池截面去中心化（中位数）后再取符号，
+    # 与序列特征的 date|τ 截面 z 同坐标系；train/test 共用全面板中心。
+    from core.research.feature_standardize import cross_section_demean_y
+    from core.research.horizon_compact import cs_groups_from_dates_metas
+
+    ys_raw = compact.get("ys")
+    ys_rel, label_center = cross_section_demean_y(
+        [] if ys_raw is None else ys_raw,
+        cs_groups_from_dates_metas(
+            list(compact.get("dates") or []),
+            list(compact.get("metas") or []),
+        ),
+    )
+    compact = {
+        **compact,
+        "ys": np.asarray(ys_rel, dtype=np.float64).tolist(),
+    }
+    # 全部截面都太窄（未做中心化）时如实记成 raw，避免口径标签与事实不符。
+    label_mode = (
+        "relative_median"
+        if int(label_center.get("n_centered_groups") or 0) > 0
+        else "raw"
+    )
+    _emit(
+        f"label {label_mode} center={label_center.get('center')} "
+        f"groups={label_center.get('n_groups')} "
+        f"centered={label_center.get('n_centered_groups')} "
+        f"small={label_center.get('n_small_groups')}"
+    )
     compact, z_src = apply_ht_cross_section_z(compact)
     _emit(f"transformer cs-z head={h} by=date|tau source={z_src}")
 
@@ -1088,6 +1117,8 @@ def fit_horizon_ht_report(
         "structure": "T",
         "backend": "transformer",
         "recommended_backend": "transformer",
+        "label_mode": label_mode,
+        "label_center": label_center,
         "oos": oos,
         "transformer_oos": oos_tf,
         "seq_len": int(seq["seq_len"]),
@@ -1160,6 +1191,7 @@ def fit_horizon_ht_report(
                 "tau_end_hm": live_hm,
                 "cross_section_zscore": True,
                 "zscore_scope": "cross_section",
+                "label_mode": label_mode,
             }
             from core.research import yhat_tf_desk as desk
 

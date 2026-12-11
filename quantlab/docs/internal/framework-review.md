@@ -22,7 +22,7 @@
 | `skills/` · `adapters/` | Agent 工具（handler + shim）；出站行情/资讯/基本面 I/O，`bind.py` 注入 `core.ports` |
 | `data/` · `research/` · `evals/` | JSON 状态与日线缓存；薄 CLI（读数经 DataService）；黄金用例 + repro |
 
-入口：`run_web.py` · `main.py` · `core/platform/schedule_jobs.py`（根路径 shim）；目录树见 [architecture.md · 目录结构](../architecture.md#代码目录结构)。
+入口：`run_web.py` · `main.py` · `core/platform/schedule_jobs.py`；目录树见 [architecture.md · 目录结构](../architecture.md#代码目录结构)。
 **命名**：用例组装 = **Application Service**（`services/*` · `quant/services/QuantService`）；领域出口 = **Domain Facade**（DS · SS · BS：`core/data/facade` · `signal_service` · `backtest_service`）。对外「模拟」/ `/follow` ↔ 对内 `paper` / `paper.json`；量化 Skill ↔ `quant/skill` + `skills/quant`。
 
 ## 3. 分层与主调用链
@@ -109,5 +109,5 @@ Web 主路径：观察建仓 → 交易执行开盘调仓（`rank_lots` / `POST 
 | Live 清单 | `core/live_config_manifest.py` · `data/live/live_config_manifest.json` |
 | 研究共享（core） | `core/research/{factor_ols_fit,oo_panel,tau_panel,portfolio_bars}.py` |
 | 风控门禁 | `core/risk/checks.py` |
-| Job 槽 | `core/platform/job_progress.py`（根路径 shim）· **`GET /api/jobs/{name}`**（canonical） |
+| Job 槽 | `core/platform/job_progress.py` · **`GET /api/jobs/{name}`**（canonical） |
 | 模拟 UI | `web/static/js/paper.js` + `paper/fmt.js` · `chart.js` |

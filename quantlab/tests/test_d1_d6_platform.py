@@ -7,10 +7,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core.decision_record import build_decision_record, clear_decisions, list_decisions, record_from_advice
-from core.feedback_suggest import suggest_config_feedback
-from core.job_progress import JobRegistry, paper_job
-from core.memory_store import (
+from core.platform.decision_record import (
+    build_decision_record,
+    clear_decisions,
+    list_decisions,
+    record_from_advice,
+)
+from core.platform.feedback_suggest import suggest_config_feedback
+from core.platform.job_progress import JobRegistry, paper_job
+from core.platform.memory_store import (
     clamp_horizon_days,
     effective_preferences,
     read_memory,

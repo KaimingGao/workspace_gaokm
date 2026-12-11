@@ -244,7 +244,7 @@ class TcRankRequest(OoRankRequest):
 
 
 class T30LgbRequest(_CrossSectionZscore):
-    """ŷ_τ30 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
+    """ŷ_τ30 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗相对收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -303,7 +303,7 @@ class T30LgbRequest(_CrossSectionZscore):
 
 
 class T45LgbRequest(_CrossSectionZscore):
-    """ŷ_τ45 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
+    """ŷ_τ45 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗相对收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -362,7 +362,7 @@ class T45LgbRequest(_CrossSectionZscore):
 
 
 class T60LgbRequest(_CrossSectionZscore):
-    """ŷ_τ60 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
+    """ŷ_τ60 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗相对收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -421,7 +421,7 @@ class T60LgbRequest(_CrossSectionZscore):
 
 
 class T75LgbRequest(_CrossSectionZscore):
-    """ŷ_τ75 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
+    """ŷ_τ75 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗相对收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -552,7 +552,7 @@ class MinuteRefreshRequest(BaseModel):
 
 
 class T90LgbRequest(_CrossSectionZscore):
-    """ŷ_τ90 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗收益>0)。进 ŷ_τw。"""
+    """ŷ_τ90 LightGBM：开盘 Z+≤τ 分钟特征（alpha_τh）→ P(窗相对收益>0)。进 ŷ_τw。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(
@@ -611,7 +611,7 @@ class T90LgbRequest(_CrossSectionZscore):
 
 
 class YhatHtFitRequest(_CrossSectionZscore):
-    """Horizon·T：盘中 α_τh 钟点近端序列 Transformer · BCE → P(窗收益>0)。"""
+    """Horizon·T：盘中 α_τh 钟点近端序列 Transformer · BCE → P(窗相对收益>0)。"""
 
     lookback: int = Field(default=120, ge=FIT_LOOKBACK_MIN, le=FIT_LOOKBACK_MAX)
     watching_limit: int = Field(

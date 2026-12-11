@@ -10,6 +10,8 @@ LightGBM 4.7 的 ``LGBM_DEFAULT_NUM_THREADS`` 是进程级全局量，同进程�
       "kind": "tau_lgb" | "roll-gate" | ...,
       "task": "method" | "roll_gate",
       "method": "run_tau_lgb_experiment",   # task=method
+      "service": "pkg.module:Factory",      # task=method：由调用方注入的服务入口
+      "commit_service": "pkg.module:commit_fn",  # 可选：研究落槽入口
       "params": {...},
       "commit": "oo_rank" | "tc_rank" | null,
       "note": "",
@@ -26,6 +28,7 @@ LightGBM 4.7 的 ``LGBM_DEFAULT_NUM_THREADS`` 是进程级全局量，同进程�
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import logging
 import os
@@ -91,6 +94,8 @@ def prepare_fit_job(
     *,
     task: str = "method",
     method: Optional[str] = None,
+    service: Optional[str] = None,
+    commit_service: Optional[str] = None,
     params: Optional[Dict[str, Any]] = None,
     commit: Optional[str] = None,
     note: str = "",
@@ -105,6 +110,8 @@ def prepare_fit_job(
         "kind": str(kind or ""),
         "task": str(task or "method"),
         "method": str(method or ""),
+        "service": str(service or ""),
+        "commit_service": str(commit_service or ""),
         "params": clean_params,
         "commit": str(commit or ""),
         "note": str(note or ""),
@@ -334,6 +341,17 @@ def run_child(spec: Dict[str, Any]) -> int:
     return 0
 
 
+def _resolve_entry(entry: str) -> Any:
+    """解析 ``pkg.module:attr`` 形式的入口；由调用方通过 spec 注入。"""
+    mod_path, _, attr = str(entry or "").partition(":")
+    if not mod_path or not attr:
+        raise ValueError(f"无效入口: {entry!r}（应为 pkg.module:attr）")
+    target = getattr(importlib.import_module(mod_path), attr, None)
+    if target is None:
+        raise AttributeError(f"入口不存在: {entry}")
+    return target
+
+
 def _dispatch(spec: Dict[str, Any], *, progress_cb, job_alive_cb) -> Dict[str, Any]:
     task = str(spec.get("task") or "method").strip().lower()
     params = spec.get("params") if isinstance(spec.get("params"), dict) else {}
@@ -350,9 +368,10 @@ def _dispatch(spec: Dict[str, Any], *, progress_cb, job_alive_cb) -> Dict[str, A
     method = str(spec.get("method") or "").strip()
     if not method:
         return {"success": False, "error": "spec.method 为空"}
-    from quant.services.quant_service import QuantService
-
-    svc = QuantService()
+    service = str(spec.get("service") or "").strip()
+    if not service:
+        return {"success": False, "error": "spec.service 为空"}
+    svc = _resolve_entry(service)()
     fn = getattr(svc, method, None)
     if not callable(fn):
         return {"success": False, "error": f"未知拟合方法: {method}"}
@@ -372,23 +391,26 @@ def _dispatch(spec: Dict[str, Any], *, progress_cb, job_alive_cb) -> Dict[str, A
     commit = str(spec.get("commit") or "").strip().lower()
     if commit and isinstance(result, dict) and result.get("success"):
         result = _commit_research(
-            result, commit, note=str(spec.get("note") or ""), alive=job_alive_cb()
+            result,
+            commit,
+            note=str(spec.get("note") or ""),
+            alive=job_alive_cb(),
+            entry=str(spec.get("commit_service") or ""),
         )
     return result if isinstance(result, dict) else {"success": False, "error": "拟合无返回"}
 
 
 def _commit_research(
-    report: Dict[str, Any], commit: str, *, note: str, alive: bool
+    report: Dict[str, Any], commit: str, *, note: str, alive: bool, entry: str
 ) -> Dict[str, Any]:
-    from quant.services.quant_service_factors import commit_research_after_fit
-
     if commit == "oo_rank":
         from core.research.oo_rank_lambdarank import persist_oo_rank_model as persist_fn
     elif commit == "tc_rank":
         from core.research.tc_rank import persist_tc_rank_model as persist_fn
     else:
         return report
-    return commit_research_after_fit(report, persist_fn, note=note, alive=alive)
+    commit_fn = _resolve_entry(entry)
+    return commit_fn(report, persist_fn, note=note, alive=alive)
 
 
 def main(argv: Optional[list] = None) -> int:

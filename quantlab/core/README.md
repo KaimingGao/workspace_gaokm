@@ -89,7 +89,7 @@ adapters.bind（出站）
 | `paths.py` · `env.py` | 路径与环境变量 |
 | `live_config_manifest.py` | 多 JSON 指纹一致性 |
 
-根目录大量 `*.py` 仍为兼容 re-export（如 `sentiment_prior.py` → `market/priors/`，`schedule_jobs.py` → `platform/`）。新代码优先进对应包。
+根目录部分 `*.py` 仍为兼容 re-export（如 `sentiment_prior.py` → `market/priors/`）。新代码优先进对应包；`platform/` 下的 job / schedule / manifest / decision / memory / feedback 已全部收敛到 `core.platform.*`，不再保留根路径 shim。
 
 ---
 

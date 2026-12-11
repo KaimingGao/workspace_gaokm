@@ -237,7 +237,7 @@ class TestPortsAdapters(unittest.TestCase):
 
 class TestPaperJobPersist(unittest.TestCase):
     def test_running_becomes_failed_after_reload(self):
-        from core.job_progress import JobProgress
+        from core.platform.job_progress import JobProgress
 
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "paper.json")
@@ -257,7 +257,7 @@ class TestPaperJobPersist(unittest.TestCase):
             self.assertIn("重启", snap.get("error") or "")
 
     def test_done_survives_reload(self):
-        from core.job_progress import JobProgress
+        from core.platform.job_progress import JobProgress
 
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "paper.json")

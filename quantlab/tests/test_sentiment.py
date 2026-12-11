@@ -482,7 +482,7 @@ class TestAlerts(unittest.TestCase):
 
 class TestScheduleKind(unittest.TestCase):
     def test_run_schedule_sentiment_scan(self):
-        from core.schedule_jobs import run_schedule
+        from core.platform.schedule_jobs import run_schedule
 
         with patch("core.platform.schedule_jobs.run_sentiment_scan", return_value={"ok": True, "kind": "sentiment_scan"}) as m:
             out = run_schedule("sentiment_scan", codes=["600519"], limit=3)

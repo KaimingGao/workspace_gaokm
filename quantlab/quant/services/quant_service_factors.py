@@ -527,6 +527,14 @@ def _start_ridge_fit_job(
                     job_id,
                     task=str(subprocess_spec.get("task") or "method"),
                     method=subprocess_spec.get("method"),
+                    service=str(
+                        subprocess_spec.get("service")
+                        or "quant.services.quant_service:QuantService"
+                    ),
+                    commit_service=str(
+                        subprocess_spec.get("commit_service")
+                        or "quant.services.quant_service_factors:commit_research_after_fit"
+                    ),
                     params=subprocess_spec.get("params"),
                     commit=subprocess_spec.get("commit"),
                     note=str(subprocess_spec.get("note") or ""),
@@ -1320,7 +1328,7 @@ class QuantFactorMixin:
         **_ignored: Any,
     ) -> Dict[str, Any]:
         """后台 ŷ_τc 拟合；轮询 ``GET /api/jobs/tau-lgb``。不写盘。"""
-        from core.job_progress import tau_lgb_job
+        from core.platform.job_progress import tau_lgb_job
 
         kwargs = dict(
             lookback=lookback,
@@ -1815,7 +1823,7 @@ class QuantFactorMixin:
 
         ``commit_research=True``：成功后在同一任务里写入研究槽，不依赖浏览器第二次请求。
         """
-        from core.job_progress import oo_rank_job
+        from core.platform.job_progress import oo_rank_job
 
         kwargs = dict(
             lookback=lookback,
@@ -2214,7 +2222,7 @@ class QuantFactorMixin:
 
         ``commit_research=True``：成功后在同一任务里写入研究槽。
         """
-        from core.job_progress import tc_rank_job
+        from core.platform.job_progress import tc_rank_job
 
         kwargs = dict(
             lookback=lookback,
@@ -3346,7 +3354,7 @@ class QuantFactorMixin:
 
         须透传 ``tau_end_hm``（与 UI 前缀滑条对齐）；日截面 Z 恒开。
         """
-        from core import job_progress
+        from core.platform import job_progress
 
         hn = horizon[1:]
         slot = getattr(job_progress, f"{horizon}_lgb_job")
@@ -3501,7 +3509,7 @@ class QuantFactorMixin:
         **_ignored: Any,
     ) -> Dict[str, Any]:
         """后台 Horizon·T 拟合；归档到 versions（研究/执行双套）。"""
-        from core import job_progress
+        from core.platform import job_progress
         from core.research.horizon_ht_desk import normalize_ht_train_stage
 
         hn = horizon[1:]
@@ -3884,7 +3892,7 @@ class QuantFactorMixin:
         import threading
 
         from core.data.policy import BARS_DAILY_LOOKBACK
-        from core.job_progress import bars_refresh_job
+        from core.platform.job_progress import bars_refresh_job
         from quant.research.watching_universe import clamp_watching_limit
 
         lookback = int(lookback or BARS_DAILY_LOOKBACK)
@@ -4080,7 +4088,7 @@ class QuantFactorMixin:
         import threading
 
         from core.data.policy import BARS_DAILY_LOOKBACK
-        from core.job_progress import materialize_job
+        from core.platform.job_progress import materialize_job
         from quant.research.watching_universe import clamp_watching_limit
 
         materialize_job.reclaim_if_stale()
@@ -4282,7 +4290,7 @@ class QuantFactorMixin:
         """后台 Job：预热 5m 分钟线；轮询 ``GET /api/jobs/minute-refresh``。"""
         import threading
 
-        from core.job_progress import minute_refresh_job
+        from core.platform.job_progress import minute_refresh_job
         from quant.research.watching_universe import clamp_watching_limit
 
         minute_refresh_job.reclaim_if_stale()
