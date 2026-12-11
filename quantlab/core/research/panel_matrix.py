@@ -615,7 +615,7 @@ def tau_l1_min_history(
 def _tau_stock_job(
     item: Dict[str, Any],
     col_names: Sequence[str],
-    slim_keys: Sequence[str],
+    _slim_keys: Sequence[str],  # 进程池载荷字段，父进程已改从矩阵列算广度
     *,
     use_minute: bool,
     tau_hm: str,
@@ -629,7 +629,7 @@ def _tau_stock_job(
 
     ``cache_head="tc_rank"`` → L1 family ``tc_rank`` / ``tc_rank_HHMM``。
     ``include_alpha_th``：按钟附加窗头 ``raw_ath_*`` / ``z_τh_*``（H 轨）。
-    ``slim_keys`` 仍留在进程池载荷里，父进程改从矩阵列做截面广度。
+    ``_slim_keys`` 仍留在进程池载荷里，父进程改从矩阵列做截面广度。
     """
     from core.research.panel_fingerprint import bars_fingerprint, make_fingerprint
     from core.research.tau_panel import (
@@ -951,27 +951,21 @@ def _tau_grid_clock_fp(
     )
 
 
-def _write_tau_clock_block(
-    code: str,
+def _tau_clock_payload(
     clock: str,
     rows: Sequence[dict],
     ys: Sequence[float],
     dates: Sequence[str],
     col_names: Sequence[str],
-    bars: Sequence[dict],
     *,
-    fingerprint: str,
     include_alpha_th: bool,
     metas: Optional[Sequence[dict]] = None,
-) -> Optional[Tuple[int, List[str]]]:
-    """一钟写穿 L1。不足 4 行不写。返回 (行数, 日期)。
-
-    ``metas`` 可选：写入 ``M``（price_tau*），供 ŷ_τ* 拟合 stitch 后 relabel 免读 5m。
-    """
-    from core.research.lake_bridge import family_for_tc, sync_panel_to_lake
+    min_rows: int = 4,
+) -> Optional[Tuple[np.ndarray, np.ndarray, List[str], Optional[np.ndarray], List[str]]]:
+    """一钟行折成 ``(block, y, dates, M, m_names)``。不足 ``min_rows`` 行返回 None。"""
     from core.signal.factors.z_tc import stamp_z_tc_rows
 
-    if len(ys) < 4:
+    if len(ys) < max(1, int(min_rows)):
         return None
     xs = [dict(r) if isinstance(r, dict) else {} for r in rows]
     stamp_z_tc_rows(xs)
@@ -1004,6 +998,40 @@ def _write_tau_clock_block(
         except Exception:  # noqa: BLE001
             logger.debug("tau grid meta M build failed clock=%s", clock, exc_info=True)
             M, m_names = None, []
+    return block, np.asarray(ys_l, dtype=np.float64), dates_l, M, m_names
+
+
+def _write_tau_clock_block(
+    code: str,
+    clock: str,
+    rows: Sequence[dict],
+    ys: Sequence[float],
+    dates: Sequence[str],
+    col_names: Sequence[str],
+    bars: Sequence[dict],
+    *,
+    fingerprint: str,
+    include_alpha_th: bool,
+    metas: Optional[Sequence[dict]] = None,
+) -> Optional[Tuple[int, List[str]]]:
+    """一钟写穿 L1。不足 4 行不写。返回 (行数, 日期)。
+
+    ``metas`` 可选：写入 ``M``（price_tau*），供 ŷ_τ* 拟合 stitch 后 relabel 免读 5m。
+    """
+    from core.research.lake_bridge import family_for_tc, sync_panel_to_lake
+
+    payload = _tau_clock_payload(
+        clock,
+        rows,
+        ys,
+        dates,
+        col_names,
+        include_alpha_th=include_alpha_th,
+        metas=metas,
+    )
+    if payload is None:
+        return None
+    block, y_arr, dates_l, M, m_names = payload
     if code:
         try:
             from core.research.incremental_panel import stem_extra_meta
@@ -1018,7 +1046,7 @@ def _write_tau_clock_block(
                 dates=dates_l,
                 names=list(col_names),
                 fingerprint=fingerprint,
-                y=np.asarray(ys_l, dtype=np.float64),
+                y=y_arr,
                 extra_meta=extra,
                 M=M,
                 m_names=m_names or None,
@@ -1031,22 +1059,236 @@ def _write_tau_clock_block(
                 exc_info=True,
             )
     del block
-    return len(ys_l), dates_l
+    return len(dates_l), dates_l
+
+
+# 分钟钟尾窗增量：旧面板末日再算一遍，避免末根修订后接缝口径不一致。
+_TAU_INCR_OVERLAP = 1
+
+
+def _tau_clock_incremental_plan(
+    code: str,
+    clock: str,
+    bars: Sequence[dict],
+    col_names: Sequence[str],
+    *,
+    min_history: int,
+    include_alpha_tc: bool,
+    include_alpha_th: bool,
+) -> Optional[Dict[str, Any]]:
+    """尾窗增量计划：旧 L1 仍是本票前缀时只重算尾部决策日。
+
+    口径（钟 / 特征开关 / 列）不变，且日线只是尾部追加（固定长窗时头部等量滚出）
+    才返回计划；其余返回 ``None``，调用方回退全量重算。
+    """
+    if not code:
+        return None
+    from core.research.incremental_panel import (
+        _fixed_window_tail_append_days,
+        load_l1_any,
+        tail_append_days,
+        tail_keep_dates,
+    )
+    from core.research.lake_bridge import family_for_tc
+
+    prev = load_l1_any(family_for_tc(tau_hm=str(clock)), code)
+    if not prev or prev.get("X") is None or prev.get("y") is None:
+        return None
+    old_dates = [str(d)[:10] for d in (prev.get("dates") or [])]
+    old_names = [str(n) for n in (prev.get("names") or [])]
+    old_x = np.asarray(prev.get("X"))
+    old_y = np.asarray(prev.get("y"))
+    if (
+        old_x.ndim != 2
+        or old_y.ndim != 1
+        or old_x.shape[0] != old_y.shape[0]
+        or len(old_dates) != old_x.shape[0]
+        or len(old_dates) < 4
+        or not old_names
+        or old_names != [str(n) for n in col_names]
+    ):
+        return None
+    meta = prev.get("_meta") if isinstance(prev.get("_meta"), dict) else {}
+    old_m = prev.get("M")
+    old_m_names = [str(n) for n in (meta.get("m_names") or [])]
+    if old_m is None or not old_m_names:
+        return None
+    stored_fp = str(meta.get("fingerprint") or "")
+    stored_bars = str(meta.get("bars_fp") or "")
+    if not stored_fp or not stored_bars:
+        return None
+    try:
+        # 用旧 bars_fp 复算口径指纹：相等才说明只是日线变了、口径没变。
+        spec_fp = _tau_grid_clock_fp(
+            bars,
+            clock,
+            min_history=min_history,
+            include_alpha_tc=include_alpha_tc,
+            include_alpha_th=include_alpha_th,
+            bars_fp=stored_bars,
+        )
+    except Exception:  # noqa: BLE001
+        logger.debug(
+            "tau grid incremental spec fp failed code=%s clock=%s",
+            code,
+            clock,
+            exc_info=True,
+        )
+        return None
+    if spec_fp != stored_fp:
+        return None
+    roll_k = 0
+    try:
+        meta_bars_n = int(meta.get("n_bars") or 0)
+    except (TypeError, ValueError):
+        meta_bars_n = 0
+    if meta_bars_n and len(bars or []) == meta_bars_n:
+        # 固定长滚动窗：头部滚出、尾部追加，走根数对齐判定。
+        n_new = _fixed_window_tail_append_days(code, bars, meta)
+        if n_new is None or int(n_new) >= len(old_dates):
+            return None
+        roll_k = max(0, int(n_new))
+    else:
+        n_new = tail_append_days(bars, meta)
+        if n_new is None:
+            return None
+    keep = tail_keep_dates(old_dates, bars, overlap=_TAU_INCR_OVERLAP)
+    bar_days = {
+        str(b.get("date") or "")[:10]
+        for b in (bars or [])
+        if isinstance(b, dict)
+    }
+    keep = [d for d in keep if d in bar_days]
+    # 旧末日已滚出窗口时不做尾窗合并（接缝对不齐），交回全量。
+    if not keep or old_dates[-1] not in bar_days:
+        return None
+    return {
+        "old_x": old_x,
+        "old_y": old_y,
+        "old_dates": old_dates,
+        "old_names": old_names,
+        "old_m": np.asarray(old_m),
+        "old_m_names": old_m_names,
+        "roll_k": roll_k,
+        "keep": keep,
+        "keep_from": min(keep),
+    }
+
+
+def _write_tau_clock_incremental(
+    code: str,
+    clock: str,
+    plan: Dict[str, Any],
+    rows: Sequence[dict],
+    ys: Sequence[float],
+    dates: Sequence[str],
+    metas: Optional[Sequence[dict]],
+    col_names: Sequence[str],
+    bars: Sequence[dict],
+    *,
+    fingerprint: str,
+    include_alpha_th: bool,
+) -> Optional[Tuple[int, List[str]]]:
+    """尾窗增量落地：新块与旧面板按日合并后整票写穿。"""
+    from core.research.incremental_panel import merge_matrix_rows, stem_extra_meta
+    from core.research.lake_bridge import family_for_tc, sync_panel_to_lake
+
+    payload = _tau_clock_payload(
+        clock,
+        rows,
+        ys,
+        dates,
+        col_names,
+        include_alpha_th=include_alpha_th,
+        metas=metas,
+        min_rows=1,
+    )
+    if payload is None:
+        return None
+    block, y_arr, dates_l, M, m_names = payload
+    if M is None or not m_names:
+        return None
+    old_m_names = [str(n) for n in (plan.get("old_m_names") or [])]
+    if [str(n) for n in m_names] != old_m_names:
+        return None
+    old_dates = list(plan.get("old_dates") or [])
+    roll_k = int(plan.get("roll_k") or 0)
+    if roll_k < 0 or roll_k >= len(old_dates):
+        return None
+    keep_from = str(plan.get("keep_from") or "")[:10]
+    merged_x, merged_y, merged_names, merged_dates = merge_matrix_rows(
+        plan["old_x"][roll_k:],
+        plan["old_y"][roll_k:],
+        old_dates[roll_k:],
+        plan["old_names"],
+        block,
+        y_arr,
+        dates_l,
+        col_names,
+        keep_from=keep_from,
+    )
+    if len(merged_dates) < 4:
+        return None
+    merged_m, _m_dummy, merged_m_names, m_dates = merge_matrix_rows(
+        np.asarray(plan["old_m"])[roll_k:],
+        np.zeros((len(old_dates) - roll_k,), dtype=np.float64),
+        old_dates[roll_k:],
+        old_m_names,
+        M,
+        np.zeros((len(dates_l),), dtype=np.float64),
+        dates_l,
+        m_names,
+        keep_from=keep_from,
+    )
+    if merged_m_names != old_m_names or m_dates != merged_dates:
+        return None
+    if code:
+        try:
+            extra = stem_extra_meta(bars, panel_dates=merged_dates)
+            extra["m_names"] = list(merged_m_names)
+            sync_panel_to_lake(
+                family_for_tc(tau_hm=str(clock)),
+                code,
+                X=merged_x,
+                dates=merged_dates,
+                names=list(merged_names),
+                fingerprint=fingerprint,
+                y=merged_y,
+                extra_meta=extra,
+                M=merged_m,
+                m_names=merged_m_names,
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug(
+                "tau grid incremental sync failed code=%s clock=%s",
+                code,
+                clock,
+                exc_info=True,
+            )
+            return None
+    return len(merged_dates), merged_dates
 
 
 def _tau_grid_stock_job_pooled(
     payload: Tuple[Any, ...],
-) -> Tuple[Dict[str, Tuple[int, List[str]]], Dict[str, Any]]:
-    """ProcessPool 入口：网格单票 + drain L2 stale。"""
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """ProcessPool 入口：网格单票 + drain L2 stale。
+
+    本票新挂的 5m 数放在 ``out["_minute_attached"]``：父进程 ``_fold`` 取走，
+    旧版父进程（未知该键）只会当作未知 clock 跳过，保证父子代码版本不齐也不炸。
+    """
     from core.research.day_cube_gc import attach_deferred_to_exc, drain_deferred_stale
     from core.research.materialize.consumer import MaterializeRequired
 
     if not isinstance(payload, (tuple, list)) or len(payload) < 4:
         return {}, drain_deferred_stale()
     item, col_names, clocks, kw = payload[0], payload[1], payload[2], payload[3]
-    out: Dict[str, Tuple[int, List[str]]] = {}
+    out: Dict[str, Any] = {}
+    attached = 0
     try:
         out = _tau_grid_stock_job(item, col_names, clocks, **dict(kw or {}))
+        if isinstance(item, dict):
+            attached = int(item.pop("_minute_attached", 0) or 0)
     except MaterializeRequired as exc:
         attach_deferred_to_exc(exc, drain_deferred_stale())
         raise
@@ -1056,6 +1298,8 @@ def _tau_grid_stock_job_pooled(
             code = str(item.get("code") or item.get("stock_code") or "")
         logger.debug("ŷ_τc 网格单票失败 code=%s", code or "?", exc_info=True)
         out = {}
+    if attached:
+        out["_minute_attached"] = (attached, [])
     return out, drain_deferred_stale()
 
 
@@ -1080,6 +1324,16 @@ def _tau_grid_stock_job(
     bars = list(item.get("bars") or [])
     minute = list(item.get("minute_bars") or [])
     item.pop("minute_bars", None)
+    # 5m 由工人自己挂：父进程不再串行 attach，也避免把整池分钟 pickle 给子进程。
+    if not minute and bars:
+        try:
+            attached = int(attach_minute_bars_slice([item], 0, 1) or 0)
+            if attached:
+                item["_minute_attached"] = attached
+            minute = list(item.get("minute_bars") or [])
+        except Exception:  # noqa: BLE001
+            logger.debug("tau grid attach minutes failed code=%s", code, exc_info=True)
+        item.pop("minute_bars", None)
     if len(bars) < _tau_bar_floor(
         min_history,
         include_alpha_tc=include_alpha_tc,
@@ -1133,37 +1387,131 @@ def _tau_grid_stock_job(
         return out
     if code:
         raise_if_consumer_rebuild(family_for_tc(tau_hm=missing[0]), code)
+    # 缺失钟分两组：能尾窗增量的只补尾部决策日，其余全量重算。
+    plans: Dict[str, Dict[str, Any]] = {}
+    full_clocks: List[str] = []
+    for clock in missing:
+        plan = None
+        try:
+            plan = _tau_clock_incremental_plan(
+                code,
+                clock,
+                bars,
+                col_names,
+                min_history=min_history,
+                include_alpha_tc=include_alpha_tc,
+                include_alpha_th=include_alpha_th,
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug(
+                "tau grid incremental plan failed code=%s clock=%s",
+                code,
+                clock,
+                exc_info=True,
+            )
+            plan = None
+        if plan is not None:
+            plans[str(clock)] = plan
+        else:
+            full_clocks.append(str(clock))
+    inc_clocks = [str(c) for c in missing if str(c) in plans]
+    keep_all = sorted({d for p in plans.values() for d in (p.get("keep") or [])})
+
+    def _group_rows(rows_xs, rows_ys, rows_dates, rows_metas, *, only):
+        grouped: Dict[str, List[Tuple[dict, float, str, dict]]] = {}
+        for row, y, day, meta in zip(rows_xs, rows_ys, rows_dates, rows_metas):
+            clock = str((meta or {}).get("tau") or "")
+            if clock not in only:
+                continue
+            grouped.setdefault(clock, []).append(
+                (
+                    row if isinstance(row, dict) else {},
+                    float(y),
+                    str(day),
+                    meta if isinstance(meta, dict) else {},
+                )
+            )
+        return grouped
+
+    inc_grouped: Dict[str, List[Tuple[dict, float, str, dict]]] = {}
+    if inc_clocks and keep_all:
+        try:
+            xs, ys, dates, metas = collect_tau_intraday_panel(
+                bars,
+                minute,
+                tau_hm=inc_clocks[0],
+                tau_grid=inc_clocks,
+                min_history=min_history,
+                index_bars=item.get("index_bars"),
+                fundamentals=item.get("fundamentals"),
+                stock_code=code or None,
+                include_alpha_tc=include_alpha_tc,
+                include_alpha_th=include_alpha_th,
+                keep_dates=keep_all,
+            )
+            inc_grouped = _group_rows(xs, ys, dates, metas, only=set(inc_clocks))
+            del xs, ys, dates, metas
+        except Exception:  # noqa: BLE001
+            logger.debug(
+                "tau grid incremental collect failed code=%s; fallback full",
+                code,
+                exc_info=True,
+            )
+            inc_grouped = {}
+    # 增量算不出行（5m 缺该日等）→ 退回全量，避免整钟漏写。
+    for clock in inc_clocks:
+        if not inc_grouped.get(clock):
+            full_clocks.append(clock)
+            plans.pop(clock, None)
+    full_grouped: Dict[str, List[Tuple[dict, float, str, dict]]] = {}
     try:
-        xs, ys, dates, metas = collect_tau_intraday_panel(
-            bars,
-            minute,
-            tau_hm=missing[0],
-            tau_grid=missing,
-            min_history=min_history,
-            index_bars=item.get("index_bars"),
-            fundamentals=item.get("fundamentals"),
-            stock_code=code or None,
-            include_alpha_tc=include_alpha_tc,
-            include_alpha_th=include_alpha_th,
-        )
+        if full_clocks:
+            xs, ys, dates, metas = collect_tau_intraday_panel(
+                bars,
+                minute,
+                tau_hm=full_clocks[0],
+                tau_grid=full_clocks,
+                min_history=min_history,
+                index_bars=item.get("index_bars"),
+                fundamentals=item.get("fundamentals"),
+                stock_code=code or None,
+                include_alpha_tc=include_alpha_tc,
+                include_alpha_th=include_alpha_th,
+            )
+            full_grouped = _group_rows(xs, ys, dates, metas, only=set(full_clocks))
+            del xs, ys, dates, metas
     finally:
         del minute
-    grouped: Dict[str, List[Tuple[dict, float, str, dict]]] = {}
-    for row, y, day, meta in zip(xs, ys, dates, metas):
-        clock = str((meta or {}).get("tau") or "")
-        if clock not in fps:
+    for clock, packed in inc_grouped.items():
+        plan = plans.get(clock)
+        if plan is None:
             continue
-        grouped.setdefault(clock, []).append(
-            (
-                row if isinstance(row, dict) else {},
-                float(y),
-                str(day),
-                meta if isinstance(meta, dict) else {},
+        try:
+            wrote = _write_tau_clock_incremental(
+                code,
+                clock,
+                plan,
+                [p[0] for p in packed],
+                [p[1] for p in packed],
+                [p[2] for p in packed],
+                [p[3] for p in packed],
+                col_names,
+                bars,
+                fingerprint=fps[clock],
+                include_alpha_th=include_alpha_th,
             )
-        )
-    del xs, ys, dates, metas
-    for clock, packed in grouped.items():
-        if clock not in missing:
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "ŷ_τc 网格增量写失败，已跳过 code=%s clock=%s",
+                code or "?",
+                clock,
+                exc_info=True,
+            )
+            continue
+        if wrote is not None:
+            out[clock] = wrote
+    for clock, packed in full_grouped.items():
+        if clock not in full_clocks:
             continue
         try:
             wrote = _write_tau_clock_block(
@@ -1206,8 +1554,9 @@ def collect_tau_grid_panels(
     """分钟网格：每只股票只扫一遍缺失的钟，按钟写 ``tc_HHMM``。
 
     返回 ``by_clock`` 计数与 ``minute_attached``。不把 18 个钟的矩阵留在父进程。
-    工人是进程池（绕过 GIL）；不足 4 只或 ``workers<=1`` 仍串行。
-    每批前按需挂 5m、算完 pop（峰值≈一批而非整池）。
+    工人是进程池（绕过 GIL，整轮复用同一个池）；不足 4 只或 ``workers<=1`` 仍串行。
+    5m 由工人在子进程里按票挂载并 pop：父进程不再串行 attach，也不把整池分钟
+    pickle 给子进程（峰值≈单票）。
     """
     from concurrent.futures import FIRST_COMPLETED, wait
 
@@ -1232,7 +1581,7 @@ def collect_tau_grid_panels(
         include_alpha_th=include_alpha_th,
     )
     n_jobs = len(items)
-    n_workers = _resolve_tau_workers(n_jobs, workers)
+    n_workers = _resolve_tau_grid_workers(n_jobs, workers)
     by_clock: Dict[str, Dict[str, Any]] = {
         clock: {
             "ok": False,
@@ -1277,10 +1626,17 @@ def collect_tau_grid_panels(
         except Exception:  # noqa: BLE001
             logger.debug("tau grid apply stale failed", exc_info=True)
 
-    def _fold(summary: Optional[Dict[str, Tuple[int, List[str]]]]) -> None:
+    def _fold(summary: Optional[Dict[str, Any]]) -> None:
+        nonlocal minute_attached
         if not summary:
             _tick()
             return
+        hooked = summary.pop("_minute_attached", None)
+        if hooked:
+            try:
+                minute_attached += int(hooked[0] or 0)
+            except (TypeError, ValueError, IndexError):
+                pass
         for clock, wrote in summary.items():
             bucket = by_clock.get(clock)
             if bucket is None or not wrote:
@@ -1333,37 +1689,13 @@ def collect_tau_grid_panels(
             _fold(_safe(i))
             _release_minutes(i)
 
-    def _run_batch(start: int, end: int) -> None:
-        nonlocal cancelled
+    def _run_batch(pool: Any, start: int, end: int) -> bool:
+        """用共享进程池跑一批；返回 False 表示池已坏、后续转串行。"""
+        nonlocal cancelled, minute_attached
         if end <= start or cancelled:
-            return
-        if n_workers <= 1 or (end - start) < 4:
-            _run_serial(start, end)
-            return
-        from concurrent.futures import ProcessPoolExecutor
+            return True
         from concurrent.futures.process import BrokenProcessPool
 
-        try:
-            from core.research.materialize.consumer import (
-                context_initargs,
-                research_pool_init,
-            )
-
-            init = research_pool_init
-            initargs = context_initargs()
-        except Exception:  # noqa: BLE001
-            init = None
-            initargs = ()
-        try:
-            pool = ProcessPoolExecutor(
-                max_workers=n_workers,
-                initializer=init,
-                initargs=initargs,
-            )
-        except Exception:  # noqa: BLE001
-            logger.exception("tau grid process pool unavailable; serial")
-            _run_serial(start, end)
-            return
         inflight: Dict[Any, int] = {}
         done_idx: set = set()
         next_i = start
@@ -1382,7 +1714,7 @@ def collect_tau_grid_panels(
 
         def _take(
             i: int,
-            pack: Optional[Dict[str, Tuple[int, List[str]]]],
+            pack: Optional[Dict[str, Any]],
             stale: Optional[Dict[str, Any]] = None,
         ) -> None:
             if i in done_idx:
@@ -1402,91 +1734,89 @@ def collect_tau_grid_panels(
                     return
                 _take(i, _safe(i), None)
 
-        try:
-            while next_i < end and len(inflight) < n_workers and not _stop():
-                _submit(next_i)
-                next_i += 1
-            while inflight:
-                done, _pending = wait(set(inflight), return_when=FIRST_COMPLETED)
-                broken = False
-                for fut in done:
-                    i = inflight.pop(fut)
-                    stale: Optional[Dict[str, Any]] = None
+        pool_ok = True
+        while next_i < end and len(inflight) < n_workers and not _stop():
+            _submit(next_i)
+            next_i += 1
+        while inflight:
+            done, _pending = wait(set(inflight), return_when=FIRST_COMPLETED)
+            broken = False
+            for fut in done:
+                i = inflight.pop(fut)
+                stale: Optional[Dict[str, Any]] = None
+                try:
+                    pack, stale = _split_pool_job_result(fut.result())
+                except MaterializeRequired as exc:
                     try:
-                        pack, stale = _split_pool_job_result(fut.result())
-                    except MaterializeRequired as exc:
-                        try:
-                            from core.research.day_cube_gc import apply_stale_from_exc
+                        from core.research.day_cube_gc import apply_stale_from_exc
 
-                            apply_stale_from_exc(exc)
-                        except Exception:  # noqa: BLE001
-                            logger.debug(
-                                "tau grid apply stale from exc failed",
-                                exc_info=True,
-                            )
-                        raise
-                    except BrokenProcessPool:
-                        broken = True
-                        continue
+                        apply_stale_from_exc(exc)
                     except Exception:  # noqa: BLE001
-                        code = ""
-                        item = items[i] if i < len(items) else None
-                        if isinstance(item, dict):
-                            code = str(item.get("code") or item.get("stock_code") or "")
-                        logger.exception(
-                            "tau grid worker failed code=%s; serial retry",
-                            code or i,
+                        logger.debug(
+                            "tau grid apply stale from exc failed",
+                            exc_info=True,
                         )
-                        pack = _safe(i)
-                        stale = None
-                    _take(i, pack, stale)
-                if broken:
-                    logger.exception("tau grid process pool broken; finishing serial")
-                    for fut in list(inflight):
-                        i = inflight.pop(fut)
-                        pack = None
-                        stale = None
-                        if fut.done() and not fut.cancelled():
+                    raise
+                except BrokenProcessPool:
+                    broken = True
+                    continue
+                except Exception:  # noqa: BLE001
+                    code = ""
+                    item = items[i] if i < len(items) else None
+                    if isinstance(item, dict):
+                        code = str(item.get("code") or item.get("stock_code") or "")
+                    logger.exception(
+                        "tau grid worker failed code=%s; serial retry",
+                        code or i,
+                    )
+                    pack = _safe(i)
+                    stale = None
+                _take(i, pack, stale)
+            if broken:
+                logger.exception("tau grid process pool broken; finishing serial")
+                for fut in list(inflight):
+                    i = inflight.pop(fut)
+                    pack: Optional[Dict[str, Any]] = {}
+                    stale = None
+                    if fut.done() and not fut.cancelled():
+                        try:
+                            pack, stale = _split_pool_job_result(fut.result())
+                        except MaterializeRequired as exc:
                             try:
-                                pack, stale = _split_pool_job_result(fut.result())
-                            except MaterializeRequired as exc:
-                                try:
-                                    from core.research.day_cube_gc import (
-                                        apply_stale_from_exc,
-                                    )
+                                from core.research.day_cube_gc import (
+                                    apply_stale_from_exc,
+                                )
 
-                                    apply_stale_from_exc(exc)
-                                except Exception:  # noqa: BLE001
-                                    logger.debug(
-                                        "tau grid apply stale from exc failed",
-                                        exc_info=True,
-                                    )
-                                raise
+                                apply_stale_from_exc(exc)
                             except Exception:  # noqa: BLE001
-                                pack = _safe(i)
-                        else:
-                            pack = _safe(i)
-                        _take(i, pack, stale)
-                    _serial_rest()
-                    break
-                if _stop():
-                    cancelled = True
-                while (
-                    next_i < end
-                    and len(inflight) < n_workers
-                    and not cancelled
-                    and not _stop()
-                ):
-                    _submit(next_i)
-                    next_i += 1
+                                logger.debug(
+                                    "tau grid apply stale from exc failed",
+                                    exc_info=True,
+                                )
+                            raise
+                        except Exception:  # noqa: BLE001
+                            pack, stale = _safe(i), None
+                    else:
+                        pack = _safe(i)
+                    _take(i, pack, stale)
+                _serial_rest()
+                pool_ok = False
+                break
             if _stop():
                 cancelled = True
-        finally:
-            try:
-                pool.shutdown(wait=True, cancel_futures=False)
-            except TypeError:
-                pool.shutdown(wait=True)
+            while (
+                next_i < end
+                and len(inflight) < n_workers
+                and not cancelled
+                and not _stop()
+            ):
+                _submit(next_i)
+                next_i += 1
+        if _stop():
+            cancelled = True
+        return pool_ok
 
+    pool: Any = None
     if n_jobs and clock_list:
         logger.info(
             "tau grid workers=%s stocks=%s clocks=%s",
@@ -1494,12 +1824,51 @@ def collect_tau_grid_panels(
             n_jobs,
             len(clock_list),
         )
-        start = 0
-        while start < n_jobs and not cancelled:
-            end = min(n_jobs, start + _TAU_POOL_BATCH)
-            minute_attached += attach_minute_bars_slice(items, start, end)
-            _run_batch(start, end)
-            start = end
+        if n_workers > 1 and n_jobs >= 4:
+            from concurrent.futures import ProcessPoolExecutor
+
+            try:
+                from core.research.materialize.consumer import (
+                    context_initargs,
+                    research_pool_init,
+                )
+
+                init = research_pool_init
+                initargs = context_initargs()
+            except Exception:  # noqa: BLE001
+                init = None
+                initargs = ()
+            try:
+                pool = ProcessPoolExecutor(
+                    max_workers=n_workers,
+                    initializer=init,
+                    initargs=initargs,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("tau grid process pool unavailable; serial")
+                pool = None
+        try:
+            start = 0
+            while start < n_jobs and not cancelled:
+                end = min(n_jobs, start + _TAU_POOL_BATCH)
+                if pool is not None and (end - start) >= 4:
+                    if not _run_batch(pool, start, end):
+                        try:
+                            pool.shutdown(wait=False, cancel_futures=True)
+                        except TypeError:
+                            pool.shutdown(wait=False)
+                        except Exception:  # noqa: BLE001
+                            logger.debug("tau grid pool shutdown failed", exc_info=True)
+                        pool = None
+                else:
+                    _run_serial(start, end)
+                start = end
+        finally:
+            if pool is not None:
+                try:
+                    pool.shutdown(wait=True, cancel_futures=False)
+                except TypeError:
+                    pool.shutdown(wait=True)
     report_clocks: Dict[str, Dict[str, Any]] = {}
     for clock, bucket in by_clock.items():
         n_dates = len(bucket.pop("dates"))
@@ -2127,6 +2496,33 @@ def _resolve_tau_workers(n_jobs: int, workers: Optional[int]) -> int:
         else:
             workers = _default_worker_count()
     return min(max(1, int(workers)), n_jobs, _WORKER_CAP)
+
+
+def _resolve_tau_grid_workers(
+    n_jobs: int, workers: Optional[int] = None
+) -> int:
+    """τ 网格物化专用进程数：默认吃空闲核（硬顶 6），不继承模型拟合限流。
+
+    τ 网格只读 5m + 拼特征，不涉及 LightGBM 全局线程数，因此不受
+    ``OO_RIDGE_WORKERS`` 约束；想限流用 ``QUANTLAB_TAU_GRID_WORKERS``。
+    """
+    if n_jobs <= 1:
+        return 1
+    cap = 6
+    if workers is None:
+        if n_jobs < 4:
+            return 1
+        raw = os.environ.get("QUANTLAB_TAU_GRID_WORKERS", "").strip()
+        if not raw:
+            raw = os.environ.get("TAU_RIDGE_WORKERS", "").strip()
+        if raw:
+            try:
+                workers = int(raw)
+            except (TypeError, ValueError):
+                workers = None
+        if workers is None:
+            workers = max(1, min(cap, int(os.cpu_count() or 2) - 1))
+    return min(max(1, int(workers)), n_jobs, max(1, cap))
 
 
 def named_columns(

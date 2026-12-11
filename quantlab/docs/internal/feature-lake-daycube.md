@@ -187,6 +187,8 @@ panel meta 额外写入：
 
 **ŷ_τ* stitch 双向旁路**（`horizon_l1._pack_fingerprint_miss`）：精确指纹 miss 时先试「湖短窗是拟合日线真后缀 → 整包复用」（5m 够格窗常短于日线 lookback），再试「湖长 / 拟合短 → `try_slice_shorter_lookback`」。两侧都要求口径（`spec_fp`）与湖一致且带 `M`/`price_tau*`。测试：`HorizonL1StitchTests.test_stitch_slices_shorter_fit_lookback` · `test_stitch_reuses_shorter_lake_when_fit_longer`。
 
+**分钟 τ 网格尾窗增量**（`panel_matrix._tau_clock_incremental_plan`）：`tc_HHMM` 等分钟钟未命中指纹时先试尾窗合并——旧面板末日仍在新日线窗内、口径指纹（钟/特征开关/列）与旧 meta 一致、日线只是尾部追加（固定长窗时头部等量滚出）时，只按 `keep_dates` 重算末根与新增日（overlap=1），旧行连同 `M`/`price_tau*` 按日合并后整票写穿；口径变化、中间根修订、旧末日滚出窗口或 5m 缺该日时回退全量。这样日常「日线加一根」不再触发 18 钟 × 60 日全窗重算。测试：`tests/test_tau_grid_incremental.py`。
+
 ### 4.2 bars topup 失效与 L2 回收
 
 `quant/research/bars_status.py` · `refresh_bars_only`：只对价量指纹变了的票调用 `invalidate_l1_many`。指纹未变不删 L1，也不动 L2。无 oo meta 但盘上仍有 tc*/hz_* 等 family 时，日线已动也失效。
@@ -196,6 +198,8 @@ panel meta 额外写入：
 只有物化写入里的 L1 写穿（`write_stock_panel`）会在 `fingerprint` 或 `bars_fp` 相对旧 meta 有变化时，把特征行变了的日期交给同一套作废。两者都没变则不碰 L2。回测和拟合不写生产湖，也不拆立方。物化整段 L1 用 `l2_invalidation_batch` 把日期攒起来，结束时只删本任务会重建的钟：日线只删 open，分钟 τ 只删本次分钟钟，接着的 L2 把这些钟建回来。K 线失效不传钟，仍删每个钟。
 
 **并行与作废**：日线 `tc`/`oo` 与 τ 网格冷路径走 **ProcessPool**（绕过 GIL）。spawn 不复制 contextvar。外层 `l2_invalidation_batch` 用 `_BATCH` 攒批，进入时关掉本进程 defer。进程工人 stale **defer**：正常返回 `(pack, stale)`；`MaterializeRequired` 则挂到 `payload['_deferred_l2_stale']`，父进程 `apply_stale_from_exc` 再 `note`。`drop_dates` 对大批日期先 `listdir` 再 `unlink`。
+
+**τ 网格并行细节**：整轮复用同一个进程池（不再每 `_TAU_POOL_BATCH` 票重建一次）；5m 由工人在子进程里按票挂载（父进程不串行 attach，也不把整批分钟 pickle 给子进程）。工人数默认 `min(cpu-1, 6)`，不继承模型拟合的 `OO_RIDGE_WORKERS` 限流，可用 `QUANTLAB_TAU_GRID_WORKERS` 覆盖。工人把「本票新挂 5m 数」放在 `pack['_minute_attached']`，父进程 `_fold` 取走后丢弃；旧版父进程遇到该键按未知 clock 跳过，父子代码版本不齐也不会炸。
 
 冷目录回收 `prune_cold` 发生在 `invalidate_l1_many` 之后，以及 `materialize_l2` 成功结束之后。保留观察池读取名单和拟合名单的 `universe_hash`；这次物化若用了另一份不少于 2 只的 `codes`，该哈希也保留到本轮结束。其余宇宙目录，以及 `v{FEATURE_SCHEMA}` 以外的版本目录，整棵删除。观察池或拟合名单读取抛错、或两边都不足 2 只时，不回收冷目录。任务取消或 L2 未成功时不回收。作废指定日期只丢掉这些日期的进程内立方。
 

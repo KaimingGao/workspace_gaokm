@@ -1292,10 +1292,12 @@ def _minute_clocks_atc_items(
     *,
     hist: int,
     clocks: Sequence[str],
+    keep_dates: Optional[Sequence[str]] = None,
 ) -> Dict[str, Tuple[Tuple[str, Any], ...]]:
     """多个钟的 ``raw_atc_*``。日线只解析一次，每个交易日只滤到最晚钟。
 
     某个钟锚定失败则这一钟缺席，其它钟保留。列与逐钟 ``_minute_clock_atc_items`` 相同。
+    ``keep_dates``：只算这些日（尾窗增量）；数组仍按全窗索引对齐，未算的行留 NaN。
     """
     from bisect import bisect_right
 
@@ -1342,9 +1344,15 @@ def _minute_clocks_atc_items(
             "anchored": 0,
         }
     day_cache: Dict[str, Tuple[List[dict], List[str]]] = {}
+    keep_set = {
+        str(d)[:10] for d in (keep_dates or []) if len(str(d or "")[:10]) >= 10
+    }
     for r, i in enumerate(range(hist_n, n) if timed else ()):
         bar = bars[i]
         if not isinstance(bar, dict):
+            continue
+        day = str(bar.get("date") or "")[:10]
+        if keep_set and day not in keep_set:
             continue
         try:
             open_px = float(bar.get("open"))
@@ -1352,7 +1360,6 @@ def _minute_clocks_atc_items(
             continue
         if not (open_px > 0):
             continue
-        day = str(bar.get("date") or "")[:10]
         day_mins = minutes_by_day.get(day) or ()
         ordered_hms = day_cache.get(day)
         if ordered_hms is None:
@@ -2668,6 +2675,7 @@ def collect_tau_intraday_panel(
     include_alpha_tc: bool = False,
     include_alpha_th: bool = False,
     label_heads: Optional[Sequence[str]] = None,
+    keep_dates: Optional[Sequence[str]] = None,
 ) -> Tuple[List[Dict[str, Optional[float]]], List[float], List[str], List[Dict[str, Any]]]:
     """分钟 τ 面板（变长前缀 / 少数时钟）：特征 ≤τ，标签 ŷ_τc = close[T]/price[τ]−1。
 
@@ -2677,7 +2685,11 @@ def collect_tau_intraday_panel(
     ``include_alpha_tc=True`` 时按钟附加 τ 锚 ``raw_atc_*``（现网）。
     ``include_alpha_th=True`` 时按钟附加 ŷ_τ* ``raw_ath_*``。
     ``label_heads``：只写这些头的 ``price_tau{N}``（默认五档；单头拟合传 ``(\"t30\",)``）。
+    ``keep_dates``：只算这些决策日（尾窗增量用）；``None`` 算全窗。
     """
+    keep_set = {
+        str(d)[:10] for d in (keep_dates or []) if len(str(d or "")[:10]) >= 10
+    }
     min_history = max(5, int(min_history or 12))
     max_window = max(min_history, int(max_window or 30))
     heads = normalize_label_heads(label_heads)
@@ -2748,6 +2760,7 @@ def collect_tau_intraday_panel(
                 minutes_by_day,
                 hist=int(max_window),
                 clocks=clocks,
+                keep_dates=keep_set or None,
             )
         except Exception:  # noqa: BLE001
             logger.debug("tau minute columns failed", exc_info=True)
@@ -2766,6 +2779,8 @@ def collect_tau_intraday_panel(
             skipped_days += 1
             continue
         date_t = str(b_t.get("date") or "")[:10]
+        if keep_set and date_t not in keep_set:
+            continue
         date_prev = str(b_prev.get("date") or "")[:10]
         try:
             o = float(b_t.get("open"))
