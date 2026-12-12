@@ -421,11 +421,11 @@ function dayLabel(key, items) {
   return parts.length ? `${base} · ${parts.join(" ")}` : base;
 }
 
-function renderLogs(list, kind, showAllState) {
+function renderLogs(list, kind, showAllState, forceAll = false) {
   if (!list.length) return `<p class="watching-table-empty">暂无记录</p>`;
   const reversed = list.slice().reverse();
   const limit = 20;
-  const showAll = !!(showAllState && showAllState[kind]);
+  const showAll = forceAll || !!(showAllState && showAllState[kind]);
   const visible = showAll ? reversed : reversed.slice(0, limit);
   const groups = [];
   let cur = null;
@@ -449,8 +449,9 @@ function renderLogs(list, kind, showAllState) {
     })
     .join("");
   const head = kind === "trading" ? renderTradingLogHead() : "";
-  const more =
-    !showAll && reversed.length > limit
+  const more = forceAll
+    ? ""
+    : !showAll && reversed.length > limit
       ? `<button type="button" class="dialog-btn secondary paper-log-more" data-log-kind="${escapeText(
           kind
         )}">展开全部 ${reversed.length} 笔</button>`
@@ -529,7 +530,12 @@ export function buildPaperLogsCsv(logs, { tradingOnly = true } = {}) {
   return lines.join("\n");
 }
 
-export function buildPaperLogsView(data, showAllState, logFilter = "all") {
+function logDateKey(ts) {
+  const key = dayKey(ts);
+  return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : "";
+}
+
+export function buildPaperLogsView(data, showAllState, logFilter = "all", logDate = "") {
   const logs = (data && data.operation_log) || [];
   const tradingTypes = new Set([
     "buy",
@@ -544,10 +550,17 @@ export function buildPaperLogsView(data, showAllState, logFilter = "all") {
   const tradingLogsAll = logs.filter(
     (l) => tradingTypes.has(l.type) && !l.voided
   );
-  const tradingLogs = tradingLogsAll.filter((l) => logMatchesTradingFilter(l, logFilter));
+  const tradingLogsByType = tradingLogsAll.filter((l) => logMatchesTradingFilter(l, logFilter));
+  const dateOptions = Array.from(
+    new Set(tradingLogsByType.map((l) => logDateKey(l.ts)).filter(Boolean))
+  ).sort().reverse();
+  const activeDate = logDate && dateOptions.includes(logDate) ? logDate : "";
+  const tradingLogs = activeDate
+    ? tradingLogsByType.filter((l) => logDateKey(l.ts) === activeDate)
+    : tradingLogsByType;
   const fundLogs = logs.filter((l) => fundTypes.has(l.type));
   return {
-    tradingHtml: renderLogs(tradingLogs, "trading", showAllState),
+    tradingHtml: renderLogs(tradingLogs, "trading", showAllState, !!activeDate),
     fundHtml: renderLogs(fundLogs, "fund", showAllState),
     hasFundLogs: fundLogs.length > 0,
     tradingCount: tradingLogs.length,
@@ -555,6 +568,8 @@ export function buildPaperLogsView(data, showAllState, logFilter = "all") {
     tradingLogs,
     tradingLogsAll,
     allLogs: logs,
+    dateOptions,
+    activeDate,
   };
 }
 

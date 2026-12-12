@@ -29,13 +29,12 @@ from core.ports.signal import build_signal_pool
 DEFAULT_PAPER_PATH = PAPER_PATH
 EXAMPLE_PATH = PAPER_EXAMPLE_PATH
 
-# 账本列表上限：防长期运行 JSON 膨胀（与 operation_log/snapshots 对齐）
-MAX_TRADES = 500
+# 账本列表上限：防长期运行 JSON 膨胀（snapshots 保留体积控制）
 MAX_SNAPSHOTS = 120
 # 每个会话只留收盘净值，供「今日收益 = 今日净值 − 昨收净值」。不跟盘中快照一起裁。
 MAX_SESSION_NAV = 400
 MAX_SIGNAL_LOG = 30
-MAX_OPERATION_LOG = 200
+# trades / operation_log 为成交流水，不设上限，全量保留供按日期回看
 
 T = TypeVar("T")
 
@@ -49,12 +48,12 @@ def paper_write_lock(path: Optional[str] = None) -> Iterator[None]:
 
 
 def trim_paper_lists(paper: dict) -> dict:
-    """就地裁剪 trades / snapshots / logs，控制 paper.json 体积。"""
+    """就地裁剪 snapshots / signal_log，控制 paper.json 体积。
+
+    trades / operation_log（成交流水）不裁剪，全量保留。
+    """
     if not isinstance(paper, dict):
         return paper
-    trades = paper.get("trades")
-    if isinstance(trades, list) and len(trades) > MAX_TRADES:
-        paper["trades"] = trades[-MAX_TRADES:]
     snaps = paper.get("snapshots")
     if isinstance(snaps, list):
         fold_snapshots_into_session_nav(paper)
@@ -63,9 +62,6 @@ def trim_paper_lists(paper: dict) -> dict:
     slog = paper.get("signal_log")
     if isinstance(slog, list) and len(slog) > MAX_SIGNAL_LOG:
         paper["signal_log"] = slog[-MAX_SIGNAL_LOG:]
-    olog = paper.get("operation_log")
-    if isinstance(olog, list) and len(olog) > MAX_OPERATION_LOG:
-        paper["operation_log"] = olog[-MAX_OPERATION_LOG:]
     return paper
 
 
@@ -632,7 +628,6 @@ def append_operation_log(
         "meta": meta or {},
     }
     paper.setdefault("operation_log", []).append(entry)
-    paper["operation_log"] = paper["operation_log"][-MAX_OPERATION_LOG:]
 
 
 def _trade_side_for_log(raw_side: str) -> str:

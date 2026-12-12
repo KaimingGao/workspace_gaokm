@@ -94,12 +94,13 @@ def _blank_stale_risk_kpis(paper: dict) -> None:
 
 
 class PaperAccountMixin:
-    def _operation_log_for_ui(self, paper: dict, *, limit: int = 50) -> list:
+    def _operation_log_for_ui(self, paper: dict, *, limit: int = None) -> list:
         logs = merge_unlogged_trade_legs(
             paper.get("operation_log") or [],
             paper.get("trades") or [],
         )
-        logs = logs[-max(1, int(limit or 50)) :]
+        if limit is not None:
+            logs = logs[-max(1, int(limit)) :]
         return enrich_operation_log_with_trade_fees(
             logs,
             paper.get("trades") or [],
@@ -746,7 +747,7 @@ class PaperAccountMixin:
             "rules": paper.get("rules") or {},
             "summary": summary,
             "snapshots": snapshots_for_ui(paper, summary),
-            "operation_log": self._operation_log_for_ui(paper, limit=50),
+            "operation_log": self._operation_log_for_ui(paper),
             "recent_trades": (paper.get("trades") or [])[-10:],
             "pending_orders": paper.get("pending_orders"),
             "execution": self._execution_view(paper),

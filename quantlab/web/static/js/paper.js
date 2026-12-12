@@ -181,6 +181,7 @@ export function initPaper(ctx) {
   let selectedHoldCode = null;
   let paperLogShowAll = { trading: false, fund: false };
   let paperLogFilter = "all";
+  let paperLogDate = "";
   let lastPaperTradingLogs = [];
   let holdingsGrid = null;
   let holdingsGridReady = false;
@@ -972,8 +973,21 @@ export function initPaper(ctx) {
         });
     }
 
-    const logsView = buildPaperLogsView(data, paperLogShowAll, paperLogFilter);
+    const logsView = buildPaperLogsView(data, paperLogShowAll, paperLogFilter, paperLogDate);
     lastPaperTradingLogs = logsView.tradingLogs || [];
+    paperLogDate = logsView.activeDate || "";
+    const dateSel = document.getElementById("paper-log-date");
+    if (dateSel) {
+      const dates = logsView.dateOptions || [];
+      const signature = dates.join(",");
+      if (dateSel.dataset.options !== signature) {
+        dateSel.innerHTML = [`<option value="">全部日期</option>`]
+          .concat(dates.map((d) => `<option value="${d}">${d}</option>`))
+          .join("");
+        dateSel.dataset.options = signature;
+      }
+      dateSel.value = paperLogDate;
+    }
     const logEl = document.getElementById("paper-operation-log");
     if (logEl) {
       logEl.innerHTML = logsView.tradingHtml;
@@ -985,7 +999,7 @@ export function initPaper(ctx) {
           : (logsView.tradingLogs || []).length;
         const total = logsView.tradingCountAll != null ? logsView.tradingCountAll : cnt;
         headStatus.textContent =
-          paperLogFilter !== "all" && total !== cnt
+          (paperLogFilter !== "all" || paperLogDate) && total !== cnt
             ? `筛选 ${cnt} 条 · 共 ${total} 条`
             : `共 ${cnt} 条`;
       }
@@ -2949,6 +2963,14 @@ export function initPaper(ctx) {
         btn.textContent = originalText;
       }
     });
+  });
+
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest && e.target.closest("#paper-log-date");
+    if (!sel) return;
+    paperLogDate = sel.value || "";
+    paperLogShowAll.trading = false;
+    if (lastAccountData) renderPaperAccountDetail(lastAccountData);
   });
 
   document.addEventListener("click", (e) => {

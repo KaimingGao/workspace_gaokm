@@ -9867,6 +9867,18 @@ body[data-page="follow"] .paper-log-filter-btn.is-active {
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
 
+body[data-page="follow"] .paper-log-date-select {
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+  color: var(--text);
+  font-size: var(--sys-fs-micro);
+  padding: 2px 6px;
+  border-radius: var(--sys-r-full);
+  margin-right: 6px;
+  max-width: 140px;
+  cursor: pointer;
+}
+
 body[data-page="follow"] .paper-t0-manual-actions, body[data-page="replay"] .paper-t0-manual-actions {
   margin-top: 8px;
   padding-top: 8px;

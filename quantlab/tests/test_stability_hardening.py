@@ -104,23 +104,26 @@ class TestFileLockAndPaperTrim(unittest.TestCase):
             self.assertTrue(data.get("ok"))
             self.assertIn("i", data)
 
-    def test_trim_trades_on_save(self):
-        from core.paper import MAX_TRADES, load_paper, save_paper
+    def test_keep_all_trades_on_save(self):
+        """成交流水不设条数上限，保存后全量保留。"""
+        from core.paper import load_paper, save_paper
 
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "paper.json")
             paper = {
                 "cash": 100000,
                 "holdings": [],
-                "trades": [{"i": i} for i in range(MAX_TRADES + 80)],
+                "trades": [{"i": i} for i in range(680)],
                 "snapshots": [],
                 "signal_log": [],
-                "operation_log": [],
+                "operation_log": [{"i": i} for i in range(320)],
             }
             save_paper(paper, path)
             loaded = load_paper(path)
-            self.assertEqual(len(loaded["trades"]), MAX_TRADES)
-            self.assertEqual(loaded["trades"][0]["i"], 80)
+            self.assertEqual(len(loaded["trades"]), 680)
+            self.assertEqual(loaded["trades"][0]["i"], 0)
+            self.assertEqual(len(loaded["operation_log"]), 320)
+            self.assertEqual(loaded["operation_log"][0]["i"], 0)
 
 class TestHttpRetry(unittest.TestCase):
     def test_retries_then_succeeds(self):
