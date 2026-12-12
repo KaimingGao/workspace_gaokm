@@ -169,19 +169,36 @@ class TestDashboardPaperContract(unittest.TestCase):
                 }
             ],
         }
+        pool_breadth = {
+            "mode": "open_to_close",
+            "feature_set": "hs300",
+            "up_count": 2,
+            "down_count": 1,
+            "flat_count": 0,
+            "total": 3,
+            "universe_n": 3,
+            "up_pct": 66.7,
+            "down_pct": 33.3,
+            "asof": "2026-03-10",
+        }
         with patch(
             "web.dashboard.market._load_raw_paper", return_value=paper
         ), patch(
             "web.dashboard.market._index_quotes_for_overview", return_value=[]
+        ), patch(
+            "web.dashboard.market._pool_open_breadth", return_value=dict(pool_breadth)
         ), patch("core.paper.mark_to_market", return_value=live):
             out = qd._build_market_overview()
         self.assertTrue(out.get("ok"))
         self.assertAlmostEqual(out["holdings_mv"]["total_value"], 102336.0, places=2)
         self.assertEqual(out["holdings_mv"]["holding_count"], 1)
         self.assertNotIn("turnover", out)
+        self.assertEqual(out["breadth"]["mode"], "open_to_close")
+        self.assertEqual(out["breadth"]["up_count"], 2)
         self.assertEqual(out["breadth"]["down_count"], 1)
-        self.assertEqual(out["breadth"]["up_count"], 0)
-        self.assertEqual(out["breadth"]["flat_count"], 0)
+        self.assertAlmostEqual(out["breadth"]["up_pct"], 66.7, places=1)
+        self.assertEqual(out["breadth"]["limit_up"], 0)
+        self.assertEqual(out["breadth"]["limit_down"], 0)
 
     def test_market_overview_falls_back_to_cost_when_mtm_fails(self):
         from web.routers import quant_dashboard as qd
@@ -200,6 +217,20 @@ class TestDashboardPaperContract(unittest.TestCase):
             "web.dashboard.market._load_raw_paper", return_value=paper
         ), patch(
             "web.dashboard.market._index_quotes_for_overview", return_value=[]
+        ), patch(
+            "web.dashboard.market._pool_open_breadth",
+            return_value={
+                "mode": "open_to_close",
+                "feature_set": "hs300",
+                "up_count": 0,
+                "down_count": 0,
+                "flat_count": 0,
+                "total": 0,
+                "universe_n": 0,
+                "up_pct": None,
+                "down_pct": None,
+                "asof": None,
+            },
         ), patch("core.paper.mark_to_market", side_effect=RuntimeError("quote down")):
             out = qd._build_market_overview()
         self.assertTrue(out.get("ok"))
@@ -574,6 +605,100 @@ class TestDashboardPaperContract(unittest.TestCase):
         self.assertEqual(rows[0]["change_pct"], 1.2)
         self.assertEqual(rows[1]["change_pct"], -0.5)
         self.assertEqual(rows[2]["change_pct"], 0.8)
+
+
+class TestPoolOpenBreadth(unittest.TestCase):
+    def test_intraday_open_to_tau(self):
+        from datetime import datetime
+
+        from web.dashboard import market as mkt
+
+        now = datetime(2026, 3, 10, 10, 30, 0)
+        quotes = {
+            "000001": {
+                "success": True,
+                "stock_code": "000001",
+                "open_raw": 10.0,
+                "price_raw": 10.5,
+            },
+            "000002": {
+                "success": True,
+                "stock_code": "000002",
+                "open_raw": 20.0,
+                "price_raw": 19.0,
+            },
+            "600000": {
+                "success": True,
+                "stock_code": "600000",
+                "open_raw": 8.0,
+                "price_raw": 8.0,
+            },
+        }
+        with patch(
+            "core.paper.rebalance.live_plan.live_feature_set", return_value="hs300"
+        ), patch(
+            "core.universe.feature_sets.codes_for_feature_set",
+            return_value=["000001", "000002", "600000"],
+        ), patch(
+            "core.market.calendar.is_trading_day", return_value=True
+        ), patch(
+            "core.market.calendar.resolve_session_date", return_value="2026-03-10"
+        ), patch(
+            "core.data.facade.batch_get_quotes", return_value=quotes
+        ):
+            out = mkt._pool_open_breadth({}, now=now)
+        self.assertEqual(out["mode"], "open_to_tau")
+        self.assertEqual(out["feature_set"], "hs300")
+        self.assertEqual(out["universe_n"], 3)
+        self.assertEqual(out["up_count"], 1)
+        self.assertEqual(out["down_count"], 1)
+        self.assertEqual(out["flat_count"], 1)
+        self.assertEqual(out["total"], 3)
+        self.assertAlmostEqual(out["up_pct"], 33.3, places=1)
+
+    def test_eod_open_to_close(self):
+        from datetime import datetime
+
+        from web.dashboard import market as mkt
+
+        now = datetime(2026, 3, 10, 16, 0, 0)
+        packs = [
+            {
+                "stock_code": "000001",
+                "bars": [
+                    {"date": "2026-03-09", "open": 9.0, "close": 9.5},
+                    {"date": "2026-03-10", "open": 10.0, "close": 10.8},
+                ],
+            },
+            {
+                "stock_code": "000002",
+                "bars": [
+                    {"date": "2026-03-09", "open": 19.0, "close": 19.2},
+                    {"date": "2026-03-10", "open": 20.0, "close": 19.5},
+                ],
+            },
+        ]
+        with patch(
+            "core.paper.rebalance.live_plan.live_feature_set", return_value="pool"
+        ), patch(
+            "core.universe.feature_sets.codes_for_feature_set",
+            return_value=["000001", "000002"],
+        ), patch(
+            "core.market.calendar.is_trading_day", return_value=True
+        ), patch(
+            "core.market.calendar.resolve_session_date", return_value="2026-03-10"
+        ), patch(
+            "core.data.facade.get_bars_batch", return_value=packs
+        ):
+            out = mkt._pool_open_breadth({}, now=now)
+        self.assertEqual(out["mode"], "open_to_close")
+        self.assertEqual(out["feature_set"], "pool")
+        self.assertEqual(out["up_count"], 1)
+        self.assertEqual(out["down_count"], 1)
+        self.assertEqual(out["total"], 2)
+        self.assertEqual(out["asof"], "2026-03-10")
+        self.assertAlmostEqual(out["up_pct"], 50.0, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()

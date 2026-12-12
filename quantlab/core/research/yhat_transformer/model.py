@@ -54,11 +54,39 @@ class SeqTransformer(nn.Module):
                 enc_layer, num_layers=max(1, int(nlayers))
             )
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
-        """返回末步向量。位置 0 是最旧一天，末位是决策日。"""
+    def encode(
+        self,
+        x: torch.Tensor,
+        valid_len: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """返回末步向量。位置 0 是最旧一天，末位是决策日。
+
+        ``valid_len`` 为每行**真实步数**（左侧补零，末步始终是决策日）。
+        给了就把补零位置从注意力键里屏蔽，避免常量零行参与表示。
+        """
         h = self.proj(x)
-        h = self.encoder(h + sinusoidal_position(h))
+        h = h + sinusoidal_position(h)
+        mask = key_padding_mask(valid_len, int(h.shape[1]), device=h.device)
+        h = self.encoder(h, src_key_padding_mask=mask)
         return h[:, -1, :]
+
+
+def key_padding_mask(
+    valid_len: Optional[torch.Tensor],
+    length: int,
+    device: Optional[torch.device] = None,
+) -> Optional[torch.Tensor]:
+    """左补零序列的 ``valid_len`` → ``True`` 表示该位置是填充。
+
+    每行至少保留 1 个真实步，避免整行被屏蔽后注意力出现 NaN。
+    """
+    if valid_len is None:
+        return None
+    n = max(1, int(length))
+    v = torch.as_tensor(valid_len, dtype=torch.long, device=device).reshape(-1)
+    v = v.clamp(min=1, max=n)
+    cols = torch.arange(n, device=device).unsqueeze(0)
+    return cols < (n - v).unsqueeze(1)
 
 
 def sinusoidal_position(h: torch.Tensor) -> torch.Tensor:
@@ -103,8 +131,9 @@ class ArmTModel(nn.Module):
         self,
         x_seq: torch.Tensor,
         gap: Optional[torch.Tensor] = None,
+        valid_len: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        seq_h = self.fuse_norm(self.seq.encode(x_seq))
+        seq_h = self.fuse_norm(self.seq.encode(x_seq, valid_len=valid_len))
         if gap is None:
             g = torch.zeros(seq_h.shape[0], 1, device=seq_h.device, dtype=seq_h.dtype)
         else:
@@ -131,6 +160,7 @@ __all__ = [
     "feedforward_width",
     "SeqTransformer",
     "ArmTModel",
+    "key_padding_mask",
     "sinusoidal_position",
     "count_parameters",
     "pick_device",

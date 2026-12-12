@@ -162,16 +162,33 @@ def predict_ht_logits(
     X_seq: np.ndarray,
     state_dict: Dict[str, Any],
     meta: Dict[str, Any],
+    *,
+    valid_len: Optional[Sequence[int]] = None,
 ) -> np.ndarray:
-    """``X_seq`` shape ``(n, L, F)`` → logits ``(n,)``。"""
+    """``X_seq`` shape ``(n, L, F)`` → logits ``(n,)``。
+
+    ``valid_len`` 为每行真实步数（左补零）。只有训练时开了 ``seq_pad_mask``
+    的权重才屏蔽填充位置，旧归档按原样（不屏蔽）推理。
+    """
     import torch
 
     x = np.asarray(X_seq, dtype=np.float32)
     if x.ndim != 3 or x.shape[0] <= 0:
         return np.zeros((0,), dtype=np.float64)
     model, lock = _eval_model(state_dict, meta or {}, int(x.shape[-1]))
+    use_mask = bool((meta or {}).get("seq_pad_mask"))
+    v = None
+    if use_mask and valid_len is not None:
+        v = torch.as_tensor(
+            np.asarray(valid_len, dtype=np.int64).reshape(-1), dtype=torch.long
+        )
+        if int(v.numel()) != int(x.shape[0]):
+            v = None
     with lock, torch.no_grad():
-        logits = model(torch.from_numpy(x), None).detach().cpu().numpy()
+        t = torch.from_numpy(x)
+        logits = (
+            model(t, None, valid_len=v) if v is not None else model(t, None)
+        ).detach().cpu().numpy()
     return np.asarray(logits, dtype=np.float64).reshape(-1)
 
 
@@ -180,11 +197,13 @@ def assemble_ht_seq(
     *,
     seq_len: int,
     min_bars: int,
-) -> Optional[np.ndarray]:
+    with_valid_len: bool = False,
+):
     """决策钟及之前的 α_τh 步 → ``(seq_len, F)``。
 
     与 ``build_intraday_sequences`` 相同：最短步数不超过序列长度；
     不够长不成样本。够长则取近端 ``seq_len`` 步，左侧用 0 补齐。末步必须是决策钟。
+    ``with_valid_len=True`` 时返回 ``(seq, valid_len)``，真实步数供注意力 mask。
     """
     rows = [np.asarray(s, dtype=np.float32).reshape(-1) for s in (steps or [])]
     rows = [r for r in rows if r.size > 0]
@@ -198,14 +217,15 @@ def assemble_ht_seq(
         length = 2
     need = min(need, length)
     if len(rows) < need:
-        return None
+        return (None, 0) if with_valid_len else None
     feat_dim = int(rows[-1].shape[0])
     if feat_dim <= 0 or any(int(r.shape[0]) != feat_dim for r in rows):
-        return None
+        return (None, 0) if with_valid_len else None
     tail = rows[-length:]
     block = np.zeros((length, feat_dim), dtype=np.float32)
     block[-len(tail) :] = np.stack(tail, axis=0)
-    return np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0)
+    seq = np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0)
+    return (seq, int(len(tail))) if with_valid_len else seq
 
 
 def try_score_horizon_ht_items(
@@ -280,6 +300,7 @@ def try_score_horizon_ht_items(
     if state:
         seqs: List[np.ndarray] = []
         slots: List[int] = []
+        valids: List[int] = []
         for i, it in enumerate(items):
             if not _in_scope(it):
                 continue
@@ -290,6 +311,11 @@ def try_score_horizon_ht_items(
             if arr.ndim == 2 and arr.shape[0] > 0:
                 seqs.append(arr)
                 slots.append(i)
+                try:
+                    v = int(it.get("ht_valid_len") or arr.shape[0])
+                except (TypeError, ValueError):
+                    v = int(arr.shape[0])
+                valids.append(max(1, min(v, int(arr.shape[0]))))
         if seqs:
             L = max(s.shape[0] for s in seqs)
             F = max(s.shape[1] for s in seqs)
@@ -303,7 +329,7 @@ def try_score_horizon_ht_items(
                     raise ValueError(
                         f"特征宽度与 d_seq_in {int(raw_d)} 不一致"
                     )
-                logits = predict_ht_logits(X, state, meta)
+                logits = predict_ht_logits(X, state, meta, valid_len=valids)
                 probs = _sigmoid(logits)
                 for j, idx in enumerate(slots):
                     p = float(probs[j]) if j < len(probs) else float("nan")

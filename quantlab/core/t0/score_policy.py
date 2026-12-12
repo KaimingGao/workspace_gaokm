@@ -2086,6 +2086,7 @@ def _attach_live_ht_seq(
         return
     head = str(head or "").strip().lower()
     item.pop("ht_seq", None)
+    item.pop("ht_valid_len", None)
     item.pop(f"_ht_decision_abstain_{head}", None)
     tools = _horizon_head_tools(head)
     if tools is None:
@@ -2165,10 +2166,16 @@ def _attach_live_ht_seq(
         else:
             cached = np.array(cached, dtype=np.float32, copy=True)
         steps.append(cached)
-    seq = assemble_ht_seq(steps, seq_len=seq_len, min_bars=int(HT_MIN_INTRADAY_BARS))
+    seq, valid_n = assemble_ht_seq(
+        steps,
+        seq_len=seq_len,
+        min_bars=int(HT_MIN_INTRADAY_BARS),
+        with_valid_len=True,
+    )
     if seq is None:
         return
     item["ht_seq"] = seq
+    item["ht_valid_len"] = int(valid_n)
 
 
 def _horizon_ht_arm_blocks_slot(
@@ -2195,6 +2202,7 @@ def _horizon_ht_arm_blocks_slot(
         finally:
             if isinstance(item, dict):
                 item.pop("ht_seq", None)
+                item.pop("ht_valid_len", None)
                 item.pop(
                     f"_ht_decision_abstain_{str(head or '').strip().lower()}",
                     None,

@@ -23,7 +23,9 @@ logger = logging.getLogger(__name__)
 HT_HEADS = ("t30", "t45", "t60", "t75", "t90")
 HT_SEQ_KIND = "intraday_alpha_τh"
 HT_DEFAULT_SEQ_LEN = 10
-HT_MIN_INTRADAY_BARS = 4
+# 决策钟自身这一根就算一个真实步：09:35 起每档都能出样本，
+# 不足 seq_len 的走左补零 + key padding mask。
+HT_MIN_INTRADAY_BARS = 1
 
 
 def normalize_ht_train_stage(
@@ -274,6 +276,7 @@ def _empty_intraday_seq(
     return {
         "X_seq": np.zeros((0, seq_len, f), dtype=np.float32),
         "y": np.zeros((0,), dtype=np.float32),
+        "valid_len": np.zeros((0,), dtype=np.int32),
         "dates": [],
         "metas": [],
         "src_idx": [],
@@ -334,6 +337,7 @@ def build_intraday_sequences(
         groups[key] = sorted(groups[key], key=lambda t: (t[0], t[1]))
 
     windows: List[np.ndarray] = []
+    valid_out: List[int] = []
     y_out: List[float] = []
     d_out: List[str] = []
     m_out: List[dict] = []
@@ -381,6 +385,7 @@ def build_intraday_sequences(
             n_skip_y += 1
             continue
         windows.append(block)
+        valid_out.append(int(len(tail)))
         y_out.append(1.0 if yf > 0.0 else 0.0)
         d_out.append(day)
         m_out.append(dict(meta))
@@ -396,6 +401,7 @@ def build_intraday_sequences(
     return {
         "X_seq": np.stack(windows, axis=0).astype(np.float32, copy=False),
         "y": np.asarray(y_out, dtype=np.float32),
+        "valid_len": np.asarray(valid_out, dtype=np.int32),
         "dates": d_out,
         "metas": m_out,
         "src_idx": src_out,
@@ -467,12 +473,15 @@ def _train_bce_transformer(
     log_cb: Optional[Callable[[str], None]] = None,
     curve_path: Optional[str] = None,
     init_state: Optional[Dict[str, Any]] = None,
+    valid_len_tr: Optional[np.ndarray] = None,
+    valid_len_te: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """返回 ``{logits_te, n_params, device, epochs_ran, history, fit_curve}``。
 
     控制台对齐 Arm·T：step 进度 + 每 epoch Holdout AUC/Brier/Acc（只测不选权）；
     ``curve_path`` 有则边训边写 jsonl，供运行台轮询画板。
     ``init_state``：大池预训练权重（微调段）。
+    ``valid_len_tr`` / ``valid_len_te``：左补零序列的真实步数，交给注意力 mask。
     """
     from core.research.yhat_transformer.fit_curve import (
         append_fit_curve,
@@ -539,6 +548,16 @@ def _train_bce_transformer(
     xt = torch.from_numpy(np.asarray(X_tr, dtype=np.float32))
     yt = torch.from_numpy(np.asarray(y_tr, dtype=np.float32))
     x_te_t = torch.from_numpy(np.asarray(X_te, dtype=np.float32))
+    v_tr_t = (
+        torch.from_numpy(np.asarray(valid_len_tr, dtype=np.int64))
+        if valid_len_tr is not None
+        else None
+    )
+    v_te_t = (
+        torch.from_numpy(np.asarray(valid_len_te, dtype=np.int64))
+        if valid_len_te is not None
+        else None
+    )
     y_te_arr = (
         np.asarray(y_te, dtype=np.float32).reshape(-1)
         if y_te is not None
@@ -609,8 +628,9 @@ def _train_bce_transformer(
             idx = perm[start : start + bs]
             xb = xt[idx].to(device)
             yb = yt[idx].to(device)
+            vb = v_tr_t[idx].to(device) if v_tr_t is not None else None
             opt.zero_grad(set_to_none=True)
-            logits = model(xb, None)
+            logits = model(xb, None, valid_len=vb)
             loss = loss_fn(logits, yb)
             loss.backward()
             try:
@@ -671,7 +691,11 @@ def _train_bce_transformer(
             model.eval()
             with torch.no_grad():
                 logits_ep = (
-                    model(x_te_t.to(device), None)
+                    model(
+                        x_te_t.to(device),
+                        None,
+                        valid_len=v_te_t.to(device) if v_te_t is not None else None,
+                    )
                     .detach()
                     .cpu()
                     .numpy()
@@ -729,7 +753,11 @@ def _train_bce_transformer(
         model.eval()
         with torch.no_grad():
             logits_te = (
-                model(x_te_t.to(device), None)
+                model(
+                    x_te_t.to(device),
+                    None,
+                    valid_len=v_te_t.to(device) if v_te_t is not None else None,
+                )
                 .detach()
                 .cpu()
                 .numpy()
@@ -951,6 +979,9 @@ def fit_horizon_ht_report(
     seq = build_intraday_sequences(compact, seq_len=seq_len)
     X_seq = seq["X_seq"]
     y = seq["y"]
+    valid_len = np.asarray(seq.get("valid_len"), dtype=np.int64)
+    if valid_len.size != int(X_seq.shape[0]):
+        valid_len = np.full((int(X_seq.shape[0]),), int(seq["seq_len"]), dtype=np.int64)
     dates = list(seq["dates"])
     _emit(
         f"transformer seq head={h} seq_kind={seq.get('seq_kind')} "
@@ -958,6 +989,14 @@ def fit_horizon_ht_report(
         f"F={int(seq['feat_dim'])} "
         f"skip_short={int(seq.get('n_skipped_short_path') or 0)} "
         f"skip_x={int(seq.get('n_skipped_bad_x') or 0)}"
+        + (
+            f" valid_min={int(valid_len.min())} "
+            f"valid_p50={int(np.median(valid_len))} "
+            f"valid_max={int(valid_len.max())} "
+            f"pad_mask=on"
+            if valid_len.size
+            else ""
+        )
     )
     if int(X_seq.shape[0]) < 40:
         err = (
@@ -1033,8 +1072,11 @@ def fit_horizon_ht_report(
         train_idx_arr = train_idx_arr[np.asarray(pick, dtype=np.int64)]
     X_tr = X_seq[train_idx_arr]
     y_tr = y[train_idx_arr]
-    X_te = X_seq[np.asarray(test_idx, dtype=np.int64)]
-    y_te = y[np.asarray(test_idx, dtype=np.int64)]
+    v_tr = valid_len[train_idx_arr]
+    te_arr = np.asarray(test_idx, dtype=np.int64)
+    X_te = X_seq[te_arr]
+    y_te = y[te_arr]
+    v_te = valid_len[te_arr]
 
     try:
         bs = max(16, int(batch_size))
@@ -1065,6 +1107,8 @@ def fit_horizon_ht_report(
             log_cb=_emit,
             curve_path=ht_fit_curve_path(h),
             init_state=init_state if isinstance(init_state, dict) else None,
+            valid_len_tr=v_tr,
+            valid_len_te=v_te,
         )
     except ImportError as exc:
         _emit(str(exc))
@@ -1128,6 +1172,8 @@ def fit_horizon_ht_report(
         "transformer_oos": oos_tf,
         "seq_len": int(seq["seq_len"]),
         "seq_kind": seq.get("seq_kind") or HT_SEQ_KIND,
+        "seq_pad_mask": True,
+        "min_intraday_bars": int(HT_MIN_INTRADAY_BARS),
         "feature_pack": "alpha_τh",
         "feature_pack_formula": T30_FEATURE_PACK_FORMULA,
         "feat_names": list(seq.get("feat_names") or compact.get("names") or []),
@@ -1191,6 +1237,8 @@ def fit_horizon_ht_report(
                 "nhead": int(trained.get("nhead") or 2),
                 "seq_len": int(seq["seq_len"]),
                 "seq_kind": seq.get("seq_kind") or HT_SEQ_KIND,
+                "seq_pad_mask": True,
+                "min_intraday_bars": int(HT_MIN_INTRADAY_BARS),
                 "feature_names": list(seq.get("feat_names") or compact.get("names") or []),
                 "dropout": 0.0,
                 "tau_end_hm": live_hm,

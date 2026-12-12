@@ -104,12 +104,241 @@ def _holding_day_change_pct(h: Dict[str, Any]) -> float:
         return 0.0
 
 
-def _build_market_overview() -> Dict[str, Any]:
-    """市场监控：指数 / 持仓涨跌家数 / 持仓市值 / 涨停跌停。
+def _quote_open_px(quote: Dict[str, Any]) -> Optional[float]:
+    """行情开盘价：open_raw 优先，否则解析格式化 open。"""
+    import re
 
-    持仓市值与涨跌家数与交易执行页同源（``mark_to_market``）。
-    落盘 holdings 常无 ``market_value`` / ``change_pct``；只读成本会把「持仓市值」
-    错成成本市值、涨跌家数错成全平。盯市失败时再回退成本口径。
+    raw = quote.get("open_raw")
+    if raw is not None:
+        try:
+            v = float(raw)
+            return v if v > 0 else None
+        except (TypeError, ValueError):
+            pass
+    s = quote.get("open")
+    if s is None or s == "":
+        return None
+    m = re.search(r"-?\d+(?:\.\d+)?", str(s).replace(",", ""))
+    if not m:
+        return None
+    try:
+        v = float(m.group(0))
+        return v if v > 0 else None
+    except ValueError:
+        return None
+
+
+def _is_intraday_session(*, now: Optional[datetime] = None) -> bool:
+    """交易日且 09:30 ≤ now < 15:00（含午休）视为盘中。"""
+    from core.market.calendar import is_trading_day, resolve_session_date
+
+    dt = now or datetime.now()
+    session = str(resolve_session_date(now=dt) or "")[:10]
+    today = dt.strftime("%Y-%m-%d")
+    if len(session) < 10 or session != today or not is_trading_day(session):
+        return False
+    minutes = dt.hour * 60 + dt.minute
+    return 9 * 60 + 30 <= minutes < 15 * 60
+
+
+def _count_rets(rets: List[float]) -> Dict[str, int]:
+    up = down = flat = 0
+    for r in rets:
+        if r > 0:
+            up += 1
+        elif r < 0:
+            down += 1
+        else:
+            flat += 1
+    return {"up_count": up, "down_count": down, "flat_count": flat, "total": len(rets)}
+
+
+def _pool_open_breadth_intraday(codes: List[str]) -> Dict[str, Any]:
+    """盘中：open→τ（行情最新价 / 今开）。"""
+    from core.data.facade import batch_get_quotes
+    from core.ports.market import quote_price
+
+    quotes: Dict[str, Any] = {}
+    try:
+        quotes = batch_get_quotes(codes) or {}
+    except Exception:  # noqa: BLE001
+        logger.debug("pool open breadth quotes failed", exc_info=True)
+        quotes = {}
+
+    by_code: Dict[str, Dict[str, Any]] = {}
+    if isinstance(quotes, dict):
+        for key, q in quotes.items():
+            if not isinstance(q, dict) or q.get("success") is False:
+                continue
+            for alias in (
+                str(key or "").strip(),
+                str(q.get("stock_code") or "").strip(),
+                str(q.get("symbol") or "").strip(),
+            ):
+                if alias and alias not in by_code:
+                    by_code[alias] = q
+
+    rets: List[float] = []
+    for code in codes:
+        q = by_code.get(code)
+        if not isinstance(q, dict):
+            continue
+        open_px = _quote_open_px(q)
+        last_px = quote_price(q)
+        if open_px is None or last_px is None or open_px <= 0:
+            continue
+        rets.append(last_px / open_px - 1.0)
+
+    counts = _count_rets(rets)
+    total = int(counts["total"])
+    up = int(counts["up_count"])
+    down = int(counts["down_count"])
+    return {
+        "mode": "open_to_tau",
+        "up_count": up,
+        "down_count": down,
+        "flat_count": int(counts["flat_count"]),
+        "total": total,
+        "up_pct": round(100.0 * up / total, 1) if total else None,
+        "down_pct": round(100.0 * down / total, 1) if total else None,
+        "asof": datetime.now().isoformat(timespec="seconds"),
+    }
+
+
+def _bar_day(bar: Dict[str, Any]) -> str:
+    return str(bar.get("date") or bar.get("day") or "")[:10]
+
+
+def _bar_open(bar: Dict[str, Any]) -> Optional[float]:
+    try:
+        v = float(bar.get("open") or 0)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 else None
+
+
+def _bar_close(bar: Dict[str, Any]) -> Optional[float]:
+    try:
+        v = float(bar.get("close") or 0)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 else None
+
+
+def _pool_open_breadth_eod(codes: List[str], *, session: str) -> Dict[str, Any]:
+    """盘后：open→close（会话日今开→今收）。"""
+    from core.data.facade import get_bars_batch
+
+    packs: List[Any] = []
+    try:
+        packs = get_bars_batch(
+            codes,
+            limit=5,
+            offline_only=True,
+            reject_quote_fallback=True,
+        ) or []
+    except Exception:  # noqa: BLE001
+        logger.debug("pool open breadth bars failed", exc_info=True)
+        packs = []
+
+    rets: List[float] = []
+    asof = session
+    for pack in packs:
+        if not isinstance(pack, dict):
+            continue
+        bars = [b for b in (pack.get("bars") or []) if isinstance(b, dict)]
+        if not bars:
+            continue
+        bar = None
+        if len(session) == 10:
+            for b in reversed(bars):
+                if _bar_day(b) == session:
+                    bar = b
+                    break
+        if bar is None:
+            bar = bars[-1]
+            day = _bar_day(bar)
+            if len(day) == 10:
+                asof = day
+        open_px = _bar_open(bar)
+        close_px = _bar_close(bar)
+        if open_px is None or close_px is None:
+            continue
+        rets.append(close_px / open_px - 1.0)
+
+    counts = _count_rets(rets)
+    total = int(counts["total"])
+    up = int(counts["up_count"])
+    down = int(counts["down_count"])
+    return {
+        "mode": "open_to_close",
+        "up_count": up,
+        "down_count": down,
+        "flat_count": int(counts["flat_count"]),
+        "total": total,
+        "up_pct": round(100.0 * up / total, 1) if total else None,
+        "down_pct": round(100.0 * down / total, 1) if total else None,
+        "asof": asof,
+    }
+
+
+def _pool_open_breadth(
+    paper: Optional[Dict[str, Any]] = None,
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """live 调仓股票池等权上涨比例：盘中 open→τ，盘后 open→close。"""
+    from core.market.calendar import resolve_session_date
+    from core.paper.rebalance.live_plan import live_feature_set
+    from core.universe.feature_sets import codes_for_feature_set
+
+    dt = now or datetime.now()
+    fs = ""
+    codes: List[str] = []
+    try:
+        fs = str(live_feature_set(paper) or "").strip() or "hs300"
+        codes = [
+            str(c).strip()
+            for c in codes_for_feature_set(fs, fetch=False)
+            if str(c or "").strip()
+        ]
+    except Exception:  # noqa: BLE001
+        logger.debug("pool open breadth universe failed", exc_info=True)
+        fs = fs or "hs300"
+        codes = []
+
+    empty = {
+        "mode": "open_to_tau" if _is_intraday_session(now=dt) else "open_to_close",
+        "feature_set": fs or "hs300",
+        "up_count": 0,
+        "down_count": 0,
+        "flat_count": 0,
+        "total": 0,
+        "universe_n": len(codes),
+        "up_pct": None,
+        "down_pct": None,
+        "asof": None,
+    }
+    if not codes:
+        return empty
+
+    if _is_intraday_session(now=dt):
+        out = _pool_open_breadth_intraday(codes)
+    else:
+        session = str(resolve_session_date(now=dt) or "")[:10]
+        out = _pool_open_breadth_eod(codes, session=session)
+
+    out["feature_set"] = fs or "hs300"
+    out["universe_n"] = len(codes)
+    return out
+
+
+def _build_market_overview() -> Dict[str, Any]:
+    """市场监控：指数 / 股票池上涨比例 / 持仓市值 / 涨停跌停。
+
+    池广度对齐 live 调仓股票池：盘中 open→τ，盘后 open→close。
+    持仓市值与涨停跌停仍与交易执行页同源（``mark_to_market``）；
+    盯市失败时持仓市值回退成本口径。
     """
     indices = _index_quotes_for_overview()
 
@@ -131,9 +360,6 @@ def _build_market_overview() -> Dict[str, Any]:
     else:
         holdings = raw_holdings
 
-    up_count = 0
-    down_count = 0
-    flat_count = 0
     limit_up = 0
     limit_down = 0
     holdings_mv = 0.0
@@ -146,12 +372,6 @@ def _build_market_overview() -> Dict[str, Any]:
 
     for h in holdings:
         change = _holding_day_change_pct(h)
-        if change > 0.01:
-            up_count += 1
-        elif change < -0.01:
-            down_count += 1
-        else:
-            flat_count += 1
         if change >= 9.5:
             limit_up += 1
         elif change <= -9.5:
@@ -172,17 +392,14 @@ def _build_market_overview() -> Dict[str, Any]:
         except (TypeError, ValueError):
             holding_count = len(holdings)
 
+    breadth = _pool_open_breadth(paper if isinstance(paper, dict) else None)
+    breadth["limit_up"] = limit_up
+    breadth["limit_down"] = limit_down
+
     return {
         "ok": True,
         "indices": indices,
-        "breadth": {
-            "up_count": up_count,
-            "down_count": down_count,
-            "flat_count": flat_count,
-            "limit_up": limit_up,
-            "limit_down": limit_down,
-            "total_holdings": holding_count,
-        },
+        "breadth": breadth,
         # 持仓盯市市值（旧键名 turnover 已废弃，语义曾误为成交额）
         "holdings_mv": {
             "total_value": round(holdings_mv, 2),

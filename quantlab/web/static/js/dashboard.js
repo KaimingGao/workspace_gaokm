@@ -177,16 +177,37 @@ function renderMarketOverview(market) {
     `);
   }
 
-  if (breadth.total_holdings || breadth.up_count || breadth.down_count || breadth.flat_count) {
-    const total = breadth.total_holdings || 1;
-    const upPct = ((breadth.up_count / total) * 100).toFixed(0);
-    const downPct = ((breadth.down_count / total) * 100).toFixed(0);
+  if (
+    breadth.total ||
+    breadth.up_count ||
+    breadth.down_count ||
+    breadth.flat_count ||
+    breadth.up_pct != null
+  ) {
+    const mode = String(breadth.mode || "");
+    const modeLabel =
+      mode === "open_to_tau"
+        ? "open→τ"
+        : mode === "open_to_close"
+          ? "open→close"
+          : mode || "—";
+    const fs = String(breadth.feature_set || "");
+    const poolLabel = fs === "pool" ? "大池" : fs === "hs300" ? "沪深300" : fs || "池";
+    const upPct =
+      breadth.up_pct != null && Number.isFinite(Number(breadth.up_pct))
+        ? Number(breadth.up_pct).toFixed(Number(breadth.up_pct) % 1 ? 1 : 0)
+        : "—";
+    const up = breadth.up_count || 0;
+    const total = breadth.total || 0;
+    const tip =
+      `live 调仓股票池等权上涨比例（${poolLabel}）。` +
+      `盘中 open→τ（现价/今开）；盘后 open→close（今开→今收）。非持仓昨收涨跌。`;
     cards.push(`
-      <div class="dashboard-market-card is-breadth">
-        <span class="dashboard-market-label">涨跌家数</span>
+      <div class="dashboard-market-card is-breadth" title="${escapeHtml(tip)}">
+        <span class="dashboard-market-label">池上涨比</span>
         <div class="dashboard-market-metrics">
-          <span class="dashboard-market-value">${breadth.up_count || 0}<span class="dashboard-market-sep">/</span>${breadth.down_count || 0}</span>
-          <span class="dashboard-market-change">涨${upPct}% · 跌${downPct}% · 平${breadth.flat_count || 0}</span>
+          <span class="dashboard-market-value">${upPct}<span class="dashboard-market-sep">%</span></span>
+          <span class="dashboard-market-change">涨${up}/${total} · ${escapeHtml(modeLabel)} · ${escapeHtml(poolLabel)}</span>
         </div>
       </div>
     `);

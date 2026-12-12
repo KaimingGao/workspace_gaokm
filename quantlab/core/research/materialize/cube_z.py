@@ -11,6 +11,121 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+# ─────────────────────────────────────────────────────────────
+# 回测数据快照：roll_gate 等长任务启动时一次性预填 (day, clock) → 立方元数据，
+# 整个生命周期复用，隔离物化任务并发重写 L2 立方导致的不可复现。
+# 值为 None 表示该日无立方；键缺失（_SNAP_NOT_COVERED）表示快照未覆盖，
+# 此时退回实时读（不影响正确性，仅失去快照保护）。live 路径不安装快照，行为不变。
+# ─────────────────────────────────────────────────────────────
+_CUBE_Z_SNAPSHOT: Optional[Dict[Tuple[str, str], Optional[Any]]] = None
+_SNAP_NOT_COVERED: Any = object()
+
+
+def set_cube_z_snapshot(
+    snapshot: Optional[Dict[Tuple[str, str], Optional[Any]]],
+) -> None:
+    """安装回测立方快照（``build_cube_z_snapshot`` 的返回值）；传 None 清除。"""
+    global _CUBE_Z_SNAPSHOT
+    _CUBE_Z_SNAPSHOT = snapshot
+
+
+def clear_cube_z_snapshot() -> None:
+    global _CUBE_Z_SNAPSHOT
+    _CUBE_Z_SNAPSHOT = None
+
+
+def build_cube_z_snapshot(
+    dates: Sequence[str],
+    clocks: Sequence[str] = ("open",),
+    codes: Optional[Sequence[str]] = None,
+) -> Dict[Tuple[str, str], Optional[Any]]:
+    """预加载一批 ``(date, clock)`` 的 L2 立方元数据，返回快照 dict。
+
+    用于回测等长任务在启动时冻结 μ/σ 视图，隔离物化并发重写。值为 ``None``
+    表示该日无立方（与实时读 miss 等价）。``codes`` 缺省用当前特征宇宙。
+    """
+    from core.research.day_cube import load_day_cube
+
+    univ = [str(c).strip() for c in (codes or universe_codes()) if str(c or "").strip()]
+    snap: Dict[Tuple[str, str], Optional[Any]] = {}
+    for d in dates or []:
+        day = str(d or "")[:10]
+        if len(day) < 10:
+            continue
+        for clk in clocks or ():
+            c = str(clk or "open")
+            key = (day, c)
+            if key in snap:
+                continue
+            try:
+                cube = load_day_cube(
+                    day, univ, clock=c, remember=False, with_matrix=False
+                )
+            except Exception:  # noqa: BLE001
+                cube = None
+            snap[key] = cube
+    return snap
+
+
+def _snap_load_cube(
+    day: str,
+    univ: Sequence[str],
+    clock: str,
+    *,
+    names_only: bool,
+    with_matrix: bool,
+    remember: bool,
+    allow_open_fb: bool,
+) -> Tuple[Optional[Any], bool]:
+    """快照优先的立方加载。返回 ``(cube, used_open_fallback)``。
+
+    快照未覆盖时退回实时 ``load_day_cube``（保持原参数，不影响 live 行为）。
+    """
+    from core.research.day_cube import load_day_cube
+
+    snap = _CUBE_Z_SNAPSHOT
+
+    def _lookup(d: str, c: str) -> Any:
+        if snap is None:
+            return _SNAP_NOT_COVERED
+        return snap.get((str(d)[:10], str(c)), _SNAP_NOT_COVERED)
+
+    used_fb = False
+    hit = _lookup(day, clock)
+    if hit is _SNAP_NOT_COVERED:
+        try:
+            cube = load_day_cube(
+                str(day)[:10],
+                univ,
+                clock=str(clock),
+                names_only=names_only,
+                with_matrix=with_matrix,
+                remember=remember,
+            )
+        except Exception:  # noqa: BLE001
+            cube = None
+    else:
+        cube = hit
+    if cube is None and allow_open_fb and str(clock) != "open":
+        used_fb = True
+        hit_o = _lookup(day, "open")
+        if hit_o is _SNAP_NOT_COVERED:
+            try:
+                cube = load_day_cube(
+                    str(day)[:10],
+                    univ,
+                    clock="open",
+                    names_only=names_only,
+                    with_matrix=with_matrix,
+                    remember=remember,
+                )
+            except Exception:  # noqa: BLE001
+                cube = None
+        else:
+            cube = hit_o
+    return cube, used_fb
+
+
 def universe_codes() -> List[str]:
     try:
         from core.universe.feature_sets import active_feature_codes
@@ -445,22 +560,17 @@ def apply_day_cube_mu_sigma_matrix(
     days_missing_critical: List[str] = []
     days_cover_critical: List[str] = []
     for (day, clk), idxs in buckets.items():
-        cube = None
-        try:
-            cube = load_day_cube(
-                day, univ, clock=clk, remember=False, with_matrix=False
-            )
-        except Exception:  # noqa: BLE001
-            cube = None
-        if cube is None and allow_open_fb and str(clk) != "open":
-            try:
-                cube = load_day_cube(
-                    day, univ, clock="open", remember=False, with_matrix=False
-                )
-            except Exception:  # noqa: BLE001
-                cube = None
-            if cube is not None:
-                open_fb += 1
+        cube, used_fb = _snap_load_cube(
+            day,
+            univ,
+            clk,
+            names_only=False,
+            with_matrix=False,
+            remember=False,
+            allow_open_fb=allow_open_fb and str(clk) != "open",
+        )
+        if used_fb:
+            open_fb += 1
         if cube is None:
             miss += 1
             miss_buckets.append((day, clk, list(idxs)))
@@ -642,9 +752,15 @@ def groups_with_day_cube(
         key = (day, clk)
         hit = cache.get(key)
         if hit is None:
-            cube = load_day_cube(day, univ, clock=clk, names_only=True)
-            if cube is None and allow_open_fb and clk != "open":
-                cube = load_day_cube(day, univ, clock="open", names_only=True)
+            cube, _used_fb = _snap_load_cube(
+                day,
+                univ,
+                clk,
+                names_only=True,
+                with_matrix=True,
+                remember=True,
+                allow_open_fb=allow_open_fb and clk != "open",
+            )
             hit = cube is not None
             cache[key] = hit
             if not hit:

@@ -41,6 +41,22 @@ class AssembleHtSeqTests(unittest.TestCase):
         self.assertEqual([float(v) for v in seq[:, 0]], [1.0, 2.0])
         self.assertIsNone(assemble_ht_seq(steps[:1], seq_len=2, min_bars=4))
 
+    def test_single_step_is_a_sample_with_valid_len(self):
+        from core.research.horizon_ht_score import assemble_ht_seq
+
+        steps = [np.array([7.0], dtype=np.float32)]
+        seq, valid = assemble_ht_seq(
+            steps, seq_len=10, min_bars=1, with_valid_len=True
+        )
+        self.assertEqual(seq.shape, (10, 1))
+        self.assertEqual(valid, 1)
+        self.assertTrue(np.allclose(seq[:9], 0.0))
+        self.assertEqual(float(seq[-1, 0]), 7.0)
+        self.assertEqual(
+            assemble_ht_seq([], seq_len=10, min_bars=1, with_valid_len=True),
+            (None, 0),
+        )
+
 
 class LiveHtSeqTests(unittest.TestCase):
     def setUp(self):
@@ -481,8 +497,9 @@ class HorizonHtBatchTests(unittest.TestCase):
 
         captured = {}
 
-        def _pred(X, _state, _meta):
+        def _pred(X, _state, _meta, **_kwargs):
             captured["X"] = np.array(X)
+            captured["valid_len"] = _kwargs.get("valid_len")
             return np.zeros(X.shape[0])
 
         items = [
@@ -501,6 +518,8 @@ class HorizonHtBatchTests(unittest.TestCase):
         self.assertEqual(float(X[0, 0, 0]), 0.0)
         self.assertEqual(float(X[0, -1, 0]), 2.0)
         self.assertEqual([float(v) for v in X[1, :, 0]], [3.0, 4.0, 5.0, 6.0])
+        # 真实步数原样传给推理，供 key padding mask 使用
+        self.assertEqual(list(captured["valid_len"]), [2, 4])
 
     def test_width_mismatch_clears_old_score(self):
         from core.research.horizon_ht_score import try_score_horizon_ht_items

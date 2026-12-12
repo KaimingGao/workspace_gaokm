@@ -1242,323 +1242,340 @@ def _run_roll_gate(
 
     test_days = common[-need_test:]
     cal = list(common)
-    fold_rows: List[dict] = []
+    # 回测数据快照：一次性预读本轮回测所有日期的 L2 立方 μ/σ，整个回测生命周期
+    # 复用同一份，隔离物化任务并发重写立方导致的不可复现（排序头 lambdarank 对
+    # μ/σ 变化敏感，是结果不一致的主因；回归头也读同一立方）。roll_gate 运行于
+    # 独立子进程，模块级快照不影响 live 打分与 Web 主进程。
+    from core.research.materialize.cube_z import (
+        build_cube_z_snapshot,
+        clear_cube_z_snapshot,
+        set_cube_z_snapshot,
+    )
 
-    for fi in range(n_folds):
-        seg = test_days[fi * hold_n : (fi + 1) * hold_n]
-        if not seg:
-            fold_rows.append({"fold": fi + 1, "ok": False, "error": "评测窗为空"})
-            continue
-        eval_start = seg[0]
-        try:
-            fit_end = _train_cutoff(cal, eval_start, embargo=1)
-        except ValueError:
-            fit_end = ""
-        if not fit_end:
-            fold_rows.append(
-                {
-                    "fold": fi + 1,
-                    "ok": False,
-                    "error": "缺少训练切点",
-                    "eval_start": eval_start,
-                }
-            )
-            continue
-        train_dates = _rolling_train_dates(cal, fit_end, lb)
-        if len(train_dates) < max(60, lb // 2):
-            fold_rows.append(
-                {
-                    "fold": fi + 1,
-                    "ok": False,
-                    "error": "训练窗太短",
-                    "eval_start": eval_start,
-                    "fit_end": fit_end,
-                }
-            )
-            continue
+    clear_cube_z_snapshot()  # 防御：子进程复用时清掉残留
+    _emit(0, n_folds, "冻结 L2 立方快照（隔离物化并发）…")
+    set_cube_z_snapshot(build_cube_z_snapshot(cal, clocks=["open"]))
+    try:
+        fold_rows: List[dict] = []
 
-        t0 = time.time()
-        fold_dates = sorted(train_dates | set(seg))
-        tc_fold_days = select_tau_day_panels_for_fold(
-            [tc_by[d] for d in fold_dates], sorted(train_dates)
-        )
-        tc_fold_by = {str(d.get("date") or "")[:10]: d for d in tc_fold_days}
-        tc_fold_names = list(tc_fold_days[0].get("names") or []) if tc_fold_days else []
-
-        # --- ensemble cold-start: 切成 ensembles 段独立 fit ---
-        ens_splits = _ensemble_splits(lb, ensembles)
-        ens_weights = _ensemble_weights(len(ens_splits))
-        n_sub_per_fold = 4 * len(ens_splits) + 1  # 4 个头 × ensembles + 打分
-        _sub_i = {"v": 0}  # 闭包共享计数器
-
-        def _emit_sub(desc: str) -> None:
-            _sub_i["v"] += 1
-            _emit(fi + 1, n_folds,
-                  f"fold {fi + 1}/{n_folds} [{_sub_i['v']}/{n_sub_per_fold}] {desc}")
-
-        _emit_sub(f"准备（LB={lb}, ens={len(ens_splits)}, fit_end={fit_end}）")
-
-        def _ensemble_fit_return(days_arg, *, head_arg, arm_arg):
-            """对 splits 每段独立 fit 回归头，返回 (backend, [model1, model2, ...], [weight1, ...])。"""
-            models, ws = [], []
-            label = _return_fit_label(head_arg, _return_backend(arm_arg))
-            for sp_i, (off_s, off_e) in enumerate(ens_splits):
-                sub_train = _select_train_dates(train_dates, off_s, off_e)
-                if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
-                    continue
-                _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
-                be, m = _fit_return_model(days_arg, sub_train, head=head_arg, arm=arm_arg, fit_end=fit_end)
-                if be and m is not None:
-                    models.append((be, m))
-                    ws.append(float(ens_weights[sp_i]))
-            return (models[0][0] if models else "", models, ws)
-
-        def _ensemble_fit_rank(days_arg, *, arm_arg, embargo_days: int = 1):
-            """对 splits 每段独立 fit 排序头，返回 (backend, [rank_fit_dicts], [weights])。"""
-            fits, ws = [], []
-            label = _rank_fit_label("", _rank_backend(arm_arg))
-            for sp_i, (off_s, off_e) in enumerate(ens_splits):
-                sub_train = _select_train_dates(train_dates, off_s, off_e)
-                if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
-                    continue
-                _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
-                be, f = _fit_rank_model(
-                    days_arg,
-                    sub_train,
-                    arm=arm_arg,
-                    embargo_days=embargo_days,
+        for fi in range(n_folds):
+            seg = test_days[fi * hold_n : (fi + 1) * hold_n]
+            if not seg:
+                fold_rows.append({"fold": fi + 1, "ok": False, "error": "评测窗为空"})
+                continue
+            eval_start = seg[0]
+            try:
+                fit_end = _train_cutoff(cal, eval_start, embargo=1)
+            except ValueError:
+                fit_end = ""
+            if not fit_end:
+                fold_rows.append(
+                    {
+                        "fold": fi + 1,
+                        "ok": False,
+                        "error": "缺少训练切点",
+                        "eval_start": eval_start,
+                    }
                 )
-                if be and f is not None:
-                    fits.append((be, f))
-                    ws.append(float(ens_weights[sp_i]))
-            return (fits[0][0] if fits else "", fits, ws)
+                continue
+            train_dates = _rolling_train_dates(cal, fit_end, lb)
+            if len(train_dates) < max(60, lb // 2):
+                fold_rows.append(
+                    {
+                        "fold": fi + 1,
+                        "ok": False,
+                        "error": "训练窗太短",
+                        "eval_start": eval_start,
+                        "fit_end": fit_end,
+                    }
+                )
+                continue
 
-        oo_be_fit, oo_models, oo_ws = _ensemble_fit_return(oo_days, head_arg="oo", arm_arg=arms.get("oo") or "")
-        oo_rk_fit, oo_rks, oo_rk_ws = _ensemble_fit_rank(
-            oo_days, arm_arg=arms.get("oo_rank") or "", embargo_days=1
-        )
-        tc_be_fit, tc_models, tc_ws = _ensemble_fit_return(tc_fold_days, head_arg="tc", arm_arg=arms.get("tc") or "")
-        tc_rk_fit, tc_rks, tc_rk_ws = _ensemble_fit_rank(
-            tc_fold_days, arm_arg=arms.get("tc_rank") or "", embargo_days=0
-        )
-        if not oo_be_fit or not oo_rk_fit or not tc_be_fit or not tc_rk_fit:
-            fold_rows.append(
-                {
-                    "fold": fi + 1,
-                    "eval_start": seg[0],
-                    "eval_end": seg[-1],
-                    "fit_end": fit_end,
-                    "ok": False,
-                    "error": "fit_failed",
-                    "oo": _arm_stats([]),
-                    "tc": _arm_stats([]),
-                    "oo_rank": _arm_stats([]),
-                    "tc_rank": _arm_stats([]),
-                }
+            t0 = time.time()
+            fold_dates = sorted(train_dates | set(seg))
+            tc_fold_days = select_tau_day_panels_for_fold(
+                [tc_by[d] for d in fold_dates], sorted(train_dates)
             )
-            continue
+            tc_fold_by = {str(d.get("date") or "")[:10]: d for d in tc_fold_days}
+            tc_fold_names = list(tc_fold_days[0].get("names") or []) if tc_fold_days else []
 
-        def _ensemble_predict_return(models_ws, *, head_arg, x_arg, names_arg, date_arg):
-            """多 model 的 ŷ 预测加权平均。"""
-            if not models_ws:
-                return []
-            models, ws = models_ws
-            w_sum = sum(ws)
-            raw_preds = [np.asarray(_predict_return(be, head_arg, m, x_arg, names_arg, date_arg), dtype=np.float64)
-                         for be, m in models]
-            stacked = np.vstack(raw_preds)
-            avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
-            return avg.tolist()
+            # --- ensemble cold-start: 切成 ensembles 段独立 fit ---
+            ens_splits = _ensemble_splits(lb, ensembles)
+            ens_weights = _ensemble_weights(len(ens_splits))
+            n_sub_per_fold = 4 * len(ens_splits) + 1  # 4 个头 × ensembles + 打分
+            _sub_i = {"v": 0}  # 闭包共享计数器
 
-        def _ensemble_predict_rank(ranks_ws, *, day_arg):
-            """多 rank_fit 的排序分加权平均。"""
-            if not ranks_ws:
-                return []
-            ranks, ws = ranks_ws
-            w_sum = sum(ws)
-            from core.research.oo_rank_lambdarank import _predict_oo_rank_matrix
-            raw_preds = [np.asarray(_predict_oo_rank_matrix(f, day_arg), dtype=np.float64) for _, f in ranks]
-            stacked = np.vstack(raw_preds)
-            avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
-            return avg.tolist()
+            def _emit_sub(desc: str) -> None:
+                _sub_i["v"] += 1
+                _emit(fi + 1, n_folds,
+                      f"fold {fi + 1}/{n_folds} [{_sub_i['v']}/{n_sub_per_fold}] {desc}")
 
-        _emit_sub("打分")
-        oo_day_rows: List[dict] = []
-        oo_rank_day_rows: List[dict] = []
-        tc_day_rows: List[dict] = []
-        tc_rank_day_rows: List[dict] = []
-        baseline_days: List[dict] = []
-        for date in seg:
-            od = oo_by.get(date)
-            td = tc_fold_by.get(date)
-            base = {"date": date, "fold": fi + 1}
-            bl = _baseline_from_day(od) if od is not None else None
-            if bl:
-                baseline_days.append(bl)
-            if od is None:
-                oo_day_rows.append({**base, "empty": True, "reason": "no_day"})
-                oo_rank_day_rows.append({**base, "empty": True, "reason": "no_day"})
-            else:
-                xx = od.get("X")
-                names = list(od.get("names") or [])
-                n = int(xx.shape[0]) if isinstance(xx, np.ndarray) else 0
-                if n <= 0:
-                    oo_day_rows.append({**base, "empty": True, "reason": "bad_day"})
-                    oo_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+            _emit_sub(f"准备（LB={lb}, ens={len(ens_splits)}, fit_end={fit_end}）")
+
+            def _ensemble_fit_return(days_arg, *, head_arg, arm_arg):
+                """对 splits 每段独立 fit 回归头，返回 (backend, [model1, model2, ...], [weight1, ...])。"""
+                models, ws = [], []
+                label = _return_fit_label(head_arg, _return_backend(arm_arg))
+                for sp_i, (off_s, off_e) in enumerate(ens_splits):
+                    sub_train = _select_train_dates(train_dates, off_s, off_e)
+                    if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
+                        continue
+                    _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
+                    be, m = _fit_return_model(days_arg, sub_train, head=head_arg, arm=arm_arg, fit_end=fit_end)
+                    if be and m is not None:
+                        models.append((be, m))
+                        ws.append(float(ens_weights[sp_i]))
+                return (models[0][0] if models else "", models, ws)
+
+            def _ensemble_fit_rank(days_arg, *, arm_arg, embargo_days: int = 1):
+                """对 splits 每段独立 fit 排序头，返回 (backend, [rank_fit_dicts], [weights])。"""
+                fits, ws = [], []
+                label = _rank_fit_label("", _rank_backend(arm_arg))
+                for sp_i, (off_s, off_e) in enumerate(ens_splits):
+                    sub_train = _select_train_dates(train_dates, off_s, off_e)
+                    if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
+                        continue
+                    _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
+                    be, f = _fit_rank_model(
+                        days_arg,
+                        sub_train,
+                        arm=arm_arg,
+                        embargo_days=embargo_days,
+                    )
+                    if be and f is not None:
+                        fits.append((be, f))
+                        ws.append(float(ens_weights[sp_i]))
+                return (fits[0][0] if fits else "", fits, ws)
+
+            oo_be_fit, oo_models, oo_ws = _ensemble_fit_return(oo_days, head_arg="oo", arm_arg=arms.get("oo") or "")
+            oo_rk_fit, oo_rks, oo_rk_ws = _ensemble_fit_rank(
+                oo_days, arm_arg=arms.get("oo_rank") or "", embargo_days=1
+            )
+            tc_be_fit, tc_models, tc_ws = _ensemble_fit_return(tc_fold_days, head_arg="tc", arm_arg=arms.get("tc") or "")
+            tc_rk_fit, tc_rks, tc_rk_ws = _ensemble_fit_rank(
+                tc_fold_days, arm_arg=arms.get("tc_rank") or "", embargo_days=0
+            )
+            if not oo_be_fit or not oo_rk_fit or not tc_be_fit or not tc_rk_fit:
+                fold_rows.append(
+                    {
+                        "fold": fi + 1,
+                        "eval_start": seg[0],
+                        "eval_end": seg[-1],
+                        "fit_end": fit_end,
+                        "ok": False,
+                        "error": "fit_failed",
+                        "oo": _arm_stats([]),
+                        "tc": _arm_stats([]),
+                        "oo_rank": _arm_stats([]),
+                        "tc_rank": _arm_stats([]),
+                    }
+                )
+                continue
+
+            def _ensemble_predict_return(models_ws, *, head_arg, x_arg, names_arg, date_arg):
+                """多 model 的 ŷ 预测加权平均。"""
+                if not models_ws:
+                    return []
+                models, ws = models_ws
+                w_sum = sum(ws)
+                raw_preds = [np.asarray(_predict_return(be, head_arg, m, x_arg, names_arg, date_arg), dtype=np.float64)
+                             for be, m in models]
+                stacked = np.vstack(raw_preds)
+                avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
+                return avg.tolist()
+
+            def _ensemble_predict_rank(ranks_ws, *, day_arg):
+                """多 rank_fit 的排序分加权平均。"""
+                if not ranks_ws:
+                    return []
+                ranks, ws = ranks_ws
+                w_sum = sum(ws)
+                from core.research.oo_rank_lambdarank import _predict_oo_rank_matrix
+                raw_preds = [np.asarray(_predict_oo_rank_matrix(f, day_arg), dtype=np.float64) for _, f in ranks]
+                stacked = np.vstack(raw_preds)
+                avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
+                return avg.tolist()
+
+            _emit_sub("打分")
+            oo_day_rows: List[dict] = []
+            oo_rank_day_rows: List[dict] = []
+            tc_day_rows: List[dict] = []
+            tc_rank_day_rows: List[dict] = []
+            baseline_days: List[dict] = []
+            for date in seg:
+                od = oo_by.get(date)
+                td = tc_fold_by.get(date)
+                base = {"date": date, "fold": fi + 1}
+                bl = _baseline_from_day(od) if od is not None else None
+                if bl:
+                    baseline_days.append(bl)
+                if od is None:
+                    oo_day_rows.append({**base, "empty": True, "reason": "no_day"})
+                    oo_rank_day_rows.append({**base, "empty": True, "reason": "no_day"})
                 else:
-                    y_preds = _ensemble_predict_return((oo_models, oo_ws), head_arg="oo", x_arg=xx, names_arg=names, date_arg=date)
-                    rk_preds = _ensemble_predict_rank((oo_rks, oo_rk_ws), day_arg=od)
-                    # oo 回归头：按 ŷ 降序取前 6（无 y 闸）
-                    oo_day_rows.append({
-                        **base,
-                        **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
-                    })
-                    # oo_rank 排序头：按排序分降序取前 6
-                    oo_rank_day_rows.append({
-                        **base,
-                        **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),
-                    })
+                    xx = od.get("X")
+                    names = list(od.get("names") or [])
+                    n = int(xx.shape[0]) if isinstance(xx, np.ndarray) else 0
+                    if n <= 0:
+                        oo_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+                        oo_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+                    else:
+                        y_preds = _ensemble_predict_return((oo_models, oo_ws), head_arg="oo", x_arg=xx, names_arg=names, date_arg=date)
+                        rk_preds = _ensemble_predict_rank((oo_rks, oo_rk_ws), day_arg=od)
+                        # oo 回归头：按 ŷ 降序取前 6（无 y 闸）
+                        oo_day_rows.append({
+                            **base,
+                            **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
+                        })
+                        # oo_rank 排序头：按排序分降序取前 6
+                        oo_rank_day_rows.append({
+                            **base,
+                            **_pick_head_top_n(od, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),
+                        })
 
-            if td is None:
-                tc_day_rows.append({**base, "empty": True, "reason": "no_day"})
-                tc_rank_day_rows.append({**base, "empty": True, "reason": "no_day"})
-            else:
-                xx = td.get("X")
-                names = list(td.get("names") or [])
-                n = int(xx.shape[0]) if isinstance(xx, np.ndarray) else 0
-                if n <= 0:
-                    tc_day_rows.append({**base, "empty": True, "reason": "bad_day"})
-                    tc_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+                if td is None:
+                    tc_day_rows.append({**base, "empty": True, "reason": "no_day"})
+                    tc_rank_day_rows.append({**base, "empty": True, "reason": "no_day"})
                 else:
-                    y_preds = _ensemble_predict_return((tc_models, tc_ws), head_arg="tc", x_arg=xx, names_arg=names, date_arg=date)
-                    rk_preds = _ensemble_predict_rank((tc_rks, tc_rk_ws), day_arg=td)
-                    # τc 回归头：按 ŷ 降序取前 6（无 y 闸）
-                    tc_day_rows.append({
-                        **base,
-                        **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
-                    })
-                    # τc_rank 排序头：按排序分降序取前 6
-                    tc_rank_day_rows.append({
-                        **base,
-                        **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),
-                    })
+                    xx = td.get("X")
+                    names = list(td.get("names") or [])
+                    n = int(xx.shape[0]) if isinstance(xx, np.ndarray) else 0
+                    if n <= 0:
+                        tc_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+                        tc_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
+                    else:
+                        y_preds = _ensemble_predict_return((tc_models, tc_ws), head_arg="tc", x_arg=xx, names_arg=names, date_arg=date)
+                        rk_preds = _ensemble_predict_rank((tc_rks, tc_rk_ws), day_arg=td)
+                        # τc 回归头：按 ŷ 降序取前 6（无 y 闸）
+                        tc_day_rows.append({
+                            **base,
+                            **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="return"),
+                        })
+                        # τc_rank 排序头：按排序分降序取前 6
+                        tc_rank_day_rows.append({
+                            **base,
+                            **_pick_head_top_n(td, y_preds=y_preds, rank_preds=rk_preds, mode="rank"),
+                        })
 
-        fold_pack = {
-            "fold": fi + 1,
-            "eval_start": seg[0],
-            "eval_end": seg[-1],
-            "fit_end": fit_end,
-            "ok": True,
-            "tc_n_features": len(tc_fold_names),
-            "tc_n_raw_atc": sum(
-                str(name).startswith("raw_atc_") for name in tc_fold_names
-            ),
-            "elapsed_s": round(time.time() - t0, 1),
-            "oo": _arm_stats(oo_day_rows),
-            "tc": _arm_stats(tc_day_rows),
-            "oo_rank": _arm_stats(oo_rank_day_rows),
-            "tc_rank": _arm_stats(tc_rank_day_rows),
-            "baseline": _baseline_stats(baseline_days),
+            fold_pack = {
+                "fold": fi + 1,
+                "eval_start": seg[0],
+                "eval_end": seg[-1],
+                "fit_end": fit_end,
+                "ok": True,
+                "tc_n_features": len(tc_fold_names),
+                "tc_n_raw_atc": sum(
+                    str(name).startswith("raw_atc_") for name in tc_fold_names
+                ),
+                "elapsed_s": round(time.time() - t0, 1),
+                "oo": _arm_stats(oo_day_rows),
+                "tc": _arm_stats(tc_day_rows),
+                "oo_rank": _arm_stats(oo_rank_day_rows),
+                "tc_rank": _arm_stats(tc_rank_day_rows),
+                "baseline": _baseline_stats(baseline_days),
+            }
+            fold_rows.append(fold_pack)
+            partial: Dict[str, Any] = {
+                "success": False,
+                "partial": True,
+                "params": params,
+                "window": {
+                    "start": test_days[0],
+                    "end": test_days[-1],
+                    "n_test_days": len(test_days),
+                    "n_pool": len(stock_bars),
+                    "n_candidates": len(pool_codes),
+                },
+                "folds": list(fold_rows),
+                "summary": {
+                    "oo": _sum_arm(fold_rows, "oo"),
+                    "tc": _sum_arm(fold_rows, "tc"),
+                    "oo_rank": _sum_arm(fold_rows, "oo_rank"),
+                    "tc_rank": _sum_arm(fold_rows, "tc_rank"),
+                    "baseline": _sum_baseline(fold_rows),
+                },
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            if run_id:
+                partial["job_id"] = run_id
+            prog_patch: Dict[str, Any] = {"partial": partial}
+            if run_id:
+                prog_patch["job_id"] = run_id
+            _set_progress(**prog_patch)
+            if persist:
+                try:
+                    persist_last(partial)
+                except Exception:  # noqa: BLE001
+                    logger.debug("roll_gate partial persist failed", exc_info=True)
+
+        ok_folds = [f for f in fold_rows if f.get("ok") is True]
+        if len(ok_folds) < n_folds:
+            err = f"成功 {len(ok_folds)}/{n_folds} 折（跳过或失败的折不算完成）"
+            out: Dict[str, Any] = {
+                "success": False,
+                "error": err,
+                "partial": bool(fold_rows),
+                "params": params,
+                "window": {
+                    "n_pool": len(stock_bars),
+                    "n_candidates": len(pool_codes),
+                },
+                "folds": fold_rows,
+                "summary": {
+                    "oo": _sum_arm(fold_rows, "oo"),
+                    "tc": _sum_arm(fold_rows, "tc"),
+                    "oo_rank": _sum_arm(fold_rows, "oo_rank"),
+                    "tc_rank": _sum_arm(fold_rows, "tc_rank"),
+                    "baseline": _sum_baseline(fold_rows),
+                },
+            }
+            if run_id:
+                out["job_id"] = run_id
+            _set_progress(status="failed", message=err, fold=n_folds, folds=n_folds, partial=out)
+            if persist:
+                try:
+                    persist_last(out)
+                except Exception:  # noqa: BLE001
+                    logger.debug("roll_gate failed persist failed", exc_info=True)
+            return out
+
+        summary = {
+            "oo": _sum_arm(fold_rows, "oo"),
+            "tc": _sum_arm(fold_rows, "tc"),
+            "oo_rank": _sum_arm(fold_rows, "oo_rank"),
+            "tc_rank": _sum_arm(fold_rows, "tc_rank"),
+            "baseline": _sum_baseline(fold_rows),
         }
-        fold_rows.append(fold_pack)
-        partial: Dict[str, Any] = {
-            "success": False,
-            "partial": True,
+        doc: Dict[str, Any] = {
+            "success": True,
+            "partial": False,
             "params": params,
             "window": {
-                "start": test_days[0],
-                "end": test_days[-1],
+                "start": test_days[0] if test_days else None,
+                "end": test_days[-1] if test_days else None,
                 "n_test_days": len(test_days),
                 "n_pool": len(stock_bars),
                 "n_candidates": len(pool_codes),
             },
-            "folds": list(fold_rows),
-            "summary": {
-                "oo": _sum_arm(fold_rows, "oo"),
-                "tc": _sum_arm(fold_rows, "tc"),
-                "oo_rank": _sum_arm(fold_rows, "oo_rank"),
-                "tc_rank": _sum_arm(fold_rows, "tc_rank"),
-                "baseline": _sum_baseline(fold_rows),
-            },
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-        if run_id:
-            partial["job_id"] = run_id
-        prog_patch: Dict[str, Any] = {"partial": partial}
-        if run_id:
-            prog_patch["job_id"] = run_id
-        _set_progress(**prog_patch)
-        if persist:
-            try:
-                persist_last(partial)
-            except Exception:  # noqa: BLE001
-                logger.debug("roll_gate partial persist failed", exc_info=True)
-
-    ok_folds = [f for f in fold_rows if f.get("ok") is True]
-    if len(ok_folds) < n_folds:
-        err = f"成功 {len(ok_folds)}/{n_folds} 折（跳过或失败的折不算完成）"
-        out: Dict[str, Any] = {
-            "success": False,
-            "error": err,
-            "partial": bool(fold_rows),
-            "params": params,
-            "window": {
-                "n_pool": len(stock_bars),
-                "n_candidates": len(pool_codes),
-            },
             "folds": fold_rows,
-            "summary": {
-                "oo": _sum_arm(fold_rows, "oo"),
-                "tc": _sum_arm(fold_rows, "tc"),
-                "oo_rank": _sum_arm(fold_rows, "oo_rank"),
-                "tc_rank": _sum_arm(fold_rows, "tc_rank"),
-                "baseline": _sum_baseline(fold_rows),
-            },
+            "summary": summary,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
         }
         if run_id:
-            out["job_id"] = run_id
-        _set_progress(status="failed", message=err, fold=n_folds, folds=n_folds, partial=out)
+            doc["job_id"] = run_id
         if persist:
-            try:
-                persist_last(out)
-            except Exception:  # noqa: BLE001
-                logger.debug("roll_gate failed persist failed", exc_info=True)
-        return out
+            persist_last(doc)
+        _set_progress(
+            status="done",
+            message="完成",
+            fold=n_folds,
+            folds=n_folds,
+            partial=doc,
+        )
+        return doc
 
-    summary = {
-        "oo": _sum_arm(fold_rows, "oo"),
-        "tc": _sum_arm(fold_rows, "tc"),
-        "oo_rank": _sum_arm(fold_rows, "oo_rank"),
-        "tc_rank": _sum_arm(fold_rows, "tc_rank"),
-        "baseline": _sum_baseline(fold_rows),
-    }
-    doc: Dict[str, Any] = {
-        "success": True,
-        "partial": False,
-        "params": params,
-        "window": {
-            "start": test_days[0] if test_days else None,
-            "end": test_days[-1] if test_days else None,
-            "n_test_days": len(test_days),
-            "n_pool": len(stock_bars),
-            "n_candidates": len(pool_codes),
-        },
-        "folds": fold_rows,
-        "summary": summary,
-        "finished_at": datetime.now(timezone.utc).isoformat(),
-    }
-    if run_id:
-        doc["job_id"] = run_id
-    if persist:
-        persist_last(doc)
-    _set_progress(
-        status="done",
-        message="完成",
-        fold=n_folds,
-        folds=n_folds,
-        partial=doc,
-    )
-    return doc
+    finally:
+        clear_cube_z_snapshot()
 
 
 def start_roll_gate_job(

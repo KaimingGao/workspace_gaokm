@@ -509,6 +509,34 @@ class TestYhatModelSmoke(unittest.TestCase):
         order = [1, 3, 0, 2, 4, 5]
         self.assertFalse(torch.allclose(y, model(x[:, order, :], g), atol=1e-4))
 
+    def test_pad_mask_ignores_padding_content(self):
+        """valid_len 屏蔽左补零位置：改填充行不影响输出，改真实行才影响。"""
+        import torch
+
+        from core.research.yhat_transformer.model import ArmTModel, key_padding_mask
+
+        mask = key_padding_mask(torch.tensor([3, 6, 0]), 6)
+        self.assertEqual(mask.shape, (3, 6))
+        self.assertTrue(bool(mask[0, :3].all()))
+        self.assertFalse(bool(mask[0, 3:].any()))
+        self.assertFalse(bool(mask[1].any()))
+        # valid_len=0 至少保留末步，避免整行屏蔽
+        self.assertFalse(bool(mask[2, -1]))
+
+        torch.manual_seed(0)
+        model = ArmTModel(d_seq_in=4, d_model=16, nhead=2, nlayers=1).eval()
+        x = torch.randn(2, 6, 4)
+        g = torch.randn(2)
+        valid = torch.tensor([3, 6])
+        base = model(x, g, valid_len=valid)
+        noisy = x.clone()
+        noisy[0, :3, :] = torch.randn(3, 4) * 100.0
+        out = model(noisy, g, valid_len=valid)
+        self.assertTrue(torch.allclose(base[0], out[0], atol=1e-5))
+        # 无屏蔽的样本被同样改动后输出会变
+        noisy[1, :3, :] = torch.randn(3, 4) * 100.0
+        out2 = model(noisy, g, valid_len=valid)
+        self.assertFalse(torch.allclose(base[1], out2[1], atol=1e-5))
     def test_arm_t_train_loss_selects_weights_no_val(self):
         """不再切 val —— 100% 训练样本拟合；选权 & 早停看 train loss。"""
         from unittest import mock

@@ -49,6 +49,35 @@ class HorizonHtDeskTests(unittest.TestCase):
         last = out["X_seq"][-1, -1]
         np.testing.assert_allclose(last, X[-1], atol=1e-5)
 
+    def test_default_min_bars_keeps_early_clocks(self):
+        from core.research.horizon_ht_desk import (
+            HT_MIN_INTRADAY_BARS,
+            build_intraday_sequences,
+        )
+
+        self.assertEqual(int(HT_MIN_INTRADAY_BARS), 1)
+        day = "2024-03-01"
+        clocks = ["09:35", "09:40", "09:45", "09:50"]
+        F = 2
+        X = np.arange(len(clocks) * F, dtype=np.float32).reshape(len(clocks), F) + 1.0
+        compact = {
+            "X": X,
+            "names": ["a", "b"],
+            "ys": [0.02] * len(clocks),
+            "dates": [day] * len(clocks),
+            "metas": [{"stock_code": "000001", "tau": hm} for hm in clocks],
+        }
+        out = build_intraday_sequences(compact, seq_len=5)
+        # 09:35 起每一档都能成样本，不再因路径短被丢
+        self.assertEqual(int(out["n_skipped_short_path"]), 0)
+        self.assertEqual(int(out["X_seq"].shape[0]), len(clocks))
+        self.assertEqual(out["X_seq"].shape[1:], (5, F))
+        self.assertEqual([int(v) for v in out["valid_len"]], [1, 2, 3, 4])
+        # 左侧补零、末步仍是决策钟
+        self.assertTrue(np.allclose(out["X_seq"][0][:4], 0.0))
+        np.testing.assert_allclose(out["X_seq"][0][-1], X[0], atol=1e-6)
+        np.testing.assert_allclose(out["X_seq"][3][-1], X[3], atol=1e-6)
+
     def test_intraday_rejects_future_clocks(self):
         from core.research.horizon_ht_desk import build_intraday_sequences
 
