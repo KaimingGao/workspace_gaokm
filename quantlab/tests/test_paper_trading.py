@@ -1035,7 +1035,7 @@ class TestPaperReplayEngine(unittest.TestCase):
             )
         self.assertTrue(out.get("success"), out.get("error"))
         self.assertEqual(out["params"]["top_k"], 3)
-        self.assertIn("观察池 3 只", out.get("note") or "")
+        self.assertIn("名单 3 只", out.get("note") or "")
 
 class TestTopkEngineTag(unittest.TestCase):
     def test_topk_params_engine(self):
@@ -2943,9 +2943,27 @@ class TestOpenTcRankBackfill(unittest.TestCase):
             {"stock_code": "A2", "features_tau": {"z_τc_gap_pct": 2.0}},
             {"stock_code": "B1", "features_tau": {"z_τc_gap_pct": 9.0}},
         ]
-        out = maybe_backfill_open_tc_rank(
-            items, tc_rank_doc=self._ridge_doc(), score_codes=["A1", "A2"]
-        )
+
+        # mock 真实 apply：截面 z 依赖 L2 立方，本用例只验证 backfill gating
+        # （全缺才补、B1 不在 score_codes 不写）
+        def _fake_apply(rows, *, model_doc=None, score_codes=None, **kwargs):
+            from core.research.feature_standardize import normalize_score_codes
+
+            allow = normalize_score_codes(score_codes)
+            for it in rows:
+                code = str(it.get("stock_code") or "").strip()
+                if allow is not None and code not in allow:
+                    continue
+                it["y_tc_rank"] = 1
+                it["y_tc_rank_n"] = 2
+            return rows
+
+        with patch(
+            "core.research.tc_rank.apply_tc_rank_scores", side_effect=_fake_apply
+        ):
+            out = maybe_backfill_open_tc_rank(
+                items, tc_rank_doc=self._ridge_doc(), score_codes=["A1", "A2"]
+            )
         by = {it["stock_code"]: it for it in out}
         self.assertIsNotNone(by["A1"].get("y_tc_rank"))
         self.assertIsNotNone(by["A2"].get("y_tc_rank"))
@@ -3300,7 +3318,9 @@ class TestReplayalpha_ooAlign(unittest.TestCase):
             "600519": _bars__paper_replay(n, step=0.5),
             "600036": _bars__paper_replay(n, step=0.3),
         }
-        with _offline_rebalance_patches(), patch(
+        with _offline_rebalance_patches(), patch.dict(
+            os.environ, {"QUANTLAB_REPLAY_SCORE_CACHE": "0"}
+        ), patch(
             "core.research.yhat_factory_backtest.score_enabled_replay_heads",
             return_value={"heads": [], "runs": {}, "by_day": {}, "suite": ""},
         ), patch(
@@ -4242,6 +4262,13 @@ class TestSellNavCurveSnapshots(unittest.TestCase):
             path = os.path.join(tmp, "paper.json")
             svc = PaperService(path)
             svc.init()
+            # 用 close 模式避开 next_open+收盘后走 staged 挂单分支（本用例只验快照拆分）
+            from core.paper import mutate_paper
+
+            def _force_close_mode(p):
+                p.setdefault("rules", {})["execution_mode"] = "close"
+
+            mutate_paper(_force_close_mode, path)
             with patch("core.paper.open_fill.require_open_fill", return_value=None):
                 with patch("core.paper.exec._query_quote", side_effect=_q):
                     with patch("core.paper.exec._batch_query_quotes", side_effect=_batch):

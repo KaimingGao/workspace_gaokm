@@ -74,6 +74,7 @@ from core.backtest.replay_fill import (
     _sell_fill_fallback_note,
     _stamp_replay_prev_close,
     clamp_live_fill_clock,
+    clamp_replay_amount,
     clamp_replay_amount_pair,
     clamp_replay_fill_clock,
     clamp_replay_initial_cash,

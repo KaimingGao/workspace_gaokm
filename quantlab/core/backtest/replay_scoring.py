@@ -947,6 +947,7 @@ def refresh_tau_heads_after_prefix(
             items,
             model_doc=tc_rank_doc,
             score_codes=score_codes,
+            zscore_codes=score_codes,
             day_cube=cube,
             clock=str(clock or "open"),
         )

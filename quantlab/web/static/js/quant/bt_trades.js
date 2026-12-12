@@ -1383,7 +1383,7 @@ export function btTradesCellHtml(col, d, deps) {
     return _stackScoreHtml(
       escapeHtml(d.y_oo_rankText || "—"),
       d.y_oo_rankTip ||
-        "ŷ_oo_rank 当日截面名次 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；名次门槛看当天名次",
+        "ŷ_oo_rank 当日截面名次 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；名次门槛默认 ≤6",
       escapeHtml,
       "oo_rank",
       d.scoreDetail
@@ -1393,7 +1393,7 @@ export function btTradesCellHtml(col, d, deps) {
     return _stackScoreHtml(
       escapeHtml(d.y_tc_rankText || "—"),
       d.y_tc_rankTip ||
-        "ŷ_τc_rank 当日截面名次 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；名次门槛看当天名次",
+        "ŷ_τc_rank 当日截面名次 · 悬停看因子组成 · 不进 fuse；买序看合成 rank_score；名次门槛默认 ≤6",
       escapeHtml,
       "tc_rank",
       d.scoreDetail
