@@ -74,15 +74,6 @@ DEFAULT_ENSEMBLES = 1  # 默认单模型；UI 可选 1~3
 ENSEMBLE_MAX_SPLITS = 3
 
 
-def _ensemble_weights(n: int) -> List[float]:
-    """按段数生成旧→新递增加权。n=1→[1.0]; n=2→[0.4,0.6]; n=3→[0.25,0.35,0.40]。"""
-    if n <= 1:
-        return [1.0]
-    # 线性递增：第 0 段权重 = 1 - 累加(其余)
-    raw = [i + 1 for i in range(n)]
-    s = sum(raw)
-    return [round(r / s, 2) for r in raw]
-
 ProgressCb = Optional[Callable[[int, int, str], None]]
 
 _progress_lock = threading.Lock()
@@ -572,6 +563,25 @@ def _ensemble_splits(full_lb: int, ensembles: int = DEFAULT_ENSEMBLES) -> List[T
     # 第一段（最老）对齐 -full，允许它覆盖最老数据
     splits[0] = (-full, splits[0][1])
     return splits
+
+
+def _ensemble_cumulative_splits(
+    full_lb: int, ensembles: int = DEFAULT_ENSEMBLES
+) -> List[Tuple[int, int]]:
+    """累积窗口 ensemble：第 k 个模型用最近 k 段样本（k=1..n）。
+
+    先把 ``full_lb`` 等分为 n 段（见 ``_ensemble_splits``，允许 1-2 天重叠），
+    再按窗口由短到长返回累积区间，终点统一对齐到最新（end_off=0）。
+    预测时多个模型输出**等权平均**。
+
+    返回 ``[(start_off, 0), ...]``，按模型 1→n（窗口短→长）。
+    例 full_lb=900, ens=3 → [(-300,0), (-600,0), (-900,0)]
+    例 full_lb=700, ens=3 → [(-232,0), (-466,0), (-700,0)]
+    """
+    base = _ensemble_splits(full_lb, ensembles)  # 旧→新
+    n = len(base)
+    # base[-k] 是倒数第 k 段，其起点 = 最近 k 段累积窗口的起点
+    return [(base[n - k][0], 0) for k in range(1, n + 1)]
 
 
 def _select_train_dates(full_train_dates: Set[str], slice_start_off: int, slice_end_off: int) -> Set[str]:
@@ -1299,9 +1309,8 @@ def _run_roll_gate(
             tc_fold_by = {str(d.get("date") or "")[:10]: d for d in tc_fold_days}
             tc_fold_names = list(tc_fold_days[0].get("names") or []) if tc_fold_days else []
 
-            # --- ensemble cold-start: 切成 ensembles 段独立 fit ---
-            ens_splits = _ensemble_splits(lb, ensembles)
-            ens_weights = _ensemble_weights(len(ens_splits))
+            # --- ensemble cold-start: 累积窗口 fit，预测等权平均 ---
+            ens_splits = _ensemble_cumulative_splits(lb, ensembles)
             n_sub_per_fold = 4 * len(ens_splits) + 1  # 4 个头 × ensembles + 打分
             _sub_i = {"v": 0}  # 闭包共享计数器
 
@@ -1313,29 +1322,28 @@ def _run_roll_gate(
             _emit_sub(f"准备（LB={lb}, ens={len(ens_splits)}, fit_end={fit_end}）")
 
             def _ensemble_fit_return(days_arg, *, head_arg, arm_arg):
-                """对 splits 每段独立 fit 回归头，返回 (backend, [model1, model2, ...], [weight1, ...])。"""
-                models, ws = [], []
+                """对每个累积窗口 fit 回归头，返回 (backend, [(be, model), ...])；预测时等权平均。"""
+                models: List[tuple] = []
                 label = _return_fit_label(head_arg, _return_backend(arm_arg))
                 for sp_i, (off_s, off_e) in enumerate(ens_splits):
                     sub_train = _select_train_dates(train_dates, off_s, off_e)
                     if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
                         continue
-                    _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
+                    _emit_sub(f"{label} 窗口{sp_i+1}/{len(ens_splits)}")
                     be, m = _fit_return_model(days_arg, sub_train, head=head_arg, arm=arm_arg, fit_end=fit_end)
                     if be and m is not None:
                         models.append((be, m))
-                        ws.append(float(ens_weights[sp_i]))
-                return (models[0][0] if models else "", models, ws)
+                return (models[0][0] if models else "", models)
 
             def _ensemble_fit_rank(days_arg, *, arm_arg, embargo_days: int = 1):
-                """对 splits 每段独立 fit 排序头，返回 (backend, [rank_fit_dicts], [weights])。"""
-                fits, ws = [], []
+                """对每个累积窗口 fit 排序头，返回 (backend, [(be, rank_fit), ...])；预测时等权平均。"""
+                fits: List[tuple] = []
                 label = _rank_fit_label("", _rank_backend(arm_arg))
                 for sp_i, (off_s, off_e) in enumerate(ens_splits):
                     sub_train = _select_train_dates(train_dates, off_s, off_e)
                     if len(sub_train) < max(60, lb // 2 // max(1, len(ens_splits))):
                         continue
-                    _emit_sub(f"{label} 段{sp_i+1}/{len(ens_splits)}")
+                    _emit_sub(f"{label} 窗口{sp_i+1}/{len(ens_splits)}")
                     be, f = _fit_rank_model(
                         days_arg,
                         sub_train,
@@ -1344,15 +1352,14 @@ def _run_roll_gate(
                     )
                     if be and f is not None:
                         fits.append((be, f))
-                        ws.append(float(ens_weights[sp_i]))
-                return (fits[0][0] if fits else "", fits, ws)
+                return (fits[0][0] if fits else "", fits)
 
-            oo_be_fit, oo_models, oo_ws = _ensemble_fit_return(oo_days, head_arg="oo", arm_arg=arms.get("oo") or "")
-            oo_rk_fit, oo_rks, oo_rk_ws = _ensemble_fit_rank(
+            oo_be_fit, oo_models = _ensemble_fit_return(oo_days, head_arg="oo", arm_arg=arms.get("oo") or "")
+            oo_rk_fit, oo_rks = _ensemble_fit_rank(
                 oo_days, arm_arg=arms.get("oo_rank") or "", embargo_days=1
             )
-            tc_be_fit, tc_models, tc_ws = _ensemble_fit_return(tc_fold_days, head_arg="tc", arm_arg=arms.get("tc") or "")
-            tc_rk_fit, tc_rks, tc_rk_ws = _ensemble_fit_rank(
+            tc_be_fit, tc_models = _ensemble_fit_return(tc_fold_days, head_arg="tc", arm_arg=arms.get("tc") or "")
+            tc_rk_fit, tc_rks = _ensemble_fit_rank(
                 tc_fold_days, arm_arg=arms.get("tc_rank") or "", embargo_days=0
             )
             if not oo_be_fit or not oo_rk_fit or not tc_be_fit or not tc_rk_fit:
@@ -1372,29 +1379,23 @@ def _run_roll_gate(
                 )
                 continue
 
-            def _ensemble_predict_return(models_ws, *, head_arg, x_arg, names_arg, date_arg):
-                """多 model 的 ŷ 预测加权平均。"""
-                if not models_ws:
+            def _ensemble_predict_return(models, *, head_arg, x_arg, names_arg, date_arg):
+                """多 model 的 ŷ 预测等权平均。"""
+                if not models:
                     return []
-                models, ws = models_ws
-                w_sum = sum(ws)
                 raw_preds = [np.asarray(_predict_return(be, head_arg, m, x_arg, names_arg, date_arg), dtype=np.float64)
                              for be, m in models]
                 stacked = np.vstack(raw_preds)
-                avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
-                return avg.tolist()
+                return stacked.mean(axis=0).tolist()
 
-            def _ensemble_predict_rank(ranks_ws, *, day_arg):
-                """多 rank_fit 的排序分加权平均。"""
-                if not ranks_ws:
+            def _ensemble_predict_rank(ranks, *, day_arg):
+                """多 rank_fit 的排序分等权平均。"""
+                if not ranks:
                     return []
-                ranks, ws = ranks_ws
-                w_sum = sum(ws)
                 from core.research.oo_rank_lambdarank import _predict_oo_rank_matrix
                 raw_preds = [np.asarray(_predict_oo_rank_matrix(f, day_arg), dtype=np.float64) for _, f in ranks]
                 stacked = np.vstack(raw_preds)
-                avg = np.average(stacked, axis=0, weights=ws) if w_sum > 0 else stacked.mean(axis=0)
-                return avg.tolist()
+                return stacked.mean(axis=0).tolist()
 
             _emit_sub("打分")
             oo_day_rows: List[dict] = []
@@ -1420,8 +1421,8 @@ def _run_roll_gate(
                         oo_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                         oo_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                     else:
-                        y_preds = _ensemble_predict_return((oo_models, oo_ws), head_arg="oo", x_arg=xx, names_arg=names, date_arg=date)
-                        rk_preds = _ensemble_predict_rank((oo_rks, oo_rk_ws), day_arg=od)
+                        y_preds = _ensemble_predict_return(oo_models, head_arg="oo", x_arg=xx, names_arg=names, date_arg=date)
+                        rk_preds = _ensemble_predict_rank(oo_rks, day_arg=od)
                         # oo 回归头：按 ŷ 降序取前 6（无 y 闸）
                         oo_day_rows.append({
                             **base,
@@ -1444,8 +1445,8 @@ def _run_roll_gate(
                         tc_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                         tc_rank_day_rows.append({**base, "empty": True, "reason": "bad_day"})
                     else:
-                        y_preds = _ensemble_predict_return((tc_models, tc_ws), head_arg="tc", x_arg=xx, names_arg=names, date_arg=date)
-                        rk_preds = _ensemble_predict_rank((tc_rks, tc_rk_ws), day_arg=td)
+                        y_preds = _ensemble_predict_return(tc_models, head_arg="tc", x_arg=xx, names_arg=names, date_arg=date)
+                        rk_preds = _ensemble_predict_rank(tc_rks, day_arg=td)
                         # τc 回归头：按 ŷ 降序取前 6（无 y 闸）
                         tc_day_rows.append({
                             **base,

@@ -204,7 +204,7 @@
               <input id="quant-rg-folds" class="quant-rg-input" type="number" min="1" max="30" step="1" value="10" inputmode="numeric" aria-label="验证轮数" /><span class="quant-rg-k">轮</span>
             </label>
             <span class="quant-rg-sep" aria-hidden="true">·</span>
-            <label class="quant-rg-kv quant-rg-param" title="Ensemble 独立训练模型数，1–3；默认 1（单用），LB 自动切成等长段加权平均">
+            <label class="quant-rg-kv quant-rg-param" title="Ensemble 模型数，1–3；模型 k 用最近 k 段累积窗口独立训练，预测取等权平均；默认 1（单用）">
               <span class="quant-rg-k">EN</span><input id="quant-rg-ensembles" class="quant-rg-input" type="number" min="1" max="3" step="1" value="1" inputmode="numeric" aria-label="Ensemble 模型数" />
             </label>
             <span class="quant-rg-sep" aria-hidden="true">·</span>

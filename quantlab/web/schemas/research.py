@@ -39,7 +39,7 @@ class RollGateRequest(BaseModel):
     lookback: int = Field(default=300, ge=300, le=1000, description="训练回看窗交易日，300～1000")
     holdout: int = Field(default=1, ge=1, le=10, description="每折 Holdout 交易日，1～10")
     folds: int = Field(default=10, ge=1, le=30, description="连续验证轮数，1～30")
-    ensembles: int = Field(default=1, ge=1, le=3, description="Ensemble 独立训练模型数，1～3")
+    ensembles: int = Field(default=1, ge=1, le=3, description="Ensemble 模型数，1～3；模型 k 用最近 k 段累积窗口训练，预测等权平均")
     arms: Optional[Dict[str, Literal["R", "L"]]] = Field(
         default=None, description="本次滚动回测四头臂；缺省读取研究枢纽当前臂"
     )
